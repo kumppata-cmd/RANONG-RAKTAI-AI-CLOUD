@@ -11,6 +11,9 @@
   <div style="margin-top:6px">ส่งลิงก์: พิมพ์ในกลุ่ม LINE <code>@รักษ์ไต ลิงก์เส้น &lt;HN&gt;</code> · หลัง PTA/เปลี่ยน access ให้กด "เริ่มค่าปกติใหม่"</div>
 </div>
 <div id="bbList">⏳</div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ICON = {alert:'🔴', watch:'🟠', ok:'🟢', baseline:'📊'};

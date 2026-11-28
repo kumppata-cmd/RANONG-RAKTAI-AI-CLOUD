@@ -10,6 +10,9 @@
   <div style="margin-top:6px">วิธีเริ่มใช้: เปิดหน้าผู้ป่วย → ปุ่ม "💊 รูปอ้างอิงกำยา" → ถ่าย 4 มื้อ → ส่งลิงก์ (พิมพ์ในกลุ่ม LINE <code>@รักษ์ไต ลิงก์ยา &lt;HN&gt;</code>)</div>
 </div>
 <div class="card"><div style="display:flex;gap:8px;align-items:center"><b>ผลตรวจ 14 วันล่าสุด</b><input id="pbQ" placeholder="กรอง HN/ชื่อ" oninput="pbRender()" style="padding:5px 8px;border:1px solid var(--border);border-radius:8px"></div><div id="pbList" style="margin-top:8px"></div></div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let _rows=[];

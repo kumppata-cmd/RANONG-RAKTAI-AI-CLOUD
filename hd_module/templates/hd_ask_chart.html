@@ -42,6 +42,9 @@
   🔒 อ่านอย่างเดียว: AI เขียน SELECT เดียวจากตารางที่อนุญาต ระบบตรวจก่อนรัน (ห้าม DML, บังคับ LIMIT, READ ONLY transaction, timeout 8 วิ) · ไม่มีค่า Anti-HIV ในตารางที่อนุญาต · ทุกคำถามถูกบันทึก · ใน LINE: แพทย์พิมพ์ <b>@รักษ์ไต</b> ตามด้วยคำถาม (แชท 1:1) · กลุ่มพยาบาลใช้ได้เมื่อเปิด ask_chart_group
   <details style="margin-top:6px"><summary>ตารางที่ AI มองเห็น</summary><pre id="aqSchema" style="white-space:pre-wrap;font-size:.72rem"></pre></details>
 </div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function aqSet(el){ document.getElementById('aqQ').value = el.textContent; aqAsk(); }

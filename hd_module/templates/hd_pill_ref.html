@@ -18,6 +18,9 @@
 <div class="pr-grid" id="prGrid"></div>
 <div class="card" style="margin-top:12px"><div style="font-weight:700">🕘 ผู้ป่วยตรวจจากบ้าน 30 วันล่าสุด</div><div id="prChecks"></div></div>
 <input type="file" id="prFile" accept="image/*" capture="environment" style="display:none" onchange="prUpload(this)">
+{% endblock %}
+
+{% block extra_js %}
 <script>
 const HN = "{{ patient_hn }}"; const SLOTS = {morning:'เช้า', noon:'กลางวัน', evening:'เย็น', bedtime:'ก่อนนอน'}; let _slot=null;
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

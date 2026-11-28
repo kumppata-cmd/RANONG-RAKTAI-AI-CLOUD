@@ -24,6 +24,9 @@
   </div>
 </div>
 <div id="trList">⏳</div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const CAT = {lab:'🧪 แล็บ', rx:'💊 ใบยา', medication:'💊 ใบยา', dialysis:'🩸 ใบฟอก', review:'📥 กองกลาง'};

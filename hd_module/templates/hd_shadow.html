@@ -33,6 +33,9 @@
   <div id="sdRunOut" style="font-size:.8rem;margin-top:6px;white-space:pre-wrap"></div>
 </div>
 <div id="sdList"><div class="sd-done">⏳ กำลังโหลด…</div></div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const SEV = {high:'🔴', med:'🟠', low:'🟡'};
