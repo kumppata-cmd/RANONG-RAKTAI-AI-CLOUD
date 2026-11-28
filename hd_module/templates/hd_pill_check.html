@@ -35,10 +35,19 @@
     <div class="exp" id="exp">⏳ กำลังดูว่าคลินิกจัดยามื้อนี้อะไรไว้…</div>
   </div>
   <div style="font-weight:700;margin:4px 0">2) ถ่ายรูปยาในมือ</div>
-  <button class="shoot" onclick="document.getElementById('cam').click()">📸 ถ่ายรูปกำยามื้อนี้</button>
+  <button class="shoot" onclick="openCam()">📸 ถ่ายรูปกำยามื้อนี้</button>
   <button class="shoot" style="margin-top:8px;background:#fff;color:var(--p);border:2px solid var(--p)" onclick="document.getElementById('gal').click()">🖼 เลือกรูปที่ถ่ายไว้แล้ว</button>
   <input type="file" id="cam" accept="image/*" capture="environment" style="display:none" onchange="go(this)">
   <input type="file" id="gal" accept="image/*" style="display:none" onchange="go(this)">
+  <div id="camWrap" style="display:none;position:fixed;inset:0;background:#000;z-index:9999;flex-direction:column">
+    <video id="camVideo" autoplay playsinline muted style="flex:1;width:100%;object-fit:cover;background:#000"></video>
+    <div style="position:absolute;top:10px;left:0;right:0;text-align:center;color:#fff;font-size:.9rem;text-shadow:0 1px 3px #000">วางเม็ดยาแยกกันบนฝ่ามือ/กระดาษขาว · ถ่ายจากด้านบน</div>
+    <div style="display:flex;gap:10px;padding:14px;background:#111;justify-content:space-between;align-items:center">
+      <button onclick="camClose()" style="padding:12px 16px;border-radius:12px;border:1px solid #666;background:#222;color:#fff">ยกเลิก</button>
+      <button onclick="camSnap()" style="width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:var(--p)"></button>
+      <button onclick="camFlip()" style="padding:12px 16px;border-radius:12px;border:1px solid #666;background:#222;color:#fff">🔄</button>
+    </div>
+  </div>
   <div class="hint">วางเม็ดยาแยกกันบนฝ่ามือหรือกระดาษขาว ในที่สว่าง ถ่ายจากด้านบน</div>
   <img id="preview" alt="">
   <div id="status"></div>
@@ -76,8 +85,31 @@ async function shrink(f){
 }
 async function go(inp){
   const f = inp.files && inp.files[0]; if(!f) return;
+  inp.value=''; useFile(await shrink(f));
+}
+function useFile(f){
   const img = document.getElementById('preview'); img.src = URL.createObjectURL(f); img.style.display='block';
-  _lastUp = await shrink(f); inp.value=''; analyze();
+  _lastUp = f; analyze();
+}
+/* กล้องในหน้า (บางเครื่องกดปุ่มถ่ายแล้วเปิดแกลเลอรีแทน) — เปิดไม่ได้ → ใช้กล้องของเครื่อง */
+let _stream=null, _facing='environment';
+async function openCam(){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ document.getElementById('cam').click(); return; }
+  try{ await camOpen(); }catch(e){ document.getElementById('cam').click(); }
+}
+async function camOpen(){
+  camClose(true);
+  _stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:_facing}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+  const v = document.getElementById('camVideo'); v.srcObject=_stream; document.getElementById('camWrap').style.display='flex';
+  try{ await v.play(); }catch(e){}
+}
+function camClose(keep){ if(_stream){ try{ _stream.getTracks().forEach(t=>t.stop()); }catch(e){} _stream=null; } if(!keep) document.getElementById('camWrap').style.display='none'; }
+async function camFlip(){ _facing = _facing==='environment'?'user':'environment'; try{ await camOpen(); }catch(e){} }
+function camSnap(){
+  const v=document.getElementById('camVideo'); if(!v.videoWidth) return;
+  const sc=Math.min(1,1280/Math.max(v.videoWidth,v.videoHeight)); const c=document.createElement('canvas'); c.width=Math.round(v.videoWidth*sc); c.height=Math.round(v.videoHeight*sc);
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height); camClose();
+  c.toBlob(b=>{ if(b) useFile(new File([b],'pills.jpg',{type:'image/jpeg'})); },'image/jpeg',0.85);
 }
 async function analyze(){
   if(!_lastUp) return;

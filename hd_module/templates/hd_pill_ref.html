@@ -17,7 +17,28 @@
 </div>
 <div class="pr-grid" id="prGrid"></div>
 <div class="card" style="margin-top:12px"><div style="font-weight:700">🕘 ผู้ป่วยตรวจจากบ้าน 30 วันล่าสุด</div><div id="prChecks"></div></div>
-<input type="file" id="prFile" accept="image/*" capture="environment" style="display:none" onchange="prUpload(this)">
+<input type="file" id="prFileCam" accept="image/*" capture="environment" style="display:none" onchange="prPicked(this)">
+<input type="file" id="prFileGal" accept="image/*" style="display:none" onchange="prPicked(this)">
+<!-- 29 พ.ย. 2569: กล้องในหน้า (getUserMedia) — ไม่พึ่ง picker ของเครื่องที่บางรุ่นเปิด Google Photos แทนกล้อง -->
+<div id="camWrap" style="display:none;position:fixed;inset:0;background:#000;z-index:9999;flex-direction:column">
+  <video id="camVideo" autoplay playsinline muted style="flex:1;width:100%;object-fit:cover;background:#000"></video>
+  <div id="camHint" style="position:absolute;top:10px;left:0;right:0;text-align:center;color:#fff;font-size:.9rem;text-shadow:0 1px 3px #000">วางเม็ดยาแยกกันบนพื้นขาว · ถ่ายจากด้านบน · ให้เต็มกรอบ</div>
+  <div style="display:flex;gap:10px;padding:14px;background:#111;justify-content:space-between;align-items:center">
+    <button onclick="camClose()" style="padding:12px 16px;border-radius:12px;border:1px solid #666;background:#222;color:#fff">ยกเลิก</button>
+    <button onclick="camSnap()" style="width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:#0f766e"></button>
+    <button onclick="camFlip()" style="padding:12px 16px;border-radius:12px;border:1px solid #666;background:#222;color:#fff">🔄 สลับ</button>
+  </div>
+</div>
+<!-- พรีวิวก่อนบันทึก -->
+<div id="prevWrap" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:9999;flex-direction:column;align-items:center;justify-content:center;padding:16px">
+  <div style="color:#fff;font-weight:700;margin-bottom:8px" id="prevTitle"></div>
+  <img id="prevImg" style="max-width:100%;max-height:60vh;border-radius:12px;background:#fff" alt="">
+  <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;justify-content:center">
+    <button onclick="prevUse()" style="padding:12px 18px;border-radius:12px;border:none;background:#16a34a;color:#fff;font-weight:700">✅ ใช้รูปนี้ บันทึก</button>
+    <button onclick="prevRetake()" style="padding:12px 18px;border-radius:12px;border:1px solid #aaa;background:#222;color:#fff">📸 ถ่ายใหม่</button>
+    <button onclick="prevCancel()" style="padding:12px 18px;border-radius:12px;border:1px solid #aaa;background:#222;color:#fff">ยกเลิก</button>
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
@@ -41,20 +62,85 @@ async function prLoad(){
   document.getElementById('prGrid').innerHTML = (d.errors&&d.errors.length ? document.getElementById('prGrid').innerHTML : '') + Object.keys(SLOTS).map(s=>{
     const ref = refs[s], exp = (d.expected||{})[s]||[];
     return '<div class="pr-card"><div style="font-weight:700">มื้อ'+SLOTS[s]+'</div>'
-      + '<div class="pr-exp">'+(exp.length? exp.map(e=>'• '+esc(e.drug)+(e.dose?' '+esc(e.dose):'')+(e.tabs?' — '+e.tabs+' เม็ด':'')).join('<br>') : 'ไม่มียามื้อนี้ในรายการยาปัจจุบัน')+'</div>'
-      + (ref ? '<img src="/hd/api/v1/patients/hn/'+HN+'/pill-refs/'+ref.id+'/image" alt=""><div class="pr-exp">ถ่ายโดย '+esc(ref.created_by||'')+' · '+esc((ref.created_at||'').slice(0,16).replace('T',' '))+'</div>' : '<div class="pr-exp" style="color:#b45309">ยังไม่มีรูปอ้างอิง</div>')
-      + '<button class="pr-btn" onclick="prShoot(\''+s+'\')">📸 '+(ref?'ถ่ายใหม่':'ถ่ายรูปอ้างอิง')+'</button></div>';
+      + '<div class="pr-exp">'+(exp.length? exp.map(e=>'• '+esc(e.drug)+(e.dose?' '+esc(e.dose):'')+(e.tabs && !/เม็ด|tab/i.test(e.dose||'') ? ' — '+e.tabs+' เม็ด' : '')).join('<br>') : 'ไม่มียามื้อนี้ในรายการยาปัจจุบัน')+'</div>'
+      + (ref ? '<img src="/hd/api/v1/patients/hn/'+HN+'/pill-refs/'+ref.id+'/image" alt="" style="cursor:zoom-in" onclick="prZoom(this.src)"><div class="pr-exp">ถ่ายโดย '+esc(ref.created_by||'')+' · '+esc((ref.created_at||'').slice(0,16).replace('T',' '))+'</div>' : '<div class="pr-exp" style="color:#b45309">ยังไม่มีรูปอ้างอิง</div>')
+      + '<div style="display:flex;gap:6px;margin-top:8px"><button class="pr-btn" style="margin:0" onclick="prShoot(\''+s+'\')">📸 '+(ref?'ถ่ายใหม่':'ถ่ายรูป')+'</button>'
+      + '<button class="pr-btn" style="margin:0;background:#fff;color:#0f766e;border:2px solid #0f766e" onclick="prPick(\''+s+'\')">🖼 อัปโหลด</button></div>'
+      + (ref ? '<button class="pr-btn" style="background:#fff;color:#b91c1c;border:1px solid #b91c1c" onclick="prDelete(\''+s+'\','+ref.id+')">🗑 ลบรูปนี้</button>' : '')
+      + '</div>';
   }).join('');
   document.getElementById('prChecks').innerHTML = (d.checks||[]).map(c=>'<div class="pr-check">'+({ok:'✅',missing:'⚠️',extra:'⚠️',unsure:'🤔'}[c.verdict]||'•')+' '+esc((c.at||'').slice(0,16).replace('T',' '))+' มื้อ'+esc(c.slot_th)+' — '+esc(c.verdict)+(c.pills_seen!=null?' ('+c.pills_seen+' เม็ด)':'')+((c.detail||{}).missing||[]).map(x=>' ขาด: '+esc(x)).join('')+((c.detail||{}).extra||[]).map(x=>' ไม่ตรง: '+esc(x)).join('')+(c.notified?' · 📣 แจ้งพยาบาลแล้ว':'')+'</div>').join('') || '<div style="font-size:.85rem;color:var(--fg-muted)">ยังไม่มี</div>';
 }
-function prShoot(s){ _slot=s; document.getElementById('prFile').click(); }
-async function prUpload(inp){
-  const f = inp.files && inp.files[0]; if(!f||!_slot) return; inp.value='';
+/* ── ถ่ายรูป: กล้องในหน้า → ถ้าเปิดกล้องไม่ได้ (ไม่อนุญาต/เบราว์เซอร์ไม่รองรับ) → ใช้ตัวเลือกไฟล์แบบ capture ── */
+let _stream=null, _facing='environment', _pending=null;
+async function prShoot(s){
+  _slot=s;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ document.getElementById('prFileCam').click(); return; }
+  try{ await camOpen(); }catch(e){ showToast('เปิดกล้องในหน้าไม่ได้ ('+(e.name||e)+') — ใช้กล้องของเครื่องแทน','warning'); document.getElementById('prFileCam').click(); }
+}
+function prPick(s){ _slot=s; document.getElementById('prFileGal').click(); }
+async function camOpen(){
+  camClose(true);
+  _stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:_facing}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+  const v = document.getElementById('camVideo'); v.srcObject = _stream;
+  const w = document.getElementById('camWrap'); w.style.display='flex';
+  try{ await v.play(); }catch(e){}
+}
+function camClose(keepOverlay){
+  if(_stream){ try{ _stream.getTracks().forEach(t=>t.stop()); }catch(e){} _stream=null; }
+  if(!keepOverlay) document.getElementById('camWrap').style.display='none';
+}
+async function camFlip(){ _facing = _facing==='environment' ? 'user' : 'environment'; try{ await camOpen(); }catch(e){ showToast('สลับกล้องไม่ได้','warning'); } }
+function camSnap(){
+  const v = document.getElementById('camVideo'); if(!v.videoWidth){ showToast('กล้องยังไม่พร้อม','warning'); return; }
+  const scale = Math.min(1, 1600/Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth*scale); c.height = Math.round(v.videoHeight*scale);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  camClose();
+  c.toBlob(b => { if(!b){ showToast('จับภาพไม่สำเร็จ','error'); return; } prPreview(new File([b],'ref.jpg',{type:'image/jpeg'})); }, 'image/jpeg', 0.9);
+}
+async function prPicked(inp){
+  const f = inp.files && inp.files[0]; inp.value=''; if(!f||!_slot) return;
+  prPreview(await shrink(f));
+}
+async function shrink(f){
+  try{
+    const bmp = await createImageBitmap(f);
+    const sc = Math.min(1, 1600/Math.max(bmp.width,bmp.height));
+    const c = document.createElement('canvas'); c.width=Math.max(1,Math.round(bmp.width*sc)); c.height=Math.max(1,Math.round(bmp.height*sc));
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    const b = await new Promise(res=>c.toBlob(res,'image/jpeg',0.9));
+    if(b && b.size>0) return new File([b],'ref.jpg',{type:'image/jpeg'});
+  }catch(e){}
+  return f;
+}
+/* พรีวิวก่อนบันทึก — ถ่ายผิด/ไม่ชัด กดถ่ายใหม่ได้โดยยังไม่บันทึก */
+function prPreview(file){
+  _pending = file;
+  document.getElementById('prevTitle').textContent = 'มื้อ'+SLOTS[_slot]+' — ตรวจว่าเห็นทุกเม็ดชัดเจน';
+  document.getElementById('prevImg').src = URL.createObjectURL(file);
+  document.getElementById('prevWrap').style.display='flex';
+}
+function prevCancel(){ _pending=null; document.getElementById('prevWrap').style.display='none'; }
+function prevRetake(){ prevCancel(); prShoot(_slot); }
+async function prevUse(){
+  const f=_pending; if(!f) return; prevCancel();
   showToast('กำลังบันทึกรูปมื้อ'+SLOTS[_slot]+'…','info');
   const fd = new FormData(); fd.append('slot',_slot); fd.append('image',f,'ref.jpg');
-  const r = await hdFetch('/hd/api/v1/patients/hn/'+HN+'/pill-refs',{method:'POST',body:fd}); const d = await r.json().catch(()=>({}));
-  if(r.ok){ showToast('บันทึกรูปอ้างอิงแล้ว','success'); prLoad(); } else showToast(d.error||'ไม่สำเร็จ','error');
+  try{
+    const r = await hdFetch('/hd/api/v1/patients/hn/'+HN+'/pill-refs',{method:'POST',body:fd}); const d = await r.json().catch(()=>({}));
+    if(r.ok){ showToast('บันทึกรูปอ้างอิงมื้อ'+SLOTS[_slot]+'แล้ว','success'); prLoad(); } else showToast(d.error||'ไม่สำเร็จ','error');
+  }catch(e){ showToast('ส่งรูปไม่สำเร็จ: '+e,'error'); }
 }
+async function prDelete(s, rid){
+  if(!confirm('ลบรูปอ้างอิงมื้อ'+SLOTS[s]+'? (ถ่ายใหม่ได้ทุกเมื่อ · รูปเก่าถูกปิดการใช้ ไม่ถูกนำไปเทียบอีก)')) return;
+  const r = await hdFetch('/hd/api/v1/patients/hn/'+HN+'/pill-refs/'+rid+'/delete',{method:'POST'}); const d = await r.json().catch(()=>({}));
+  if(r.ok && d.ok){ showToast('ลบรูปแล้ว','success'); prLoad(); } else showToast(d.error||'ลบไม่สำเร็จ','error');
+}
+function prZoom(src){ const w=document.getElementById('prevWrap'); document.getElementById('prevTitle').textContent='รูปอ้างอิงปัจจุบัน'; document.getElementById('prevImg').src=src; w.style.display='flex';
+  w.querySelectorAll('button').forEach((b,i)=>{ b.style.display = i===2 ? '' : 'none'; }); }
+const _prevCancelOrig = prevCancel;
+prevCancel = function(){ _prevCancelOrig(); document.getElementById('prevWrap').querySelectorAll('button').forEach(b=>b.style.display=''); };
 prLoad();
 </script>
 {% endblock %}

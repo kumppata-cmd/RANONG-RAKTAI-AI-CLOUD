@@ -17672,6 +17672,28 @@ def pill_refs_save(hn):
     return jsonify({"ok": True, "id": rid, "slot": slot})
 
 
+@hd_bp.route("/patients/hn/<hn>/pill-refs/<int:rid>/delete", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def pill_ref_delete(hn, rid):
+    """ลบรูปอ้างอิง (soft: active=FALSE) — ถ่ายผิด/ไม่ชัด/อัปโหลดผิด · ไม่ลบไฟล์ทิ้ง เพื่อตรวจย้อนหลังได้"""
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE hd_pill_reference SET active = FALSE, note = LEFT(CONCAT_WS(' · ', NULLIF(note,''), %s), 300) WHERE id = %s AND hn = %s AND active = TRUE RETURNING slot",
+                        (f"ลบโดย {g.get('hd_username') or g.get('hd_user_id')}", rid, hn))
+            r = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    if not r:
+        return jsonify({"error": "ไม่พบรูป หรือถูกลบไปแล้ว"}), 404
+    log_action(user_id=g.get("hd_user_id"), action="pill_ref.delete", resource_type="patient", resource_id=hn,
+               new_values={"ref_id": rid, "slot": r[0]}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "slot": r[0]})
+
+
 @hd_bp.route("/patients/hn/<hn>/pill-refs/<int:rid>/image", methods=["GET"])
 @require_role("physician", "nurse", "admin")
 def pill_ref_image(hn, rid):
