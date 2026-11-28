@@ -116,9 +116,19 @@ class TestSamples:
         ins = [p for q, p in cur.sql if q.startswith("INSERT INTO hd_med_sheet_samples")]
         assert len(ins) == len(drafts) and ins[0][0] == "abc123" and ins[0][1] == "hospital"
         assert m.mark_outcome(cur, [1, 2], "accepted", "dr") == 2 and m.mark_outcome(cur, [], "rejected", "dr") == 0
-        cur2 = FakeCur([[("hospital", "accepted", 40), ("clinic", "rejected", 1)], (12,), [("x", "1", "1", "rejected", "")]])
+        cur2 = FakeCur([[("hospital", "accepted", 40), ("clinic", "rejected", 1), ("clinic", "duplicate", 9)], (12,),
+                        [("x", "1", "1", "rejected", "", "6526", "abc123", None, "dr", "active", 0.9)]])
         rep = m.accuracy_report(cur2, 30)
-        assert rep["sheets"] == 12 and rep["accuracy_pct"] == 97.6 and rep["gate"]["ok"] is False and len(rep["wrong"]) == 1
+        # duplicate (ร่างซ้ำของเดิม) นับเป็นอ่านถูก: (40+9)/(40+9+1) = 98.0
+        assert rep["sheets"] == 12 and rep["accuracy_pct"] == 98.0 and rep["gate"]["ok"] is False and len(rep["wrong"]) == 1
+        assert rep["gate"]["remaining_wrong"] == 1 and rep["wrong_buckets"]["other"] == 1
+
+    def test_reclassify_duplicates(self):
+        cur = FakeCur([[(1, "Sevelamer 800 mg", "800 mg", 7), (2, "Folic acid", "5 mg", 7)],
+                       [(7, "Sevelamer 800", "800 mg")]])
+        assert m.reclassify_duplicates(cur, 60) == 1
+        upd = [p for q, p in cur.sql if q.startswith("UPDATE hd_med_sheet_samples SET outcome = 'duplicate'")]
+        assert upd and upd[0][0] == [1]
 
     def test_read_sheet_with_fake_vision(self):
         class R:
