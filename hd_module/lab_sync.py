@@ -399,3 +399,177 @@ def latest_for_patients(cur, patient_ids):
         logger.warning("latest_for_patients hd_labs: %s", e)
 
     return out
+
+
+# ───────────────────────── 28 พ.ย. 2569: อ่านซ้ำใบแล็บที่ "ไม่มีค่า" (no_json) ─────────────────────────
+RESCUE_SQL = """
+CREATE TABLE IF NOT EXISTS hd_lab_rescue (
+    doc_id TEXT PRIMARY KEY,
+    hn TEXT,
+    status TEXT,
+    tries INTEGER DEFAULT 0,
+    note TEXT,
+    tried_at TIMESTAMPTZ DEFAULT NOW()
+)
+"""
+RESCUE_MAX_TRIES = 3
+
+
+def unread_lab_docs(doc_index, storage, days=120):
+    """ใบแล็บที่มี HN แต่ไม่มี _lab_results JSON → [(doc dict, hn)] ใหม่สุดก่อน"""
+    try:
+        doc_index._ensure_fresh()
+        docs = [d for d in list(doc_index._docs) if d.get("category") == "lab" and not d.get("hidden")]
+    except Exception:
+        return []
+    cutoff = (_thai_today() - timedelta(days=days)).isoformat()
+    docs.sort(key=lambda d: (d.get("submitted_at") or d.get("received_at") or d.get("upload_date") or ""), reverse=True)
+    out = []
+    for d in docs:
+        ddate = (d.get("submitted_at") or d.get("received_at") or d.get("upload_date") or "")[:10]
+        if ddate and ddate < cutoff:
+            break
+        hn = _doc_hn(d)
+        if not hn:
+            continue
+        doc_id = d.get("document_id") or ""
+        if not doc_id:
+            continue
+        try:
+            if storage.get(f"_lab_results/{doc_id}.json"):
+                continue
+        except Exception:
+            continue
+        out.append((d, hn))
+    return out
+
+
+def rescue_unread(conn, storage, doc_index, max_docs=4, read_fn=None, enabled=None):
+    """อ่านซ้ำใบแล็บที่ pipeline อ่านค่าไม่ได้ ด้วย Lab Sheet Reader → เขียน _lab_results/<doc>.json (create-only)
+    → sync_labs รอบถัดไปจะคัดลอกเข้า hd_lab_docs (pending) ตามปกติ · บันทึกความพยายามใน hd_lab_rescue"""
+    stats = {"candidates": 0, "read": 0, "no_values": 0, "ai_fail": 0, "waiting": 0, "skipped": 0}
+    if storage is None or doc_index is None:
+        return stats
+    import json as _json
+    import os
+    if enabled is None:
+        try:
+            from .blueprint import get_setting_value as _gsv
+            from . import line_lab_bridge as _llb
+            enabled = _llb.is_enabled(_gsv)
+        except Exception:
+            enabled = False
+    cands = unread_lab_docs(doc_index, storage)
+    stats["candidates"] = len(cands)
+    if not cands:
+        return stats
+    with conn.cursor() as cur:
+        cur.execute(RESCUE_SQL)
+        cur.execute("SELECT doc_id, status, tries FROM hd_lab_rescue")
+        state = {r[0]: (r[1], r[2] or 0) for r in cur.fetchall()}
+        if not enabled:
+            for d, hn in cands:
+                doc_id = d["document_id"]
+                if doc_id not in state:
+                    cur.execute("INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'off',0,%s) ON CONFLICT (doc_id) DO NOTHING",
+                                (doc_id, hn, "รอเปิดสวิตช์ lab_sheet_ai"))
+            stats["waiting"] = len(cands)
+            conn.commit()
+            return stats
+        api_key = (os.environ.get("ANTHROPIC_API_KEY", "") or "").strip()
+        try:
+            from .patient_engage import ai_model
+            model_id = ai_model()
+        except Exception:
+            model_id = ""
+        if read_fn is None:
+            from . import line_lab_bridge as _llb
+
+            def read_fn(img):  # noqa: E306
+                return _llb.read_page(img, api_key, model_id, double=True)
+        done = 0
+        for d, hn in cands:
+            if done >= max_docs:
+                stats["waiting"] += 1
+                continue
+            doc_id = d["document_id"]
+            st, tries = state.get(doc_id, (None, 0))
+            if st in ("read_ok", "no_values", "unsupported") or (st == "ai_fail" and tries >= RESCUE_MAX_TRIES):
+                stats["skipped"] += 1
+                continue
+            path = d.get("gcs_object_path") or ""
+            try:
+                raw = storage.get(path) if path else None
+            except Exception:
+                raw = None
+            if not raw:
+                cur.execute("""INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'ai_fail',1,'ดึงไฟล์ไม่ได้')
+                               ON CONFLICT (doc_id) DO UPDATE SET status='ai_fail', tries=hd_lab_rescue.tries+1, note='ดึงไฟล์ไม่ได้', tried_at=NOW()""", (doc_id, hn))
+                stats["ai_fail"] += 1
+                done += 1
+                continue
+            pages = [raw]
+            if path.lower().endswith(".pdf") or raw[:5] == b"%PDF-":
+                try:
+                    from .lab_sheet_reader import pdf_pages_to_jpeg
+                    pages = pdf_pages_to_jpeg(raw, max_pages=2) or []
+                except Exception:
+                    pages = []
+                if not pages:
+                    cur.execute("""INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'unsupported',1,'แปลง PDF ไม่ได้')
+                                   ON CONFLICT (doc_id) DO UPDATE SET status='unsupported', note='แปลง PDF ไม่ได้', tried_at=NOW()""", (doc_id, hn))
+                    done += 1
+                    continue
+            done += 1
+            res = None
+            for img in pages:
+                try:
+                    res = read_fn(img)
+                except Exception:
+                    res = None
+                if res:
+                    break
+            if not res:
+                # แยก "AI ล้ม/คิวเต็ม" (ลองใหม่) กับ "อ่านแล้วไม่มีค่า" ไม่ได้จาก read_page → นับเป็น ai_fail จนครบ 3 ครั้ง แล้วถือว่า no_values
+                new_status = "no_values" if tries + 1 >= RESCUE_MAX_TRIES else "ai_fail"
+                cur.execute("""INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,%s,1,%s)
+                               ON CONFLICT (doc_id) DO UPDATE SET status=EXCLUDED.status, tries=hd_lab_rescue.tries+1, note=EXCLUDED.note, tried_at=NOW()""",
+                            (doc_id, hn, new_status, "Lab Sheet Reader ไม่พบค่า/ไม่ตอบ"))
+                stats["ai_fail" if new_status == "ai_fail" else "no_values"] += 1
+                continue
+            try:
+                from . import line_lab_bridge as _llb
+                rep = _llb.lab_report(res, doc_id, "lab_sheet_reader_rescue")
+                payload = rep.to_json() if rep is not None else None
+            except Exception as e:
+                payload = None
+                logger.info("lab rescue report: %s", type(e).__name__)
+            if not payload:
+                cur.execute("""INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'no_values',1,'อ่านได้แต่ไม่มีค่ามาตรฐาน')
+                               ON CONFLICT (doc_id) DO UPDATE SET status='no_values', tries=hd_lab_rescue.tries+1, note='อ่านได้แต่ไม่มีค่ามาตรฐาน', tried_at=NOW()""", (doc_id, hn))
+                stats["no_values"] += 1
+                continue
+            try:
+                storage.put(f"_lab_results/{doc_id}.json", payload.encode("utf-8") if isinstance(payload, str) else payload,
+                            content_type="application/json", create_only=True)
+            except TypeError:
+                storage.put(f"_lab_results/{doc_id}.json", payload.encode("utf-8") if isinstance(payload, str) else payload)
+            except Exception as e:
+                logger.warning("lab rescue put: %s", type(e).__name__)
+                cur.execute("""INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'ai_fail',1,'เขียน JSON ไม่ได้')
+                               ON CONFLICT (doc_id) DO UPDATE SET status='ai_fail', tries=hd_lab_rescue.tries+1, note='เขียน JSON ไม่ได้', tried_at=NOW()""", (doc_id, hn))
+                stats["ai_fail"] += 1
+                continue
+            n_vals = len(res.get("values") or {})
+            cur.execute("""INSERT INTO hd_lab_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'read_ok',1,%s)
+                           ON CONFLICT (doc_id) DO UPDATE SET status='read_ok', tries=hd_lab_rescue.tries+1, note=EXCLUDED.note, tried_at=NOW()""",
+                        (doc_id, hn, f"อ่านได้ {n_vals} ค่า"))
+            stats["read"] += 1
+    conn.commit()
+    # คัดลอกเข้า hd_lab_docs ทันที ไม่ต้องรอรอบหน้า
+    if stats["read"]:
+        try:
+            sync_labs(conn, storage, doc_index)
+        except Exception as e:
+            logger.info("lab rescue sync: %s", type(e).__name__)
+    return stats

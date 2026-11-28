@@ -4272,7 +4272,27 @@ def run_lab_sync():
         return {"error": "no database"}
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
-        return sync_labs(conn, current_app.config.get("STORAGE_OBJ"), current_app.config.get("DOC_INDEX"))
+        st = sync_labs(conn, current_app.config.get("STORAGE_OBJ"), current_app.config.get("DOC_INDEX"))
+        # 28 พ.ย. 2569: ซ่อมใบที่ถูก "ปิดเป็นชุด" ทั้งที่มีค่า (บั๊กเดิม) — idempotent
+        try:
+            with conn.cursor() as cur:
+                fixed = repair_wrong_bulk_rejects(cur)
+            conn.commit()
+            if fixed:
+                st["restored_wrong_rejects"] = fixed
+        except Exception as _rp:
+            conn.rollback()
+            logger.info("lab repair: %s", type(_rp).__name__)
+        # 28 พ.ย. 2569: ใบแล็บที่ "อ่านค่าไม่ได้" → อ่านซ้ำด้วย Lab Sheet Reader (เมื่อเปิด lab_sheet_ai) แทนปล่อยหายเงียบ
+        try:
+            from .lab_sync import rescue_unread
+            rs = rescue_unread(conn, current_app.config.get("STORAGE_OBJ"), current_app.config.get("DOC_INDEX"), max_docs=4)
+            if rs.get("read") or rs.get("no_values") or rs.get("waiting"):
+                st["rescue"] = rs
+        except Exception as _re:
+            conn.rollback()
+            logger.info("lab rescue: %s", type(_re).__name__)
+        return st
     finally:
         conn.close()
 
@@ -4784,6 +4804,30 @@ def serology_manual():
 # — เหมือนด่านยืนยันยา: verify = ✅ ใช้ได้ · reject = ❌ อ่านผิด ซ่อนจาก bed card
 
 
+
+def _lab_doc_numeric_cols(cur):
+    """คอลัมน์ตัวเลขของ hd_lab_docs ที่มีอยู่จริง (ใช้ตัดสิน 'ไม่มีค่าตัวเลข' อย่างปลอดภัย)"""
+    from .lab_sync import NUMERIC_COLS, EXTRA_NUMERIC_COLS
+    try:
+        cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'hd_lab_docs'")
+        have = {r[0] for r in cur.fetchall()}
+    except Exception:
+        have = set(NUMERIC_COLS)
+    return [c for c in NUMERIC_COLS + EXTRA_NUMERIC_COLS if c in have]
+
+
+def repair_wrong_bulk_rejects(cur, who="system"):
+    """28 พ.ย. 2569: คืนสถานะ 'pending' ให้ใบที่ถูก 'ปิดเป็นชุด' ทั้งที่มีค่าตัวเลขอยู่ (ผลจากบั๊กเงื่อนไขย่อ) · คืนจำนวนที่แก้"""
+    num_cols = _lab_doc_numeric_cols(cur)
+    if not num_cols:
+        return 0
+    has_any = " OR ".join(f"{c} IS NOT NULL" for c in num_cols)
+    cur.execute(f"""UPDATE hd_lab_docs SET verified_status = 'pending', verified_by = NULL, verified_at = NULL,
+                       delta_flags = TRIM(BOTH '; ' FROM COALESCE(delta_flags,'') || '; คืนสถานะอัตโนมัติ (ถูกปิดเป็นชุดทั้งที่มีค่า)')
+                   WHERE verified_status = 'rejected' AND COALESCE(delta_flags,'') LIKE '%%ปิดเป็นชุดโดยแพทย์%%'
+                     AND ({has_any}) RETURNING id""")
+    return len(cur.fetchall())
+
 @hd_bp.route("/labs/doc-rows/bulk", methods=["POST"])
 @require_role("physician", "admin")
 def labs_doc_rows_bulk():
@@ -4805,12 +4849,16 @@ def labs_doc_rows_bulk():
     try:
         with conn.cursor() as cur:
             if action == "reject_empty":
-                cur.execute("""UPDATE hd_lab_docs SET verified_status = 'rejected', verified_by = %s, verified_at = NOW(),
+                # 28 พ.ย. 2569 (แก้บั๊ก): เงื่อนไข "ไม่มีค่าตัวเลข" ต้องครอบคลุมทุกคอลัมน์ตัวเลขที่มีจริง
+                # เดิมอ้างคอลัมน์ 'cr' ที่ไม่มี → ล้ม → ไปใช้เงื่อนไขย่อ (เช็กแค่ 8 ค่า) → ใบที่มี BUN/Cr/Alb/PTH/Glu/WBC ถูกปิดทิ้ง
+                num_cols = _lab_doc_numeric_cols(cur)
+                cond = " AND ".join(f"{c} IS NULL" for c in num_cols) or "TRUE"
+                cur.execute(f"""UPDATE hd_lab_docs SET verified_status = 'rejected', verified_by = %s, verified_at = NOW(),
                                    delta_flags = TRIM(BOTH '; ' FROM COALESCE(delta_flags,'') || %s)
                                WHERE COALESCE(verified_status, 'pending') = 'pending'
-                                 AND hb IS NULL AND hct IS NULL AND k IS NULL AND na IS NULL AND ca IS NULL AND phos IS NULL
-                                 AND plt IS NULL AND hco3 IS NULL AND COALESCE(bun, cr, creatinine, albumin, ferritin, tsat, pth) IS NULL
+                                 AND {cond}
                                  AND COALESCE(hbsag,'') <> 'positive' AND COALESCE(antihcv,'') <> 'positive' AND COALESCE(antihiv,'') <> 'positive'
+                                 AND COALESCE(antihbs,'') = ''
                                RETURNING id""", (f"hd_user:{uid}", f"; ปิดเป็นชุดโดยแพทย์: {reason}"))
             elif action == "verify":
                 cur.execute("""UPDATE hd_lab_docs SET verified_status = 'verified', verified_by = %s, verified_at = NOW()
@@ -4822,20 +4870,10 @@ def labs_doc_rows_bulk():
                             (f"hd_user:{uid}", f"; ปฏิเสธโดยแพทย์: {reason}", ids))
             done = [r[0] for r in cur.fetchall()]
         conn.commit()
-    except Exception as e:  # noqa: BLE001 — คอลัมน์บางตัวอาจไม่มีในบางสภาพแวดล้อม → ใช้เงื่อนไขพื้นฐาน
+    except Exception as e:  # noqa: BLE001
         conn.rollback()
-        if action != "reject_empty":
-            conn.close()
-            return jsonify({"error": str(e)[:200]}), 500
-        with conn.cursor() as cur:
-            cur.execute("""UPDATE hd_lab_docs SET verified_status = 'rejected', verified_by = %s, verified_at = NOW()
-                           WHERE COALESCE(verified_status, 'pending') = 'pending'
-                             AND hb IS NULL AND hct IS NULL AND k IS NULL AND na IS NULL AND ca IS NULL AND phos IS NULL
-                             AND plt IS NULL AND hco3 IS NULL
-                             AND COALESCE(hbsag,'') <> 'positive' AND COALESCE(antihcv,'') <> 'positive' AND COALESCE(antihiv,'') <> 'positive'
-                           RETURNING id""", (f"hd_user:{uid}",))
-            done = [r[0] for r in cur.fetchall()]
-        conn.commit()
+        conn.close()
+        return jsonify({"error": str(e)[:200]}), 500
     finally:
         try:
             conn.close()
@@ -17949,9 +17987,24 @@ def _trace_doc(d, storage, cur):
         except Exception:
             raw = None
         if not raw:
-            steps.append({"ok": False, "text": "ไม่มีผลอ่านค่า (_lab_results JSON) — OCR/regex อ่านตัวเลขไม่ได้ และ Lab Sheet Reader ไม่ได้อ่าน (สวิตช์ lab_sheet_ai ปิดตอนส่ง หรือใบไม่ใช่แบบ รพ.ระนอง)"})
-            t["verdict"] = "อ่านค่าไม่ได้ → ไม่มีอะไรให้ลิงก์"
-            t["fix"] = "เปิด ⚙️ lab_sheet_ai แล้วส่งใบใหม่ (ถ่ายใหม่ให้ไม่ซ้ำ) หรือกรอกที่หน้า Lab → 'เพิ่มผล Lab' / อ่านใบที่ /hd/lab-sheet-test"
+            rs = None
+            try:
+                cur.execute("SAVEPOINT tr_rs")
+                cur.execute("SELECT status, tries, note, tried_at FROM hd_lab_rescue WHERE doc_id = %s", (doc_id,))
+                rs = cur.fetchone()
+                cur.execute("RELEASE SAVEPOINT tr_rs")
+            except Exception:
+                cur.execute("ROLLBACK TO SAVEPOINT tr_rs")
+            steps.append({"ok": False, "text": "ไม่มีผลอ่านค่าตอนรับจาก LINE — OCR/regex อ่านตัวเลขไม่ได้ และ Lab Sheet Reader ไม่ได้อ่าน (สวิตช์ lab_sheet_ai ปิดตอนส่ง หรือคิวเต็ม)"})
+            if rs:
+                st_th = {"read_ok": "อ่านซ้ำสำเร็จ → รอซิงก์เข้า HD", "no_values": "AI อ่านซ้ำแล้วไม่พบค่าแล็บในรูป (อาจไม่ใช่ใบแล็บ/ภาพไม่ชัด)",
+                         "ai_fail": f"อ่านซ้ำไม่สำเร็จ (ลองแล้ว {rs[1]} ครั้ง) จะลองอีกรอบถัดไป", "off": "รอเปิดสวิตช์ lab_sheet_ai แล้วระบบจะอ่านซ้ำให้เอง",
+                         "unsupported": "ไฟล์ชนิดนี้อ่านซ้ำไม่ได้"}.get(rs[0], rs[0])
+                steps.append({"ok": rs[0] == "read_ok", "text": f"ระบบอ่านซ้ำอัตโนมัติ: {st_th}" + (f" — {rs[2]}" if rs[2] else "")})
+            else:
+                steps.append({"ok": False, "text": "รอระบบอ่านซ้ำอัตโนมัติ (รอบละ ≤4 ใบ ทุก 5 นาที เมื่อเปิด lab_sheet_ai)"})
+            t["verdict"] = "อ่านค่าไม่ได้ตอนรับ → ระบบจะอ่านซ้ำด้วย AI ให้เอง"
+            t["fix"] = "เปิด ⚙️ lab_sheet_ai แล้วรอ/กด 'ซิงก์ตอนนี้' · ถ้า AI ยังอ่านไม่ได้: กรอกที่หน้า Lab → 'เพิ่มผล Lab' หรือถ่ายใหม่ให้ชัด"
             return t
         try:
             import json as _j
@@ -17960,15 +18013,16 @@ def _trace_doc(d, storage, cur):
         except Exception:
             n = -1
         steps.append({"ok": n > 0, "text": f"ผลอ่านค่า: {n} รายการ" + (" (สถานะ approved ในระบบเอกสาร)" if (rep or {}).get("status") == "approved" else "")})
-        cur.execute("SELECT id, verified_status, lab_date_guess FROM (SELECT id, verified_status, COALESCE(specimen_date, doc_date) AS lab_date_guess FROM hd_lab_docs WHERE doc_id = %s) x", (doc_id,))
+        cur.execute("SELECT id, verified_status, COALESCE(specimen_date, doc_date), verified_by, delta_flags FROM hd_lab_docs WHERE doc_id = %s", (doc_id,))
         row = cur.fetchone()
         if not row:
             steps.append({"ok": False, "text": "ยังไม่ถูกคัดลอกเข้า hd_lab_docs — รอบซิงก์ทุก 5 นาที (เดิม 30 นาที) หรือไม่มีค่าตัวเลขเลย"})
             t["verdict"] = "รอซิงก์"
             t["fix"] = "กด 'ซิงก์ตอนนี้' ด้านบน แล้วดูใหม่"
             return t
-        rid, vs, ld = row
-        steps.append({"ok": True, "text": f"อยู่ใน HD แล้ว (แถว #{rid}, วันที่ {ld}) · สถานะ {vs or 'pending'}"})
+        rid, vs, ld, vby, dflags = row
+        steps.append({"ok": True, "text": f"อยู่ใน HD แล้ว (แถว #{rid}, วันที่ {ld}) · สถานะ {vs or 'pending'}" + (f" โดย {vby}" if vby else "") + (f" · {dflags}" if dflags else "")})
+        t["doc_row_id"] = rid
         if (vs or "pending") == "pending":
             t["verdict"] = "อยู่ใน HD แต่ 'รอยืนยัน' — หน้า Lab แสดงเป็น ⏳ และไม่ถือเป็นค่าทางการจนกว่าจะยืนยัน"
             t["fix"] = "กล่องรอหมอ → แล็บรอยืนยัน → เทียบรูป → ✅ (หรือ 'ยืนยันทั้งชุด')"
@@ -17981,10 +18035,22 @@ def _trace_doc(d, storage, cur):
     if cat in ("rx", "medication"):
         cur.execute("SELECT COUNT(*), SUM(CASE WHEN verify_status='ai_draft' THEN 1 ELSE 0 END), SUM(CASE WHEN verify_status IN ('confirmed','merged') THEN 1 ELSE 0 END) FROM hd_medication_orders WHERE patient_id = %s AND (source_doc LIKE %s OR source_doc = %s)", (pid, f"%{doc_id[:8]}%", doc_id))
         c = cur.fetchone() or (0, 0, 0)
-        cur.execute("SELECT read_id, n_items FROM hd_med_sheet_reads WHERE source_doc = %s", (f"line:{doc_id[:8]}",))
-        rd = cur.fetchall()
-        cur.execute("SELECT n_items FROM hd_med_doc_seen WHERE doc_id = %s", (doc_id,))
-        seen = cur.fetchone()
+        rd = []
+        try:
+            cur.execute("SAVEPOINT tr_rd")
+            cur.execute("SELECT read_id, n_items FROM hd_med_sheet_reads WHERE source_doc = %s", (f"line:{doc_id[:8]}",))
+            rd = cur.fetchall()
+            cur.execute("RELEASE SAVEPOINT tr_rd")
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT tr_rd")
+        seen = None
+        try:
+            cur.execute("SAVEPOINT tr_sn")
+            cur.execute("SELECT n_items FROM hd_med_doc_seen WHERE doc_id = %s", (doc_id,))
+            seen = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT tr_sn")
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT tr_sn")
         if rd:
             steps.append({"ok": True, "text": f"Med Sheet Reader (ขั้น 3) อ่านแล้ว {len(rd)} หน้า · รายการ {sum(x[1] or 0 for x in rd)}"})
         if seen and (seen[0] or 0) < 0:
@@ -18069,10 +18135,48 @@ def documents_sync_now():
         res["med_photo"] = run_med_photo_sync()
     except Exception as e:
         res["med_photo"] = {"error": str(e)[:120]}
-    res["lab"].pop("alerts", None) if isinstance(res.get("lab"), dict) else None
+    if isinstance(res.get("lab"), dict):
+        res["lab"].pop("alerts", None)
     return jsonify(res)
 
 
 @hd_web.route("/doc-trace")
 def doc_trace_page():
     return render_template("hd_doc_trace.html")
+
+
+@hd_bp.route("/labs/doc-rows/<int:rid>/unreject", methods=["POST"])
+@require_role("physician", "admin")
+def lab_doc_unreject(rid):
+    """คืนสถานะ 'รอยืนยัน' ให้ใบที่ถูกปฏิเสธ (ปฏิเสธผิด/บั๊กปิดเป็นชุด) — ไม่ลบอะไร"""
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE hd_lab_docs SET verified_status = 'pending', verified_by = NULL, verified_at = NULL,
+                               delta_flags = TRIM(BOTH '; ' FROM COALESCE(delta_flags,'') || %s)
+                           WHERE id = %s AND verified_status = 'rejected' RETURNING id""",
+                        (f"; คืนสถานะโดย {g.get('hd_username') or g.get('hd_user_id')}", rid))
+            ok = cur.fetchone() is not None
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="lab_doc.unreject", resource_type="lab_doc", resource_id=str(rid), new_values={}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": ok})
+
+
+@hd_bp.route("/labs/repair-bulk-rejects", methods=["POST"])
+@require_role("physician", "admin")
+def lab_repair_bulk_rejects():
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            n = repair_wrong_bulk_rejects(cur, g.get("hd_username") or "")
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="lab_doc.repair_bulk_rejects", resource_type="lab_doc", new_values={"restored": n}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "restored": n})

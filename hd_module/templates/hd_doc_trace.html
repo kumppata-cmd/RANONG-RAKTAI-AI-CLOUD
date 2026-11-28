@@ -15,7 +15,8 @@
     <input id="trHn" placeholder="HN (เว้นว่าง = 30 ใบล่าสุดทุกคน)" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;min-width:200px">
     <input id="trRef" placeholder="หรือรหัสเอกสาร 8 ตัว" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;min-width:160px">
     <button class="btn btn-primary" onclick="trLoad()">🔎 ตามรอย</button>
-    <button class="btn btn-secondary" onclick="trSync()">🔄 ซิงก์ตอนนี้ (แล็บ + รูปยา)</button>
+    <button class="btn btn-secondary" onclick="trSync()">🔄 ซิงก์ตอนนี้ (แล็บ + รูปยา + อ่านซ้ำใบที่ไม่มีค่า)</button>
+    <button class="btn btn-secondary" onclick="trRepair()" title="คืนสถานะใบที่ถูก 'ปิดเป็นชุด' ทั้งที่มีค่าตัวเลข (บั๊ก 28 พ.ย.)">🩹 ซ่อมใบที่ถูกปิดผิด</button>
     <span id="trState" style="font-size:.8rem;color:var(--fg-muted)"></span>
   </div>
   <div style="font-size:.8rem;color:var(--fg-muted);margin-top:6px">
@@ -33,12 +34,27 @@ async function trLoad(){
   const items = d.items||[];
   el.innerHTML = items.map(t=>'<div class="tr-row"><div class="tr-head"><b>'+esc(t.doc8)+'</b> <span class="badge">'+(CAT[t.category]||esc(t.category))+'</span> '+esc(t.when||'')+(t.hn?' · HN '+esc(t.hn):'')+'</div>'
     + (t.steps||[]).map(s=>'<div class="tr-step">'+(s.ok?'✅':'⛔')+' '+esc(s.text)+'</div>').join('')
-    + '<div class="tr-verdict">→ '+esc(t.verdict||'')+'</div>'+(t.fix?'<div class="tr-fix">แก้: '+esc(t.fix)+'</div>':'')+'</div>').join('') || '<div class="card" style="color:var(--fg-muted)">ไม่พบเอกสาร'+(d.error?' ('+esc(d.error)+')':'')+'</div>';
+    + '<div class="tr-verdict">→ '+esc(t.verdict||'')+'</div>'+(t.fix?'<div class="tr-fix">แก้: '+esc(t.fix)+'</div>':'')
+    + (t.doc_row_id && /ปฏิเสธ/.test(t.verdict||'') ? '<div style="margin-top:6px"><button class="btn btn-secondary" onclick="trUnreject('+t.doc_row_id+')">↩️ คืนสถานะรอยืนยัน (ปฏิเสธผิด)</button></div>' : '')
+    + '</div>').join('') || '<div class="card" style="color:var(--fg-muted)">ไม่พบเอกสาร'+(d.error?' ('+esc(d.error)+')':'')+'</div>';
+}
+async function trUnreject(id){
+  if(!confirm('คืนสถานะแถว #'+id+' เป็น "รอยืนยัน" (ไม่ลบอะไร)?')) return;
+  const r = await hdFetch('/hd/api/v1/labs/doc-rows/'+id+'/unreject',{method:'POST'}); const d = await r.json();
+  if(r.ok && d.ok){ showToast('คืนสถานะแล้ว — ไปยืนยันในกล่องรอหมอ','success'); trLoad(); } else showToast(d.error||'ไม่สำเร็จ (เฉพาะแพทย์/แอดมิน)','error');
+}
+async function trRepair(){
+  const r = await hdFetch('/hd/api/v1/labs/repair-bulk-rejects',{method:'POST'}); const d = await r.json();
+  if(r.ok){ showToast('คืนสถานะ '+(d.restored||0)+' ใบ','success'); trLoad(); } else showToast(d.error||'ไม่สำเร็จ','error');
 }
 async function trSync(){
   const st = document.getElementById('trState'); st.textContent = '⏳ กำลังซิงก์…';
   const r = await hdFetch('/hd/api/v1/documents/sync-now',{method:'POST'}); const d = await r.json();
-  st.textContent = 'แล็บ: เพิ่ม '+((d.lab||{}).inserted||0)+' · ไม่รู้ HN '+((d.lab||{}).no_hn||0)+' · ไม่มีค่า '+((d.lab||{}).no_json||0)+' | รูปยา: ร่าง '+((d.med_photo||{}).drafted||0);
+  const L = d.lab||{}, R = L.rescue||{};
+  st.textContent = 'แล็บ: เพิ่ม '+(L.inserted||0)+' · ไม่รู้ HN '+(L.no_hn||0)+' · ไม่มีค่า '+(L.no_json||0)
+    + (L.restored_wrong_rejects?' · คืนสถานะที่ปิดผิด '+L.restored_wrong_rejects:'')
+    + (R.candidates!=null?' | อ่านซ้ำ: ค้าง '+R.candidates+' · อ่านได้ '+(R.read||0)+' · ไม่พบค่า '+(R.no_values||0)+' · ล้ม '+(R.ai_fail||0)+(R.waiting?' · รอ '+R.waiting+(R.waiting===R.candidates?' (ปิดสวิตช์ lab_sheet_ai)':''):''):'')
+    + ' | รูปยา: ร่าง '+((d.med_photo||{}).drafted||0);
   trLoad();
 }
 const _q=new URLSearchParams(location.search); if(_q.get('hn')) document.getElementById('trHn').value=_q.get('hn');

@@ -682,6 +682,16 @@ INSERT INTO hd_schema_version (version, description)
 VALUES ('2.2.0', 'Magic Camera 2.0 — hd_ocr_samples (per-model OCR accuracy from nurse confirmations)')
 ON CONFLICT (version) DO NOTHING;
 
+-- 28 พ.ย. 2569: อ่านซ้ำใบแล็บที่ pipeline อ่านค่าไม่ได้ (hd_module/lab_sync.rescue_unread) — สถานะต่อเอกสาร
+CREATE TABLE IF NOT EXISTS hd_lab_rescue (
+    doc_id TEXT PRIMARY KEY,
+    hn TEXT,
+    status TEXT,
+    tries INTEGER DEFAULT 0,
+    note TEXT,
+    tried_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- v2.0.1: Schema fixes (DROP FK / ALTER type / ADD COLUMN) are applied by the
 -- post-migration script in __init__.py, which runs every boot statement-by-statement.
 """
