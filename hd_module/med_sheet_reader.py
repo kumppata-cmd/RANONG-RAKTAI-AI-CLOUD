@@ -202,8 +202,10 @@ def analyze(raw: dict) -> dict:
             freq_text = " ".join(x for x in (f"{fa:g} × {fb:g}" if (fa and fb) else "", regimen) if x).strip()
         else:
             tablet_like = unit in ("mg", "mcg", "tab", "")
+            # 28 พ.ย. 2569: ยาน้ำ/หน่วยไม่ใช่เม็ด — "1 × 1" หมายถึง 1 โดส ไม่ใช่ 1 ml → ใช้ขนาดต่อครั้งจริง (30 ml)
+            liquid_dose = (dose_v * fa) if (dose_v is not None and fa) else dose_v
             freq_text = " ".join(x for x in (
-                (f"{fa:g} เม็ด" if tablet_like else f"ครั้งละ {fa:g} {unit}") if fa else "",
+                (f"{fa:g} เม็ด" if tablet_like else (f"ครั้งละ {liquid_dose:g} {unit}" if liquid_dose is not None else "")) if fa else "",
                 FREQ_TH.get(int(fb), f"วันละ {fb:g} ครั้ง") if fb else "", regimen) if x).strip() or str(it.get("sig_text") or "").strip()
         item_flags = []
         if canon is None:
@@ -219,6 +221,14 @@ def analyze(raw: dict) -> dict:
                 item_flags.append(f"dose_out_of_range:{per_dose:g}{unit}")
         if per_dose in (0, 0.0):
             item_flags.append("zero_dose")
+        # 28 พ.ย. 2569: ความแรง × จำนวนเม็ด ต้องเท่ากับขนาดต่อครั้งที่อ่านได้ (ถ้าอ่านได้ทั้งสามค่า) — ไม่เท่า = ธงให้คนดู
+        if sig and s_val and dose_v is not None and dose_v != s_val and sig.get("tabs"):
+            expect = s_val * sig["tabs"]
+            if abs(expect - dose_v) > max(0.05 * dose_v, 1e-6):
+                item_flags.append(f"dose_inconsistent:{s_val:g}×{sig['tabs']:g}≠{dose_v:g}")
+        # ความถี่เกินจริงสำหรับยากิน (>4 ครั้ง/วัน) — มักเป็นการอ่าน sig ผิด
+        if times and times > 4 and route == "PO":
+            item_flags.append(f"freq_implausible:{times}/day")
         try:
             conf = max(0.0, min(float(it.get("conf") or 0.0), 1.0))
         except (TypeError, ValueError):
