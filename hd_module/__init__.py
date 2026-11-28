@@ -833,8 +833,9 @@ def _start_daily_reminder_scheduler(app):
                                 logger.info("Pending-summary reminders: %s", _sr)
                         except Exception as _sre:
                             logger.warning("summary reminders: %s", _sre)
-                # Every 30 min (first pass right away): lab documents → hd_lab_docs
-                if lab_tick % 6 == 0:
+                # ทุก 5 นาที (28 พ.ย. 2569: เดิม 30 นาที — แพทย์ส่งใบแล็บทาง LINE แล้วหาค่าใน HD ไม่เจอ):
+                # ใบแล็บจาก LINE → hd_lab_docs · ถูก: ข้ามใบที่รู้จักแล้ว ดึง JSON เฉพาะใบใหม่
+                if lab_tick % 1 == 0:
                     with app.app_context():
                         from .blueprint import run_lab_sync
                         st = ops.run_guarded("lab_sync", run_lab_sync, timeout=180) or {}

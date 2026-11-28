@@ -1,0 +1,47 @@
+{% extends "hd_base.html" %}
+{% block title %}🔎 ตามรอยเอกสาร LINE → HD{% endblock %}
+{% block page_title %}🔎 ตามรอยเอกสาร LINE → HD — ทำไมค่ายังไม่โผล่{% endblock %}
+{% block content %}
+<style>
+  .tr-row{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--card);margin-bottom:8px}
+  .tr-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.9rem}
+  .tr-step{font-size:.82rem;padding:2px 0 2px 6px}
+  .tr-verdict{margin-top:6px;font-weight:700}
+  .tr-fix{font-size:.82rem;color:#a04000}
+  .badge{font-size:.72rem;border-radius:999px;padding:1px 7px;border:1px solid var(--border);background:var(--bg)}
+</style>
+<div class="card" style="margin-bottom:12px">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input id="trHn" placeholder="HN (เว้นว่าง = 30 ใบล่าสุดทุกคน)" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;min-width:200px">
+    <input id="trRef" placeholder="หรือรหัสเอกสาร 8 ตัว" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;min-width:160px">
+    <button class="btn btn-primary" onclick="trLoad()">🔎 ตามรอย</button>
+    <button class="btn btn-secondary" onclick="trSync()">🔄 ซิงก์ตอนนี้ (แล็บ + รูปยา)</button>
+    <span id="trState" style="font-size:.8rem;color:var(--fg-muted)"></span>
+  </div>
+  <div style="font-size:.8rem;color:var(--fg-muted);margin-top:6px">
+    เส้นทางปกติ: LINE รับ → จัดประเภท/แฟ้ม (ต้องรู้ HN) → อ่านค่า (แล็บ: OCR/Lab Sheet Reader · ยา: Med Sheet Reader) → คัดลอกเข้า HD (ทุก 5 นาที) → <b>รอยืนยันในกล่องรอหมอ</b> → แสดงเป็นค่าทางการ · ใบฟอกเลือด: เก็บเป็นเอกสารอย่างเดียว (ยังไม่อ่านค่า)
+  </div>
+</div>
+<div id="trList">⏳</div>
+<script>
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CAT = {lab:'🧪 แล็บ', rx:'💊 ใบยา', medication:'💊 ใบยา', dialysis:'🩸 ใบฟอก', review:'📥 กองกลาง'};
+async function trLoad(){
+  const hn = document.getElementById('trHn').value.trim(), ref = document.getElementById('trRef').value.trim();
+  const el = document.getElementById('trList'); el.textContent = '⏳';
+  const r = await hdFetch('/hd/api/v1/documents/trace?hn='+encodeURIComponent(hn)+'&ref='+encodeURIComponent(ref)); const d = await r.json();
+  const items = d.items||[];
+  el.innerHTML = items.map(t=>'<div class="tr-row"><div class="tr-head"><b>'+esc(t.doc8)+'</b> <span class="badge">'+(CAT[t.category]||esc(t.category))+'</span> '+esc(t.when||'')+(t.hn?' · HN '+esc(t.hn):'')+'</div>'
+    + (t.steps||[]).map(s=>'<div class="tr-step">'+(s.ok?'✅':'⛔')+' '+esc(s.text)+'</div>').join('')
+    + '<div class="tr-verdict">→ '+esc(t.verdict||'')+'</div>'+(t.fix?'<div class="tr-fix">แก้: '+esc(t.fix)+'</div>':'')+'</div>').join('') || '<div class="card" style="color:var(--fg-muted)">ไม่พบเอกสาร'+(d.error?' ('+esc(d.error)+')':'')+'</div>';
+}
+async function trSync(){
+  const st = document.getElementById('trState'); st.textContent = '⏳ กำลังซิงก์…';
+  const r = await hdFetch('/hd/api/v1/documents/sync-now',{method:'POST'}); const d = await r.json();
+  st.textContent = 'แล็บ: เพิ่ม '+((d.lab||{}).inserted||0)+' · ไม่รู้ HN '+((d.lab||{}).no_hn||0)+' · ไม่มีค่า '+((d.lab||{}).no_json||0)+' | รูปยา: ร่าง '+((d.med_photo||{}).drafted||0);
+  trLoad();
+}
+const _q=new URLSearchParams(location.search); if(_q.get('hn')) document.getElementById('trHn').value=_q.get('hn');
+trLoad();
+</script>
+{% endblock %}

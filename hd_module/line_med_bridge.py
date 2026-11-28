@@ -188,6 +188,14 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                         ids.append(cur.fetchone()[0])
                     msr.record_samples(cur, res["read_id"], res.get("form"), hn, drafts, ids)
                     n_drafts += len(ids)
+                # กันรอบ "รูปยาจาก LINE" (ทุก 15 นาที) มาร่างซ้ำ doc เดียวกัน
+                try:
+                    from .medications import MED_SEEN_SQL as _SEEN_SQL
+                    cur.execute(_SEEN_SQL)
+                    cur.execute("INSERT INTO hd_med_doc_seen (doc_id, hn, n_items) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                                (doc_id or src_tag, hn, n_drafts))
+                except Exception as _se:
+                    logger.info("med seen mark: %s", type(_se).__name__)
             conn.commit()
             out.update({"status": "drafted", "hn": hn, "drafts": n_drafts, "flagged": n_flag, "pages": len(pages), "read_ids": read_ids})
             if push_fn and line_user_id:

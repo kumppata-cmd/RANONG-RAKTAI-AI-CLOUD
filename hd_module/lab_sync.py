@@ -83,7 +83,11 @@ def _doc_hn(doc):
         parts = (doc.get("gcs_object_path") or "").split("/")
         if len(parts) >= 5:
             folder = parts[3]
-    return folder.split("_")[0].strip().upper() if folder else ""
+    hn = folder.split("_")[0].strip().upper() if folder else ""
+    # 28 พ.ย. 2569: แฟ้มสำรองของ pipeline ชื่อ "HN12345" (ไม่มีชื่อ) → HN จริงคือ 12345
+    if hn.startswith("HN") and hn[2:].isdigit():
+        hn = hn[2:]
+    return hn
 
 
 def report_to_row(report: dict):

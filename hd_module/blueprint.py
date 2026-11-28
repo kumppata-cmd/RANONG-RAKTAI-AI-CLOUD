@@ -17908,3 +17908,171 @@ def med_sheet_line_hook(filepath, doc_id, patient_hn_folder, line_user_id):
                          name=f"med-sheet-{(doc_id or '')[:8]}", daemon=True)
     t.start()
     return {"status": "queued", "bytes": len(data)}
+
+
+# ── 🔎 28 พ.ย. 2569: ตามรอยเอกสาร LINE → HD (ทำไมค่าไม่โผล่ในหน้า Lab/ยา) ──────────────────
+def _trace_doc(d, storage, cur):
+    """คืน dict อธิบายเส้นทางของเอกสาร 1 ใบ: ประเภท → แฟ้ม/HN → ผลอ่าน → แถวใน HD → สถานะยืนยัน + ข้อแนะนำ"""
+    from .lab_sync import _doc_hn
+    doc_id = d.get("document_id") or ""
+    cat = d.get("category") or ""
+    hn = _doc_hn(d)
+    folder = d.get("patient_hn_folder") or ""
+    when = (d.get("submitted_at") or d.get("received_at") or d.get("upload_date") or "")[:16].replace("T", " ")
+    t = {"doc8": doc_id[:8], "category": cat, "folder": folder, "hn": hn, "when": when, "hidden": bool(d.get("hidden")),
+         "steps": [], "verdict": "", "fix": ""}
+    steps = t["steps"]
+    steps.append({"ok": True, "text": f"รับจาก LINE {when} · ประเภท {cat or '?'}"})
+    if d.get("hidden"):
+        steps.append({"ok": False, "text": f"ถูกซ่อน/ทิ้ง ({d.get('hidden_reason') or ''})"})
+        t["verdict"] = "ถูกซ่อน — ไม่เข้าระบบ HD"
+        t["fix"] = "กู้คืนจากถังขยะในกล่องรอหมอถ้าต้องการ"
+        return t
+    if cat == "review" or not hn:
+        steps.append({"ok": False, "text": "ยังไม่รู้ว่าเป็นของใคร (อยู่ในเอกสารกองกลาง) — HD ต้องรู้ HN ก่อนจึงจะลิงก์ค่า"})
+        t["verdict"] = "ค้างที่กองกลาง"
+        t["fix"] = "กล่องรอหมอ → เอกสารกองกลาง → ↪️ ย้ายเข้า HN แล้วรอ ≤5 นาที"
+        return t
+    cur.execute("SELECT id, patient_name FROM hd_patient_mapping WHERE hn = %s", (hn,))
+    pr = cur.fetchone()
+    if not pr:
+        steps.append({"ok": False, "text": f"แฟ้ม {folder} → HN {hn} แต่ HN นี้ไม่อยู่ในทะเบียน HD"})
+        t["verdict"] = "HN ไม่อยู่ใน HD"
+        t["fix"] = "เพิ่มผู้ป่วยใน HD (ทะเบียนผู้ป่วย) ด้วย HN เดียวกัน หรือย้ายเอกสารเข้า HN ที่ถูก"
+        return t
+    pid, pname = pr
+    steps.append({"ok": True, "text": f"แฟ้ม {folder} → HN {hn} {pname or ''} (อยู่ใน HD)"})
+    if cat == "lab":
+        raw = None
+        try:
+            raw = storage.get(f"_lab_results/{doc_id}.json") if storage else None
+        except Exception:
+            raw = None
+        if not raw:
+            steps.append({"ok": False, "text": "ไม่มีผลอ่านค่า (_lab_results JSON) — OCR/regex อ่านตัวเลขไม่ได้ และ Lab Sheet Reader ไม่ได้อ่าน (สวิตช์ lab_sheet_ai ปิดตอนส่ง หรือใบไม่ใช่แบบ รพ.ระนอง)"})
+            t["verdict"] = "อ่านค่าไม่ได้ → ไม่มีอะไรให้ลิงก์"
+            t["fix"] = "เปิด ⚙️ lab_sheet_ai แล้วส่งใบใหม่ (ถ่ายใหม่ให้ไม่ซ้ำ) หรือกรอกที่หน้า Lab → 'เพิ่มผล Lab' / อ่านใบที่ /hd/lab-sheet-test"
+            return t
+        try:
+            import json as _j
+            rep = _j.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+            n = len(rep.get("results") or [])
+        except Exception:
+            n = -1
+        steps.append({"ok": n > 0, "text": f"ผลอ่านค่า: {n} รายการ" + (" (สถานะ approved ในระบบเอกสาร)" if (rep or {}).get("status") == "approved" else "")})
+        cur.execute("SELECT id, verified_status, lab_date_guess FROM (SELECT id, verified_status, COALESCE(specimen_date, doc_date) AS lab_date_guess FROM hd_lab_docs WHERE doc_id = %s) x", (doc_id,))
+        row = cur.fetchone()
+        if not row:
+            steps.append({"ok": False, "text": "ยังไม่ถูกคัดลอกเข้า hd_lab_docs — รอบซิงก์ทุก 5 นาที (เดิม 30 นาที) หรือไม่มีค่าตัวเลขเลย"})
+            t["verdict"] = "รอซิงก์"
+            t["fix"] = "กด 'ซิงก์ตอนนี้' ด้านบน แล้วดูใหม่"
+            return t
+        rid, vs, ld = row
+        steps.append({"ok": True, "text": f"อยู่ใน HD แล้ว (แถว #{rid}, วันที่ {ld}) · สถานะ {vs or 'pending'}"})
+        if (vs or "pending") == "pending":
+            t["verdict"] = "อยู่ใน HD แต่ 'รอยืนยัน' — หน้า Lab แสดงเป็น ⏳ และไม่ถือเป็นค่าทางการจนกว่าจะยืนยัน"
+            t["fix"] = "กล่องรอหมอ → แล็บรอยืนยัน → เทียบรูป → ✅ (หรือ 'ยืนยันทั้งชุด')"
+        elif vs == "rejected":
+            t["verdict"] = "ถูกปฏิเสธในกล่องรอหมอ — ไม่แสดง"
+            t["fix"] = "ถ้าปฏิเสธผิด กรอกใหม่ที่หน้า Lab"
+        else:
+            t["verdict"] = "ลิงก์สำเร็จ — แสดงในหน้า Lab แล้ว"
+        return t
+    if cat in ("rx", "medication"):
+        cur.execute("SELECT COUNT(*), SUM(CASE WHEN verify_status='ai_draft' THEN 1 ELSE 0 END), SUM(CASE WHEN verify_status IN ('confirmed','merged') THEN 1 ELSE 0 END) FROM hd_medication_orders WHERE patient_id = %s AND (source_doc LIKE %s OR source_doc = %s)", (pid, f"%{doc_id[:8]}%", doc_id))
+        c = cur.fetchone() or (0, 0, 0)
+        cur.execute("SELECT read_id, n_items FROM hd_med_sheet_reads WHERE source_doc = %s", (f"line:{doc_id[:8]}",))
+        rd = cur.fetchall()
+        cur.execute("SELECT n_items FROM hd_med_doc_seen WHERE doc_id = %s", (doc_id,))
+        seen = cur.fetchone()
+        if rd:
+            steps.append({"ok": True, "text": f"Med Sheet Reader (ขั้น 3) อ่านแล้ว {len(rd)} หน้า · รายการ {sum(x[1] or 0 for x in rd)}"})
+        if seen and (seen[0] or 0) < 0:
+            why = {-1: "ไม่รู้ HN", -2: "ไม่ใช่รูป (PDF) — รอบรูปยาเดิมอ่านเฉพาะ jpg/png", -3: "ดึงไฟล์ไม่ได้", -4: "AI อ่านไม่ได้"}.get(seen[0], "?")
+            steps.append({"ok": False, "text": f"รอบ 'รูปยาจาก LINE' ข้ามใบนี้: {why}"})
+        if c[0]:
+            steps.append({"ok": True, "text": f"ร่างยา {c[0]} รายการ · รอยืนยัน {c[1] or 0} · รับแล้ว {c[2] or 0}"})
+            t["verdict"] = "ลิงก์สำเร็จ" + (" — ยังรอยืนยันในกล่องรอหมอ" if (c[1] or 0) else "")
+            t["fix"] = "กล่องรอหมอ → ร่างยา → รับทั้งใบ" if (c[1] or 0) else ""
+        else:
+            steps.append({"ok": False, "text": "ยังไม่มีร่างยาจากใบนี้"})
+            t["verdict"] = "ยังไม่ได้อ่าน/ไม่ได้ร่าง"
+            t["fix"] = "เปิด ⚙️ med_sheet_ai (ขั้น 3) แล้วส่งใหม่ หรืออ่านที่หน้า 'อ่านใบยา (AI)' แล้วกดสร้างร่าง"
+        return t
+    if cat == "dialysis":
+        steps.append({"ok": False, "text": "ใบฟอกเลือดจาก LINE ถูกเก็บเป็นเอกสารเท่านั้น — ยังไม่มีตัวอ่านค่าเข้า session/worksheet ของ HD"})
+        t["verdict"] = "ยังไม่มีการลิงก์อัตโนมัติ (ตามออกแบบปัจจุบัน)"
+        t["fix"] = "ค่าฟอกบันทึกในหน้า HD (Magic Camera/ใบงาน) · ถ้าต้องการ 'Dialysis Sheet Reader' ต้องออกแบบเพิ่ม"
+        return t
+    t["verdict"] = f"ประเภท {cat} ไม่มีการลิงก์เข้า HD"
+    return t
+
+
+@hd_bp.route("/documents/trace", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def documents_trace():
+    """?hn=<HN> หรือ ?ref=<doc8> · ล่าสุด 30 ใบ (lab/rx/dialysis/review) พร้อมคำอธิบายทีละขั้น"""
+    di = current_app.config.get("DOC_INDEX")
+    storage = current_app.config.get("STORAGE_OBJ")
+    if di is None:
+        return jsonify({"items": [], "error": "document index ไม่พร้อม"})
+    try:
+        di._ensure_fresh()
+    except Exception:
+        pass
+    from .lab_sync import _doc_hn
+    hn = (request.args.get("hn") or "").strip()
+    ref = (request.args.get("ref") or "").strip().lower()
+    docs = []
+    for d in list(getattr(di, "_doc_map", {}).values()) or list(getattr(di, "_docs", [])):
+        if ref and not (d.get("document_id") or "").lower().startswith(ref):
+            continue
+        if hn and _doc_hn(d) != hn.upper():
+            continue
+        if not ref and not hn and (d.get("category") or "") not in ("lab", "rx", "dialysis", "review"):
+            continue
+        docs.append(d)
+    docs.sort(key=lambda d: (d.get("submitted_at") or d.get("received_at") or d.get("upload_date") or ""), reverse=True)
+    conn = _w3_db()
+    out = []
+    if conn is None:
+        return jsonify({"items": [], "error": "no db"})
+    try:
+        with conn.cursor() as cur:
+            for d in docs[:30]:
+                try:
+                    cur.execute("SAVEPOINT tr")
+                    out.append(_trace_doc(d, storage, cur))
+                    cur.execute("RELEASE SAVEPOINT tr")
+                except Exception as e:
+                    try:
+                        cur.execute("ROLLBACK TO SAVEPOINT tr")
+                    except Exception:
+                        pass
+                    out.append({"doc8": (d.get("document_id") or "")[:8], "category": d.get("category"), "verdict": f"ตรวจไม่ได้: {type(e).__name__}", "steps": [], "fix": ""})
+        conn.rollback()
+    finally:
+        conn.close()
+    return jsonify({"items": out, "count": len(docs)})
+
+
+@hd_bp.route("/documents/sync-now", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def documents_sync_now():
+    """ซิงก์แล็บ + รูปยา ทันที (แทนการรอรอบ 5/15 นาที)"""
+    res = {}
+    try:
+        res["lab"] = run_lab_sync()
+    except Exception as e:
+        res["lab"] = {"error": str(e)[:120]}
+    try:
+        res["med_photo"] = run_med_photo_sync()
+    except Exception as e:
+        res["med_photo"] = {"error": str(e)[:120]}
+    res["lab"].pop("alerts", None) if isinstance(res.get("lab"), dict) else None
+    return jsonify(res)
+
+
+@hd_web.route("/doc-trace")
+def doc_trace_page():
+    return render_template("hd_doc_trace.html")
