@@ -252,6 +252,21 @@
   </div>
 </div>
 
+<!-- 29 พ.ย. 2569: 🪞 เงาสอง — Digital Clone ของวิธีตัดสินใจของแพทย์ (อนุมัติ 28 พ.ย.) -->
+<div class="card setting-card">
+  <div class="card-header"><span>🪞 เงาสอง — เรียนรู้วิธีตัดสินใจของแพทย์เอง (shadow mode)</span><button class="btn btn-primary save-btn" onclick="saveSetting('shadow_clone')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_shadow_clone"><option value="off">ปิด — เรียนรู้ได้เฉพาะเมื่อกดเองที่หน้า /hd/clone</option><option value="on">เปิด — ทุกชั่วโมง: เก็บคำตัดสินใหม่ · ทำนายข้อเสนอที่ค้างก่อนแพทย์ตัดสิน · เทียบผล</option></select>
+    <div class="setting-desc">เรียนจากคำตัดสินจริงที่มีอยู่แล้ว (ESA · น้ำหนักแห้ง · Lab-Autopilot · ประเด็นหมอเงา · การเริ่มยา) + บริบทผู้ป่วย ณ ตอนนั้น → จับคู่เคสคล้าย (k-nearest) → "ปกติอาจารย์ทำแบบนี้ (ตรง x% จาก n เคส)" · <b>แนะนำเท่านั้น ไม่สั่ง ไม่แก้อะไร ไม่ส่งถึงผู้ป่วย</b> · เห็นได้เฉพาะแพทย์/แอดมินจนกว่าขอบเขตนั้นจะตรง ≥ เกณฑ์ใน 4 สัปดาห์ · หน้า <a href="/hd/clone">/hd/clone</a></div>
+    <div class="setting-status" id="status_shadow_clone"></div>
+  </div>
+  <div class="form-group"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px">
+    <div><div style="font-size:.74rem;color:var(--fg-muted)">เคสคล้ายขั้นต่ำก่อนกล้าทำนาย</div><div style="display:flex;gap:4px"><input type="number" class="form-control" id="setting_shadow_clone_min_cases" placeholder="5" min="3" max="50"><button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('shadow_clone_min_cases')">💾</button></div><div class="setting-status" id="status_shadow_clone_min_cases"></div></div>
+    <div><div style="font-size:.74rem;color:var(--fg-muted)">เกณฑ์ % ตรง เพื่อ "พร้อมให้คนอื่นเห็น"</div><div style="display:flex;gap:4px"><input type="number" class="form-control" id="setting_shadow_clone_gate" placeholder="80" min="50" max="100"><button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('shadow_clone_gate')">💾</button></div><div class="setting-status" id="status_shadow_clone_gate"></div></div>
+    <div><div style="font-size:.74rem;color:var(--fg-muted)">เรียนรู้เฉพาะผู้ตัดสิน (username · ว่าง = ทุกคน)</div><div style="display:flex;gap:4px"><input type="text" class="form-control" id="setting_shadow_clone_physician" placeholder="เช่น kamphon"><button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('shadow_clone_physician')">💾</button></div><div class="setting-status" id="status_shadow_clone_physician"></div></div>
+  </div></div>
+</div>
+
 <!-- 🩸 Kidney Twin (27 พ.ย. 2569): IDH early warning -->
 <div class="card setting-card">
   <div class="card-header">

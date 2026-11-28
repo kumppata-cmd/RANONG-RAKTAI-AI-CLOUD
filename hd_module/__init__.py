@@ -986,6 +986,16 @@ def _start_daily_reminder_scheduler(app):
                     with app.app_context():
                         from .blueprint import shadow_doc_scheduled
                         logger.info("Shadow doc: %s", ops.run_guarded("shadow_doc", shadow_doc_scheduled, timeout=240))
+                # 29 พ.ย. 2569: 🪞 เงาสอง — ทุกชั่วโมง (นาที ≥10) เก็บคำตัดสินใหม่/เทียบคำทำนาย/ทำนายข้อเสนอค้าง · เฉพาะเมื่อเปิดสวิตช์ shadow_clone
+                try:
+                    if now.minute >= 10:
+                        from .shadow_clone import is_enabled as _sc_on
+                        with app.app_context():
+                            if _sc_on() and _claim_once(app, "shadow_clone", now.replace(minute=0, second=0, microsecond=0)):
+                                from .blueprint import shadow_clone_scheduled
+                                logger.info("Shadow clone: %s", ops.run_guarded("shadow_clone", shadow_clone_scheduled, timeout=180))
+                except Exception as _sc_e:  # noqa: BLE001
+                    logger.warning("shadow clone tick: %s", _sc_e)
                 # 07:30 Thai time: Morning Brief → physician LINE (B7)
                 if now.hour == 7 and now.minute >= 30 and last_brief_date != now.date():
                     last_brief_date = now.date()

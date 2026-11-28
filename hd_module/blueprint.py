@@ -12569,6 +12569,7 @@ def update_settings():
         "pill_check",                                                # 28 พ.ย. 2569: 💊 ตรวจกำยา
         "med_sheet_ai",                                              # 28 พ.ย. 2569: 💊📄 ใบยาจาก LINE → ร่าง (ขั้น 3 อนุมัติ)
         "bruit_check",                                               # 28 พ.ย. 2569: 🩺 ฟังเสียงเส้นฟอก
+        "shadow_clone", "shadow_clone_min_cases", "shadow_clone_gate", "shadow_clone_physician",   # 29 พ.ย. 2569: 🪞 เงาสอง
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
@@ -18280,3 +18281,155 @@ def medications_dedup_drafts():
     log_action(user_id=g.get("hd_user_id"), action="med.dedup_drafts", resource_type="patient", resource_id=hn or "all",
                new_values={"merged": n}, ip_address=request.remote_addr or "")
     return jsonify({"ok": True, "merged": n})
+
+
+# ── 🪞 เงาสอง — Digital Clone ของวิธีตัดสินใจของแพทย์ (29 พ.ย. 2569, อนุมัติ 28 พ.ย. 23:5x) ───────
+# แนะนำเท่านั้น ไม่สั่ง ไม่เปลี่ยนอะไร · ตารางใหม่ 3 ตาราง · สวิตช์ shadow_clone (ปิดเป็นค่าเริ่มต้น)
+
+def _clone_opts():
+    from . import shadow_clone as _sc
+    try:
+        min_cases = int(float(get_setting_value(_sc.MIN_CASES_KEY, str(_sc.DEFAULT_MIN_CASES)) or _sc.DEFAULT_MIN_CASES))
+    except (TypeError, ValueError):
+        min_cases = _sc.DEFAULT_MIN_CASES
+    try:
+        gate = float(get_setting_value(_sc.GATE_KEY, str(_sc.DEFAULT_GATE)) or _sc.DEFAULT_GATE)
+    except (TypeError, ValueError):
+        gate = _sc.DEFAULT_GATE
+    phys = (get_setting_value(_sc.PHYSICIAN_KEY, "") or "").strip() or None
+    return {"min_cases": max(3, min_cases), "gate": gate, "physician": phys}
+
+
+def run_shadow_clone(trigger="manual", user=None):
+    """รอบเรียนรู้: เก็บคำตัดสินใหม่ → เทียบคำทำนายเก่ากับของจริง → ทำนายข้อเสนอที่ยังค้าง (ทำซ้ำได้ ไม่มีผลข้างเคียง)."""
+    from . import shadow_clone as _sc
+    conn = _w3_db()
+    if conn is None:
+        return {"error": "no database"}
+    try:
+        o = _clone_opts()
+        res = _sc.run_cycle(conn, physician=o["physician"], min_cases=o["min_cases"])
+    finally:
+        conn.close()
+    try:
+        log_action(user_id=user, action="shadow_clone.run", resource_type="shadow_clone", new_values=res | {"trigger": trigger}, ip_address="")
+    except Exception:
+        pass
+    return res
+
+
+def shadow_clone_scheduled():
+    """เรียกจาก scheduler ทุกชั่วโมง — ทำงานเฉพาะเมื่อเปิดสวิตช์ shadow_clone"""
+    from . import shadow_clone as _sc
+    if not _sc.is_enabled():
+        return {"skipped": "off"}
+    return run_shadow_clone(trigger="scheduled")
+
+
+@hd_bp.route("/clone/status", methods=["GET"])
+@require_role("physician", "admin")
+def clone_status():
+    from . import shadow_clone as _sc
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        o = _clone_opts()
+        return jsonify(_sc.status(conn, gate=o["gate"], physician=o["physician"], min_cases=o["min_cases"],
+                                  with_backtest=request.args.get("backtest", "1") != "0"))
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/clone/run", methods=["POST"])
+@require_role("physician", "admin")
+def clone_run():
+    """กด 'เรียนรู้ตอนนี้' — ทำได้แม้สวิตช์ยังปิด (ไม่ส่งอะไรออกไปไหน)"""
+    return jsonify(run_shadow_clone(trigger="manual", user=g.get("hd_user_id")))
+
+
+@hd_bp.route("/clone/predictions", methods=["GET"])
+@require_role("physician", "admin")
+def clone_predictions():
+    from . import shadow_clone as _sc
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"predictions": []})
+    try:
+        _sc.ensure_tables(conn)
+        return jsonify({"predictions": _sc.list_predictions(conn, status=request.args.get("status", "open"), hn=request.args.get("hn") or None,
+                                                             limit=min(300, int(request.args.get("limit", 100) or 100)))})
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/clone/ledger", methods=["GET"])
+@require_role("physician", "admin")
+def clone_ledger():
+    from . import shadow_clone as _sc
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"ledger": []})
+    try:
+        _sc.ensure_tables(conn)
+        return jsonify({"ledger": _sc.list_ledger(conn, domain=request.args.get("domain") or None, hn=request.args.get("hn") or None,
+                                                  limit=min(500, int(request.args.get("limit", 100) or 100)))})
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/clone/patterns", methods=["POST"])
+@require_role("physician", "admin")
+def clone_patterns():
+    """ให้ AI สรุปแบบแผนของแพทย์ในขอบเขตหนึ่งเป็นภาษาคน (เก็บไว้ดูย้อนหลัง) body {domain}"""
+    from . import shadow_clone as _sc
+    body = request.get_json(silent=True) or {}
+    domain = (body.get("domain") or "").strip()[:30]
+    if not domain:
+        return jsonify({"error": "domain required"}), 400
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        o = _clone_opts()
+        model = (get_setting_value("ask_chart_model", "") or get_setting_value("ai_vision_model", "") or "").strip() or None
+        res = _sc.summarize_patterns(conn, domain, model=model, physician=o["physician"])
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="shadow_clone.patterns", resource_type="shadow_clone", resource_id=domain,
+               new_values={"n_cases": res.get("n_cases"), "error": res.get("error")}, ip_address=request.remote_addr or "")
+    return jsonify(res), (200 if not res.get("error") else 502)
+
+
+@hd_bp.route("/clone/backtest/<path:domain>", methods=["GET"])
+@require_role("physician", "admin")
+def clone_backtest(domain):
+    from . import shadow_clone as _sc
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        o = _clone_opts()
+        _sc.ensure_tables(conn)
+        return jsonify(_sc.backtest(conn, domain, physician=o["physician"], min_cases=o["min_cases"]))
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/patients/hn/<hn>/clone", methods=["GET"])
+@require_role("physician", "admin")
+def clone_patient(hn):
+    from . import shadow_clone as _sc
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        _sc.ensure_tables(conn)
+        return jsonify(_sc.patient_view(conn, hn))
+    finally:
+        conn.close()
+
+
+@hd_web.route("/clone")
+def clone_page():
+    return render_template("hd_clone.html")

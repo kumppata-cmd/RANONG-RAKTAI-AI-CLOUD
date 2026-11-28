@@ -1,0 +1,190 @@
+{% extends "hd_base.html" %}
+{% block title %}🪞 เงาสอง{% endblock %}
+{% block nav_clone %}active{% endblock %}
+{% block page_title %}🪞 เงาสอง — Digital Clone ของวิธีตัดสินใจของแพทย์{% endblock %}
+{% block content %}
+<style>
+  .sc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+  .sc-tile{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--card)}
+  .sc-dom{font-weight:700;font-size:.95rem}
+  .sc-big{font-size:1.7rem;font-weight:800;line-height:1.1;margin:4px 0}
+  .sc-sub{font-size:.74rem;color:var(--fg-muted)}
+  .sc-gate{font-size:.72rem;border-radius:999px;padding:1px 8px;border:1px solid var(--border);margin-left:6px}
+  .sc-gate.on{border-color:#1a7f37;color:#1a7f37;background:rgba(26,127,55,.08)}
+  .sc-gate.off{color:var(--fg-muted)}
+  .sc-row{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:10px 12px;margin-bottom:8px}
+  .sc-name{font-weight:700}.sc-hn{font-family:monospace;font-size:.8rem;color:var(--fg-muted);margin-left:6px}
+  .sc-pred{margin-top:3px;line-height:1.5}
+  .sc-pred b{color:#1e3a8a}
+  .sc-meta{font-size:.74rem;color:var(--fg-muted);margin-top:3px}
+  .sc-nb{font-size:.78rem;margin-top:6px;border-top:1px dashed var(--border);padding-top:6px;display:none}
+  .sc-nb div{padding:2px 0}
+  .sc-toggle{font-size:.76rem;color:#1e3a8a;cursor:pointer;background:none;border:0;padding:0;margin-top:4px}
+  .sc-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 8px}
+  .sc-tab{padding:6px 12px;border-radius:999px;border:1px solid var(--border);background:var(--card);cursor:pointer;font-size:.84rem}
+  .sc-tab.active{background:#1e3a8a;color:#fff;border-color:#1e3a8a}
+  .sc-miss{color:#b45309}.sc-hit{color:#1a7f37}
+  .sc-pat{white-space:pre-wrap;line-height:1.55;font-size:.9rem}
+  .sc-empty{color:var(--fg-muted);font-size:.86rem;padding:8px 0}
+  .sc-bar{height:6px;border-radius:3px;background:var(--bg);overflow:hidden;margin-top:4px}
+  .sc-bar i{display:block;height:100%;background:#1e3a8a}
+</style>
+<div class="card" style="margin-bottom:12px">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <div style="flex:1;min-width:260px;font-size:.86rem;color:var(--fg-muted)">
+      ระบบเรียนรู้ <b>วิธีตัดสินใจของอาจารย์เอง</b> จากคำตัดสินจริงที่บันทึกไว้แล้ว (ESA · น้ำหนักแห้ง · เหล็ก/Ca-P-PTH/วิตามินดี/HBV · ประเด็นหมอเงา · การเริ่มยา)
+      จับคู่กับบริบทผู้ป่วย ณ เวลานั้น → <b>ทำนายก่อนอาจารย์ตัดสิน</b> แล้ววัดว่าตรงกี่ % (shadow mode) · ถึงเกณฑ์ <span id="scGate">80</span>% ใน 4 สัปดาห์ (≥10 เคส) จึงนับว่า "พร้อมให้คนอื่นเห็น"
+      · <b>แนะนำเท่านั้น ไม่สั่ง ไม่เปลี่ยนอะไร</b> <span id="scSwitch"></span>
+    </div>
+    <button class="btn btn-secondary" onclick="scRun()">🧠 เรียนรู้ + ทำนายตอนนี้</button>
+    <button class="btn btn-secondary" onclick="scLoad()">🔄 โหลดใหม่</button>
+  </div>
+  <div id="scRunOut" style="font-size:.8rem;margin-top:6px;white-space:pre-wrap"></div>
+</div>
+
+<div id="scBoard" class="sc-grid"><div class="sc-empty">⏳ กำลังโหลด…</div></div>
+<div class="sc-sub" style="margin-top:6px" id="scLedgerInfo"></div>
+
+<div class="sc-tabs">
+  <button class="sc-tab active" data-tab="open" onclick="scTab('open')">🔮 คำทำนายที่รอผล</button>
+  <button class="sc-tab" data-tab="mirror" onclick="scTab('mirror')">🪞 กระจกส่องตัวเอง (7 วัน)</button>
+  <button class="sc-tab" data-tab="resolved" onclick="scTab('resolved')">✅ เทียบผลแล้ว</button>
+  <button class="sc-tab" data-tab="ledger" onclick="scTab('ledger')">📒 บันทึกการตัดสินใจ</button>
+  <button class="sc-tab" data-tab="patterns" onclick="scTab('patterns')">🧾 แบบแผนเป็นภาษาคน (AI)</button>
+</div>
+<div id="scPanel"><div class="sc-empty">⏳</div></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const qs = new URLSearchParams(location.search);
+const HN = qs.get('hn') || '';
+let STATE = null, TAB = 'open';
+const pct = v => (v==null ? '—' : (Math.round(v*10)/10) + '%');
+
+async function scLoad(){
+  try{
+    const r = await hdFetch('/hd/api/v1/clone/status');
+    STATE = await r.json();
+    if(STATE.error){ document.getElementById('scBoard').innerHTML = '<div class="sc-empty">'+esc(STATE.error)+'</div>'; return; }
+    document.getElementById('scGate').textContent = STATE.gate;
+    document.getElementById('scSwitch').innerHTML = STATE.enabled ? '<span class="sc-gate on">สวิตช์: เปิด — เรียนรู้ทุกชั่วโมง</span>'
+      : '<span class="sc-gate off">สวิตช์: ปิด — กด "เรียนรู้ตอนนี้" ได้ หรือเปิดที่ <a href="/hd/settings">⚙️ ตั้งค่า → shadow_clone</a></span>';
+    renderBoard(); scTab(TAB);
+  }catch(e){ document.getElementById('scBoard').innerHTML = '<div class="sc-empty">โหลดไม่ได้: '+esc(e.message)+'</div>'; }
+}
+
+function renderBoard(){
+  const b = STATE.board || [];
+  const info = document.getElementById('scLedgerInfo');
+  info.textContent = `บันทึกการตัดสินใจทั้งหมด ${STATE.ledger_total||0} รายการ` + (STATE.ledger_from ? ` (${STATE.ledger_from.slice(0,10)} → ${(STATE.ledger_to||'').slice(0,10)})` : '')
+    + (STATE.physicians?.length ? ' · ผู้ตัดสิน: ' + STATE.physicians.map(p=>`${p.physician} ${p.n}`).join(', ') : '')
+    + (STATE.physician_filter ? ` · เรียนรู้เฉพาะ "${STATE.physician_filter}"` : '');
+  if(!b.length){ document.getElementById('scBoard').innerHTML = '<div class="sc-empty">ยังไม่มีบันทึกการตัดสินใจ — กด "เรียนรู้ + ทำนายตอนนี้" เพื่อเก็บจากข้อเสนอ ESA/DW/Lab-Autopilot/หมอเงา ที่เคยตัดสินไปแล้ว</div>'; return; }
+  document.getElementById('scBoard').innerHTML = b.map(d => {
+    const bt = d.backtest && d.backtest.agree_pct != null ? `ย้อนทดสอบ ${pct(d.backtest.agree_pct)} (${d.backtest.agree}/${d.backtest.evaluated})` : 'ย้อนทดสอบ: เคสยังน้อย';
+    const live = d.window_pct != null ? pct(d.window_pct) : (d.agree_pct != null ? pct(d.agree_pct) : '—');
+    return `<div class="sc-tile">
+      <div class="sc-dom">${esc(d.domain_th)} ${d.gate_passed ? '<span class="sc-gate on">ผ่านเกณฑ์</span>' : '<span class="sc-gate off">shadow</span>'}</div>
+      <div class="sc-big">${live}</div>
+      <div class="sc-bar"><i style="width:${Math.max(0,Math.min(100, d.window_pct ?? d.agree_pct ?? 0))}%"></i></div>
+      <div class="sc-sub">ตรง 4 สัปดาห์: ${d.window_resolved} เคส · ทั้งหมด ${d.agree}/${d.resolved} · รอผล ${d.open}</div>
+      <div class="sc-sub">เรียนจาก ${d.ledger} คำตัดสิน · ${bt}</div>
+    </div>`; }).join('');
+}
+
+function scTab(t){
+  TAB = t;
+  document.querySelectorAll('.sc-tab').forEach(x => x.classList.toggle('active', x.dataset.tab===t));
+  const p = document.getElementById('scPanel');
+  if(t==='mirror') return renderMirror(p);
+  if(t==='patterns') return renderPatterns(p);
+  if(t==='ledger') return loadLedger(p);
+  return loadPred(p, t);
+}
+
+function nbHtml(n){
+  const rows = (n.neighbors||[]).map(x => `<div>• HN ${esc(x.hn)} · ${esc((x.decided_at||'').slice(0,10))} · ${esc(x.brief)} → <b>${esc(DEC(x.decision))}</b> <span class="sc-sub">(ระยะ ${x.distance})</span></div>`).join('');
+  const votes = n.votes ? '<div class="sc-sub">คะแนน: '+Object.entries(n.votes).map(([k,v])=>`${esc(DEC(k))} ${v}%`).join(' · ')+'</div>' : '';
+  return `<div class="sc-nb">${rows}${votes}</div>`;
+}
+const DEC_TH = {increase:'เพิ่ม ESA',decrease:'ลด ESA',hold:'งด ESA ชั่วคราว',resume:'กลับมาให้ ESA',review:'ทบทวน ESA',iron:'ให้เหล็กก่อน',keep:'คงเดิม/ไม่รับข้อเสนอ',up:'เพิ่ม DW',down:'ลด DW',iron_iv:'ให้เหล็ก IV',iron_hold:'งดเหล็ก',binder_up:'เพิ่ม/เริ่ม binder',binder_hold:'ลด/งด binder',ca_review:'ทบทวน Ca',pth_treat:'รักษา PTH สูง',vitd_active_hold:'ลด/งด active vit D',vitd_supp:'เสริมวิตามินดี',hbv_booster:'ฉีด HBV booster',ack:'รับทราบ',dismiss:'ปิดประเด็น'};
+const DEC = k => DEC_TH[k] || k || '—';
+
+async function loadPred(p, status){
+  p.innerHTML = '<div class="sc-empty">⏳</div>';
+  const r = await hdFetch('/hd/api/v1/clone/predictions?status='+status+(HN?'&hn='+encodeURIComponent(HN):''));
+  const j = await r.json(); const L = j.predictions || [];
+  if(!L.length){ p.innerHTML = '<div class="sc-empty">'+(status==='open' ? 'ไม่มีข้อเสนอค้างให้ทำนายตอนนี้ — เมื่อ ESA/DW/Lab-Autopilot/หมอเงา สร้างข้อเสนอใหม่ เงาสองจะทำนายก่อนที่อาจารย์จะเห็น' : 'ยังไม่มีคำทำนายที่เทียบผลแล้ว')+'</div>'; return; }
+  p.innerHTML = L.map((x,i) => {
+    const prop = x.proposal || {};
+    const propTxt = prop.proposed_action ? `ข้อเสนอระบบ: ${esc(DEC(prop.proposed_action))}${prop.proposed_dose?' '+esc(prop.proposed_dose):''}${prop.proposed?' '+esc(prop.proposed):''}` : (prop.direction ? `ข้อเสนอระบบ: DW ${esc(prop.from)} → ${esc(prop.to)}` : (prop.rule ? `ประเด็น: ${esc(prop.text)}` : ''));
+    const res = x.actual ? `<div class="sc-meta ${x.matched?'sc-hit':'sc-miss'}">${x.matched?'✅ ตรง':'❌ ไม่ตรง'} — อาจารย์ตัดสิน: <b>${esc(DEC(x.actual))}</b> (${esc((x.resolved_at||'').slice(0,16).replace('T',' '))})</div>` : '';
+    return `<div class="sc-row">
+      <div><span class="sc-name">${esc(x.name||'')}</span><span class="sc-hn">HN ${esc(x.hn)}</span> <span class="sc-gate off">${esc(x.domain_th)}</span></div>
+      <div class="sc-pred">${x.predicted ? `เงาสองคาดว่าอาจารย์จะ <b>${esc(DEC(x.predicted))}</b> (มั่นใจ ${x.confidence}% · ${esc(x.reason||'')})` : `<span class="sc-sub">${esc(x.reason||'ยังเรียนรู้ไม่พอ')}</span>`}</div>
+      <div class="sc-meta">${propTxt}${x.brief?' · บริบท: '+esc(x.brief):''} · ทำนายเมื่อ ${esc((x.created_at||'').slice(0,16).replace('T',' '))}</div>
+      ${res}
+      ${(x.neighbors||[]).length ? `<button class="sc-toggle" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='block'?'none':'block'">▸ เคสในอดีตของอาจารย์ที่คล้ายที่สุด ${x.neighbors.length} เคส</button>${nbHtml(x)}` : ''}
+    </div>`; }).join('');
+}
+
+function renderMirror(p){
+  const m = STATE.mirror || {items:[]};
+  const head = `<div class="sc-sub" style="margin-bottom:8px">7 วันที่ผ่านมา: เทียบผลแล้ว ${m.resolved} เคส · ตรงแบบแผนตัวเอง ${m.agree} · <b>ต่างจากแบบแผนตัวเอง ${m.off_pattern}</b> — ไม่ได้แปลว่าผิด: เป็นกระจกให้เห็นว่าเมื่อไรอาจารย์แหกกฎของตัวเอง</div>`;
+  if(!m.items.length){ p.innerHTML = head + '<div class="sc-empty">ไม่มีคำตัดสินที่ต่างจากแบบแผนใน 7 วัน</div>'; return; }
+  p.innerHTML = head + m.items.map(x => `<div class="sc-row">
+    <div><span class="sc-hn">HN ${esc(x.hn)}</span> <span class="sc-gate off">${esc(x.domain_th)}</span> <span class="sc-sub">${esc((x.resolved_at||'').slice(0,16).replace('T',' '))}</span></div>
+    <div class="sc-pred">แบบแผนเดิม: <b>${esc(x.predicted_th)}</b> (${x.confidence}% จาก ${x.n_cases} เคส) → ครั้งนี้ตัดสิน: <b class="sc-miss">${esc(x.actual_th)}</b></div>
+    ${x.votes ? '<div class="sc-sub">คะแนนตอนทำนาย: '+Object.entries(x.votes).map(([k,v])=>`${esc(DEC(k))} ${v}%`).join(' · ')+'</div>' : ''}
+  </div>`).join('');
+}
+
+async function loadLedger(p){
+  p.innerHTML = '<div class="sc-empty">⏳</div>';
+  const r = await hdFetch('/hd/api/v1/clone/ledger?limit=150'+(HN?'&hn='+encodeURIComponent(HN):''));
+  const j = await r.json(); const L = j.ledger || [];
+  if(!L.length){ p.innerHTML = '<div class="sc-empty">ยังไม่มีบันทึก — กด "เรียนรู้ + ทำนายตอนนี้"</div>'; return; }
+  p.innerHTML = L.map(x => `<div class="sc-row">
+    <div><span class="sc-name">${esc(x.name||'')}</span><span class="sc-hn">HN ${esc(x.hn)}</span> <span class="sc-gate off">${esc(x.domain_th)}</span> <span class="sc-sub">${esc((x.decided_at||'').slice(0,16).replace('T',' '))} · โดย ${esc(x.physician||'?')}</span></div>
+    <div class="sc-pred">ตัดสิน: <b>${esc(x.decision_th||x.decision)}</b>${x.detail && x.detail.note ? ' — '+esc(x.detail.note) : ''}${x.detail && x.detail.drug ? ' — '+esc(x.detail.drug)+' '+esc(x.detail.dose||'') : ''}</div>
+    <div class="sc-meta">บริบท ณ ตอนนั้น: ${esc(x.brief||'—')}</div>
+  </div>`).join('');
+}
+
+function renderPatterns(p){
+  const doms = (STATE.board||[]).map(d=>d.domain);
+  const pats = STATE.patterns || [];
+  let h = `<div class="sc-sub" style="margin-bottom:8px">ให้ AI อ่านบันทึกการตัดสินใจของอาจารย์ (ไม่ใช่ตำรา) แล้วเขียนเป็นกฎสั้น ๆ ที่ "อาจารย์มักทำ" พร้อมตัวเลข · ต้องมีอย่างน้อย 3 คำตัดสินในขอบเขตนั้น</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${doms.map(d=>`<button class="sc-tab" onclick="scPattern('${esc(d)}', this)">✍️ สรุป ${esc((STATE.board.find(b=>b.domain===d)||{}).domain_th||d)}</button>`).join('')}</div>
+    <div id="scPatOut" style="font-size:.8rem;white-space:pre-wrap"></div>`;
+  if(!pats.length) h += '<div class="sc-empty">ยังไม่มีสรุป</div>';
+  h += pats.map(x => `<div class="sc-row"><div class="sc-name">${esc(x.domain_th)} <span class="sc-sub">จาก ${x.n_cases} คำตัดสิน · ${esc((x.created_at||'').slice(0,16).replace('T',' '))}</span></div><div class="sc-pat">${esc(x.text)}</div></div>`).join('');
+  p.innerHTML = h;
+}
+
+async function scPattern(domain, btn){
+  const out = document.getElementById('scPatOut'); out.textContent = '⏳ กำลังสรุป…'; if(btn) btn.disabled = true;
+  try{
+    const r = await hdFetch('/hd/api/v1/clone/patterns', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({domain})});
+    const j = await r.json();
+    out.textContent = j.error ? ('สรุปไม่ได้: ' + j.error + (j.error==='too_few' ? ' (คำตัดสินยังน้อยกว่า 3)' : '')) : '';
+    if(!j.error) await scLoad();
+  }catch(e){ out.textContent = 'สรุปไม่ได้: ' + e.message; }
+  if(btn) btn.disabled = false;
+}
+
+async function scRun(){
+  const out = document.getElementById('scRunOut'); out.textContent = '⏳ กำลังเรียนรู้…';
+  try{
+    const r = await hdFetch('/hd/api/v1/clone/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+    const j = await r.json();
+    if(j.error){ out.textContent = 'ไม่สำเร็จ: ' + j.error; return; }
+    out.textContent = `เก็บคำตัดสินใหม่ ${j.ingest?.added ?? 0} · เทียบผลคำทำนาย ${j.reconcile?.reconciled ?? 0} · ทำนายข้อเสนอค้าง ${j.predict?.made ?? 0} (เคสยังน้อย ${j.predict?.skipped ?? 0})`;
+    await scLoad();
+  }catch(e){ out.textContent = 'ไม่สำเร็จ: ' + e.message; }
+}
+scLoad();
+</script>
+{% endblock %}
