@@ -380,8 +380,9 @@ function readLabSheet(input){
 /* 📄 ขั้นที่ 4 (26 พ.ย. 2569): บันทึกค่าสำเร็จ → ส่งรูป/PDF ใบนั้นเก็บเป็นเอกสารในระบบเดียวกับ LINE OA (แฟ้มผู้ป่วย/LIFF/ค้นหา)
    ไม่เก็บ = ไม่ทำให้การบันทึกล้ม — แค่แจ้ง */
 function _afterLabSaved(saved){
-  const f = _sheet.file, rid = _sheet.readId; if(!f || !rid) return;
-  const fd = new FormData(); fd.append('file', f); fd.append('hn', HN); fd.append('read_id', rid); if(saved && saved.id) fd.append('lab_result_id', saved.id);
+  /* 28 พ.ย. 2569: รูปจากปุ่ม 📸 (OCR เติมค่า) ก็เก็บเป็นเอกสารด้วย — เดิมเก็บเฉพาะปุ่ม 📄 ทำให้แฟ้มใน GCS ขาดใบ */
+  const f = _sheet.file, rid = _sheet.readId; if(!f) return;
+  const fd = new FormData(); fd.append('file', f); fd.append('hn', HN); if(rid) fd.append('read_id', rid); if(saved && saved.id) fd.append('lab_result_id', saved.id);
   _sheet.file = null;
   hdFetch('/hd/api/v1/lab-sheet/file', {method:'POST', body:fd}).then(r=>r.json()).then(d=>{
     if(d.error){ showToast('บันทึกค่าแล้ว แต่เก็บรูปใบเป็นเอกสารไม่สำเร็จ: '+d.error,'warning'); return; }
@@ -406,6 +407,7 @@ function readLabPhoto(input){
   if(!f) return;
   const st = document.getElementById('photoStatus');
   st.innerHTML = '<span style="color:var(--accent)">⏳ กำลังอ่านรูป...</span>';
+  _sheet.file = f; _sheet.readId = null; _sheet.needConfirm = false;   /* เก็บรูปไว้ส่งเข้าแฟ้มเอกสารหลังบันทึก (28 พ.ย. 2569) */
   const fd = new FormData(); fd.append('image', f);
   hdFetch('/hd/api/v1/labs/read-photo', {method:'POST', body:fd}).then(r=>r.json()).then(d=>{
     input.value='';
