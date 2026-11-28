@@ -2540,7 +2540,14 @@ def med_sheet_accuracy():
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
         with conn.cursor() as cur:
+            try:
+                fixed = msr.reclassify_duplicates(cur, max(days, 60))   # 28 พ.ย. 2569: ร่างซ้ำของเดิม = อ่านถูก
+            except Exception as _rd:
+                logger.info("med sheet reclassify: %s", _rd)
+                conn.rollback()
+                fixed = 0
             rep = msr.accuracy_report(cur, days)
+            rep["reclassified_duplicates"] = fixed
         conn.commit()
     finally:
         conn.close()
@@ -4160,7 +4167,16 @@ def medication_reconcile_apply(hn):
                     who = g.get("hd_username") or str(uid or "")
                     mark_outcome(c2, [int(x) for x in (data.get("new") or [])], "accepted", who)
                     mark_outcome(c2, [int(p[0]) for p in (data.get("changed") or []) if isinstance(p, (list, tuple)) and p], "accepted", who)
-                    mark_outcome(c2, [int(x) for x in (data.get("dismiss") or [])], "rejected", who)
+                    # 28 พ.ย. 2569: ร่างที่ปิดเพราะ "ซ้ำของเดิม" = AI อ่านถูก → นับเป็น duplicate ไม่ใช่ผิด
+                    _dis = [int(x) for x in (data.get("dismiss") or [])]
+                    _same_ids = set()
+                    try:
+                        from .medications import reconcile as _rec
+                        _same_ids = {int(x["draft"]["id"]) for x in (_rec(c2, pid).get("same") or [])}
+                    except Exception:
+                        pass
+                    mark_outcome(c2, [x for x in _dis if x in _same_ids], "duplicate", who)
+                    mark_outcome(c2, [x for x in _dis if x not in _same_ids], "rejected", who)
                 conn2.commit()
             finally:
                 conn2.close()

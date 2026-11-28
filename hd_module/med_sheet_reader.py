@@ -453,6 +453,34 @@ def mark_outcome(cur, order_ids: list[int], outcome: str, who: str):
     return cur.rowcount
 
 
+def _dose_key(s):
+    return re.sub(r"[^0-9a-z.]", "", (s or "").lower())
+
+
+def reclassify_duplicates(cur, days: int = 60) -> int:
+    """28 พ.ย. 2569: ร่างที่ถูก 'ปิด' เพราะซ้ำกับยาปัจจุบัน (ชื่อ+ขนาดตรง) คือ AI อ่านถูก ไม่ใช่อ่านผิด
+    → เปลี่ยน outcome 'rejected' → 'duplicate' ย้อนหลัง (idempotent). คืนจำนวนที่แก้"""
+    from .medications import _drugkey
+    cur.execute(SAMPLES_SQL)
+    cur.execute("""SELECT s.id, s.drug, s.ai_dose, o.patient_id
+                   FROM hd_med_sheet_samples s JOIN hd_medication_orders o ON o.id = s.order_id
+                   WHERE s.outcome = 'rejected' AND s.created_at >= NOW() - (%s || ' days')::interval""", (str(int(days)),))
+    rows = cur.fetchall()
+    if not rows:
+        return 0
+    pids = sorted({r[3] for r in rows if r[3] is not None})
+    cur.execute("""SELECT patient_id, drug_name, dose FROM hd_medication_orders
+                   WHERE patient_id = ANY(%s) AND COALESCE(verify_status,'confirmed') IN ('confirmed','merged')
+                     AND verify_status <> 'merged' AND is_active = TRUE""", (pids,))
+    current = {}
+    for pid, dn, dose in cur.fetchall():
+        current.setdefault(pid, set()).add((_drugkey(dn), _dose_key(dose)))
+    fix = [sid for sid, drug, dose, pid in rows if (_drugkey(drug), _dose_key(dose)) in current.get(pid, set())]
+    if fix:
+        cur.execute("UPDATE hd_med_sheet_samples SET outcome = 'duplicate' WHERE id = ANY(%s)", (fix,))
+    return len(fix)
+
+
 def accuracy_report(cur, days: int = 30) -> dict:
     cur.execute(SAMPLES_SQL)
     cur.execute("""SELECT form, outcome, COUNT(*) FROM hd_med_sheet_samples
@@ -462,12 +490,29 @@ def accuracy_report(cur, days: int = 30) -> dict:
         by_form.setdefault(form or "?", {})[outcome] = int(n)
     cur.execute("""SELECT COUNT(DISTINCT read_id) FROM hd_med_sheet_samples WHERE created_at >= NOW() - (%s || ' days')::interval""", (str(int(days)),))
     sheets = cur.fetchone()[0]
-    tot = {k: sum(v.get(k, 0) for v in by_form.values()) for k in ("accepted", "changed", "rejected", "pending")}
-    judged = tot["accepted"] + tot["changed"] + tot["rejected"]
-    cur.execute("""SELECT drug, ai_dose, ai_frequency, outcome, flags FROM hd_med_sheet_samples
-                   WHERE outcome IN ('rejected','changed') AND created_at >= NOW() - (%s || ' days')::interval
-                   ORDER BY decided_at DESC LIMIT 30""", (str(int(days)),))
-    wrong = [{"drug": r[0], "ai_dose": r[1], "ai_frequency": r[2], "outcome": r[3], "flags": r[4]} for r in cur.fetchall()]
-    return {"days": days, "sheets": sheets, "by_form": by_form, "totals": tot, "judged": judged,
-            "accuracy_pct": round(tot["accepted"] / judged * 100, 1) if judged else None,
-            "gate": {"sheets_required": 50, "ok": sheets >= 50 and tot["rejected"] == 0 and tot["changed"] == 0}, "wrong": wrong}
+    tot = {k: sum(v.get(k, 0) for v in by_form.values()) for k in ("accepted", "duplicate", "changed", "rejected", "pending")}
+    correct = tot["accepted"] + tot["duplicate"]
+    judged = correct + tot["changed"] + tot["rejected"]
+    cur.execute("""SELECT s.drug, s.ai_dose, s.ai_frequency, s.outcome, s.flags, s.hn, s.read_id, s.decided_at, s.decided_by, s.ai_status, s.confidence
+                   FROM hd_med_sheet_samples s
+                   WHERE s.outcome IN ('rejected','changed') AND s.created_at >= NOW() - (%s || ' days')::interval
+                   ORDER BY s.decided_at DESC NULLS LAST LIMIT 60""", (str(int(days)),))
+    wrong = [{"drug": r[0], "ai_dose": r[1], "ai_frequency": r[2], "outcome": r[3], "flags": r[4], "hn": r[5], "read_id": r[6],
+              "decided_at": r[7].isoformat()[:16] if r[7] else None, "decided_by": r[8], "ai_status": r[9],
+              "confidence": float(r[10]) if r[10] is not None else None} for r in cur.fetchall()]
+    # กลุ่มสาเหตุคร่าว ๆ เพื่อให้แพทย์เห็นว่า "ผิด" ที่เหลือคืออะไร
+    buckets = {"off_or_hold": 0, "low_conf": 0, "flagged": 0, "other": 0}
+    for w in wrong:
+        if (w.get("ai_status") or "") in ("off", "hold"):
+            buckets["off_or_hold"] += 1
+        elif (w.get("confidence") or 1) < 0.7:
+            buckets["low_conf"] += 1
+        elif w.get("flags"):
+            buckets["flagged"] += 1
+        else:
+            buckets["other"] += 1
+    return {"days": days, "sheets": sheets, "by_form": by_form, "totals": tot, "judged": judged, "correct": correct,
+            "accuracy_pct": round(correct / judged * 100, 1) if judged else None,
+            "gate": {"sheets_required": 50, "ok": sheets >= 50 and tot["rejected"] == 0 and tot["changed"] == 0,
+                     "remaining_wrong": tot["rejected"] + tot["changed"]},
+            "wrong": wrong, "wrong_buckets": buckets}
