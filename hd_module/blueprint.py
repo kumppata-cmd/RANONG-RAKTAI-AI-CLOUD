@@ -12514,6 +12514,7 @@ def update_settings():
         "shadow_doc", "shadow_doc_hour", "shadow_doc_quiet_days",   # 28 พ.ย. 2569: 🕵️ หมอเงา
         "ask_chart", "ask_chart_group", "ask_chart_model",          # 28 พ.ย. 2569: 💬 ถามชาร์ตได้
         "pill_check",                                                # 28 พ.ย. 2569: 💊 ตรวจกำยา
+        "med_sheet_ai",                                              # 28 พ.ย. 2569: 💊📄 ใบยาจาก LINE → ร่าง (ขั้น 3 อนุมัติ)
         "bruit_check",                                               # 28 พ.ย. 2569: 🩺 ฟังเสียงเส้นฟอก
     ]
     if key not in allowed_keys:
@@ -17880,3 +17881,30 @@ def document_restore(ref):
     log_action(user_id=g.get("hd_user_id"), action="document.restore", resource_type="document", resource_id=full_id[:8],
                new_values={}, ip_address=request.remote_addr or "")
     return jsonify({"ok": True, "doc8": full_id[:8]})
+
+
+# ── 💊📄 Med Sheet Reader ขั้นที่ 3 (28 พ.ย. 2569 — "อนุมัติขั้น3เลยครับ") ──────────────────
+def med_sheet_line_hook(filepath, doc_id, patient_hn_folder, line_user_id):
+    """เรียกจาก server.py หลังใบถูกจัดเป็น 'rx' และเก็บแฟ้มแล้ว (ใน thread ของ process_file_async) ·
+    ปิดสวิตช์ med_sheet_ai = ไม่ทำอะไร · ไม่ raise"""
+    import threading
+    from flask import current_app
+    from . import line_med_bridge as _lmb
+    if not _lmb.is_enabled():
+        return {"status": "off"}
+    try:
+        push_fn = current_app.config.get("LINE_PUSH_FN")
+    except Exception:
+        push_fn = None
+    try:
+        with open(filepath, "rb") as fh:
+            data = fh.read()
+    except Exception as e:
+        return {"status": f"no_file:{type(e).__name__}"}
+    base = _w3_base_url()
+    # อ่าน 2 รอบใช้เวลา 20–40 วิ → ทำใน thread แยก ไม่ถ่วงคำตอบ "เก็บเอกสารแล้ว" ของทางเดิม
+    t = threading.Thread(target=_lmb.handle, args=(filepath, doc_id, patient_hn_folder, line_user_id),
+                         kwargs={"push_fn": push_fn, "base_url": base, "who": "line", "data": data},
+                         name=f"med-sheet-{(doc_id or '')[:8]}", daemon=True)
+    t.start()
+    return {"status": "queued", "bytes": len(data)}

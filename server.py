@@ -15384,6 +15384,19 @@ def process_file_async(
                         type(_sh_err).__name__,
                     )
 
+            # ── 💊📄 Med Sheet Reader ขั้นที่ 3 (28 พ.ย. 2569 — แพทย์อนุมัติหลังทดสอบ 52 ใบ) ──
+            # ใบยา (rx) ที่เก็บแล้ว → hd_module อ่าน 2 รอบ → ร่าง ai_draft เข้ากล่องรอหมอ + ตอบผู้ส่ง
+            # เปิดด้วย ⚙️ med_sheet_ai เท่านั้น · ปิด/ล้ม → ไม่กระทบทางเดิม (ไม่ raise)
+            if category == "rx" and stored_in_gcs:
+                try:
+                    _med_hook = app.config.get("HD_MED_SHEET_LINE_FN")
+                    if _med_hook:
+                        with app.app_context():
+                            _med_res = _med_hook(filepath, _doc_id, metadata.get("patient_hn_folder", ""), line_user_id)
+                        logger.info("med-sheet bridge: doc=%s %s", _doc_id[:8], _med_res)
+                except Exception as _me:
+                    logger.info("med-sheet bridge skipped: %s", type(_me).__name__)
+
             # ── Lab Extraction V1: ดึงผลแล็บอัตโนมัติ ──
             lab_extracted = False
             if category == "lab" and stored_in_gcs and extracted_text:
@@ -17848,6 +17861,11 @@ def _hd_file_lab_sheet(data: bytes, ext: str, hd_user: str, clinic_hn: str, res:
 
 
 app.config["HD_FILE_LAB_SHEET_FN"] = _hd_file_lab_sheet   # เรียกจาก hd_module POST /lab-sheet/file
+try:   # 28 พ.ย. 2569 (อนุมัติขั้น 3): ใบยาจาก LINE → hd_module อ่าน+ร่าง · ไม่มี hd_module = ไม่ตั้ง (ทางเดิมปกติ)
+    from hd_module.blueprint import med_sheet_line_hook as _med_sheet_line_hook
+    app.config["HD_MED_SHEET_LINE_FN"] = _med_sheet_line_hook
+except Exception as _mh_err:
+    logger.info("med sheet line hook not registered: %s", type(_mh_err).__name__)
 app.config["DOC_KEYWORD_CLASSIFY_FN"] = classify_with_keywords   # 26 พ.ย. 2569: หน้าทดสอบ /hd/doc-classify-test เทียบตัวเดิมกับ AI (อ่านอย่างเดียว)
 app.config["LINE_PUSH_QR_FN"] = lambda uid, text, items: push_messages(uid, [{"type": "text", "text": text[:5000], "quickReply": {"items": items[:13]}}])   # 27 พ.ย. 2569: ปุ่มอนุมัติ Lab→Order ใน LINE
 

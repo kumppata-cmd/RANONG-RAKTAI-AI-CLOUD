@@ -200,6 +200,16 @@
   </div>
 </div>
 
+<!-- 28 พ.ย. 2569: 💊📄 Med Sheet Reader ขั้นที่ 3 — ใบยาจาก LINE → ร่างยา (อนุมัติหลังทดสอบ 52 ใบ) -->
+<div class="card setting-card">
+  <div class="card-header"><span>💊📄 อ่านใบยาจาก LINE อัตโนมัติ (Med Sheet Reader ขั้นที่ 3)</span><button class="btn btn-primary save-btn" onclick="saveSetting('med_sheet_ai')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_med_sheet_ai"><option value="off">ปิด — อ่านได้เฉพาะหน้าเว็บ "อ่านใบยา (AI)"</option><option value="on">เปิด — ใบยาที่ส่งเข้า LINE OA ถูกอ่าน 2 รอบ → ร่างเข้ากล่องรอหมอ + ตอบกลับผู้ส่ง</option></select>
+    <div class="setting-desc">ทำงานหลังระบบเอกสารเดิมจัดใบเป็น "ใบยา" และเก็บแฟ้มแล้วเท่านั้น (ไม่เปลี่ยนการจัดเก็บ) · ใช้ HN ของแฟ้มเป็นหลัก ถ้า HN/ชื่อบนใบขัดกับแฟ้ม → ไม่สร้างร่าง แจ้งให้ตรวจ · ร่างทุกตัวรอยืนยันในกล่องรอหมอ ไม่มีผลต่อยาจริง · ผลอ่านเก็บ 7 วันที่หน้า <a href="/hd/med-sheet-test">อ่านใบยา (AI)</a></div>
+    <div class="setting-status" id="status_med_sheet_ai"></div>
+  </div>
+</div>
+
 <!-- 28 พ.ย. 2569: ชุด "ว้าว 3 โลก" — ปิดเป็นค่าเริ่มต้นทุกตัว -->
 <div class="card setting-card">
   <div class="card-header"><span>🕵️ หมอเงา — AI เตรียมราวด์ให้ทุกเช้า (LINE แพทย์ 1:1)</span><button class="btn btn-primary save-btn" onclick="saveSetting('shadow_doc')">💾 บันทึก</button></div>
