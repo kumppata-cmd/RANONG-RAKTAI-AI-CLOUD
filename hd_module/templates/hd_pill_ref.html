@@ -22,10 +22,20 @@
 const HN = "{{ patient_hn }}"; const SLOTS = {morning:'เช้า', noon:'กลางวัน', evening:'เย็น', bedtime:'ก่อนนอน'}; let _slot=null;
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function prLoad(){
-  const r = await hdFetch('/hd/api/v1/patients/hn/'+HN+'/pill-refs'); const d = await r.json();
+  let r, d;
+  try{
+    r = await hdFetch('/hd/api/v1/patients/hn/'+HN+'/pill-refs');
+    const txt = await r.text();
+    try{ d = JSON.parse(txt); }catch(e){ d = {error:'HTTP '+r.status+' — '+txt.slice(0,160)}; }
+  }catch(e){ d = {error:String(e)}; }
+  if(d.error || (d.errors&&d.errors.length)){
+    document.getElementById('prGrid').innerHTML = '<div class="pr-card" style="color:#b71c1c">⚠️ โหลดข้อมูลไม่ครบ: '+esc(d.error||'')+' '+esc((d.errors||[]).join(' | '))+'<br><small>ส่งภาพนี้ให้ Claude ได้เลย</small></div>';
+    if(d.error) return;
+  }
+  d.refs = d.refs||[]; d.expected = d.expected||{}; d.checks = d.checks||[];
   document.getElementById('prLink').innerHTML = d.enabled ? (d.link ? 'ลิงก์สำหรับผู้ป่วย: <a href="'+esc(d.link)+'" target="_blank">เปิด</a> <button class="btn btn-secondary" style="padding:2px 8px" onclick="navigator.clipboard.writeText('+JSON.stringify(d.link)+').then(()=>showToast(\'คัดลอกแล้ว\',\'success\'))">📋 คัดลอกลิงก์</button> (หรือพิมพ์ในกลุ่ม LINE: @รักษ์ไต ลิงก์ยา '+HN+')' : '') : '<b style="color:#b45309">ยังไม่เปิดใช้ (⚙️ pill_check)</b> — ถ่ายรูปอ้างอิงเตรียมไว้ได้';
   const refs = {}; (d.refs||[]).forEach(x=>refs[x.slot]=x);
-  document.getElementById('prGrid').innerHTML = Object.keys(SLOTS).map(s=>{
+  document.getElementById('prGrid').innerHTML = (d.errors&&d.errors.length ? document.getElementById('prGrid').innerHTML : '') + Object.keys(SLOTS).map(s=>{
     const ref = refs[s], exp = (d.expected||{})[s]||[];
     return '<div class="pr-card"><div style="font-weight:700">มื้อ'+SLOTS[s]+'</div>'
       + '<div class="pr-exp">'+(exp.length? exp.map(e=>'• '+esc(e.drug)+(e.dose?' '+esc(e.dose):'')+(e.tabs?' — '+e.tabs+' เม็ด':'')).join('<br>') : 'ไม่มียามื้อนี้ในรายการยาปัจจุบัน')+'</div>'

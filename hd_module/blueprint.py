@@ -17603,17 +17603,46 @@ def pill_refs_list(hn):
     from . import pill_check as _pc
     conn = _w3_db()
     if conn is None:
-        return jsonify({"refs": []})
+        return jsonify({"refs": [], "expected": {}, "checks": [], "error": "no db"}), 503
+    refs, exp, checks, errs = [], {}, [], []
     try:
         with conn.cursor() as cur:
-            refs = _pc.list_references(cur, hn)
-            exp = {s: _pc.expected_for(cur, hn, s) for s in _pc.SLOTS}
-            checks = _pc.recent_checks(cur, hn, days=30)
+            # แต่ละส่วนแยก savepoint — ส่วนใดล้มให้บอกชื่อส่วนนั้น ไม่ให้ทั้งหน้าว่าง (28 พ.ย. 2569)
+            for name, fn in (("refs", lambda: _pc.list_references(cur, hn)),
+                             ("expected", lambda: {s_: _pc.expected_for(cur, hn, s_) for s_ in _pc.SLOTS}),
+                             ("checks", lambda: _pc.recent_checks(cur, hn, days=30))):
+                try:
+                    cur.execute("SAVEPOINT pr")
+                    val = fn()
+                    cur.execute("RELEASE SAVEPOINT pr")
+                    if name == "refs":
+                        refs = val
+                    elif name == "expected":
+                        exp = val
+                    else:
+                        checks = val
+                except Exception as e:  # noqa: BLE001
+                    try:
+                        cur.execute("ROLLBACK TO SAVEPOINT pr")
+                    except Exception:
+                        pass
+                    logger.warning("pill-refs %s: %s: %s", name, type(e).__name__, str(e)[:160])
+                    errs.append(f"{name}: {type(e).__name__}: {str(e)[:120]}")
         conn.commit()
+    except Exception as e:  # noqa: BLE001
+        errs.append(f"db: {type(e).__name__}: {str(e)[:120]}")
     finally:
-        conn.close()
-    return jsonify({"refs": refs, "expected": {s: [{"drug": e["drug"], "dose": e["dose"], "tabs": e["tabs"]} for e in v] for s, v in exp.items()},
-                    "checks": checks, "link": _pc.link_for(hn, _w3_base_url()) if _pc.is_enabled() else None, "enabled": _pc.is_enabled()})
+        try:
+            conn.close()
+        except Exception:
+            pass
+    link = None
+    try:
+        link = _pc.link_for(hn, _w3_base_url()) if _pc.is_enabled() else None
+    except Exception as e:  # noqa: BLE001
+        errs.append(f"link: {type(e).__name__}")
+    return jsonify({"refs": refs, "expected": {s_: [{"drug": e["drug"], "dose": e["dose"], "tabs": e["tabs"]} for e in v] for s_, v in exp.items()},
+                    "checks": checks, "link": link, "enabled": _pc.is_enabled(), "errors": errs})
 
 
 @hd_bp.route("/patients/hn/<hn>/pill-refs", methods=["POST"])
