@@ -46,6 +46,50 @@ def _norm(s):
     return re.sub(r"[^a-z0-9ก-๙]+", "", (s or "").lower())
 
 
+def _dosekey(s):
+    return re.sub(r"[^0-9a-z.]", "", (s or "").lower())
+
+
+def _freqkey(s):
+    return re.sub(r"[^0-9a-zก-๙]", "", (s or "").lower())
+
+
+def find_pending_duplicate(cur, patient_id, drug, dose, frequency):
+    """28 พ.ย. 2569: มีร่าง ai_draft/pending ของผู้ป่วยนี้ที่ 'ยาเดียวกัน+ขนาดเดียวกัน' ค้างอยู่แล้วไหม → id หรือ None
+    (ใช้กันทุกทางเข้า: LINE ขั้น 3 · รูปยาจาก LINE · หน้าอ่านใบยา · OCR ใน HD) — ความถี่ต่างกันไม่นับซ้ำ"""
+    cur.execute("""SELECT id, drug_name, dose, frequency FROM hd_medication_orders
+                   WHERE patient_id = %s AND verify_status IN (%s, %s) AND is_active = FALSE
+                   ORDER BY id""", (patient_id, ST_AI, ST_PENDING))
+    k, dk, fk = _drugkey(drug), _dosekey(dose), _freqkey(frequency)
+    for rid, dn, ds, fq in cur.fetchall():
+        if _drugkey(dn) == k and _dosekey(ds) == dk and _freqkey(fq) == fk:
+            return rid
+    return None
+
+
+def dedup_pending_drafts(cur, patient_id=None, who="system"):
+    """รวมร่างที่ซ้ำกัน (ยา+ขนาด+ความถี่เดียวกัน) ของผู้ป่วย: เก็บตัวเก่าสุด ที่เหลือปิดเป็น 'merged' พร้อมหมายเหตุ · คืนจำนวนที่ปิด"""
+    params = [ST_AI]
+    where = "verify_status = %s AND is_active = FALSE"
+    if patient_id is not None:
+        where += " AND patient_id = %s"
+        params.append(patient_id)
+    cur.execute(f"SELECT id, patient_id, drug_name, dose, frequency FROM hd_medication_orders WHERE {where} ORDER BY patient_id, id", params)
+    seen = {}
+    dup_ids = []
+    for rid, pid, dn, ds, fq in cur.fetchall():
+        key = (pid, _drugkey(dn), _dosekey(ds), _freqkey(fq))
+        if key in seen:
+            dup_ids.append((rid, seen[key]))
+        else:
+            seen[key] = rid
+    for rid, keep in dup_ids:
+        cur.execute("""UPDATE hd_medication_orders SET verify_status = 'merged', updated_at = NOW(),
+                           notes = LEFT(CONCAT_WS('; ', NULLIF(notes,''), %s), 300)
+                       WHERE id = %s""", (f"ซ้ำกับร่าง #{keep} (รวมอัตโนมัติ)", rid))
+    return len(dup_ids)
+
+
 def _drugkey(s):
     """ชื่อยาแบบตัดขนาด/หน่วยทิ้ง — ให้ 'Amlodipine 5 mg' ชนกับ 'Amlodipine 10 mg' ได้."""
     s = (s or "").lower()
@@ -292,7 +336,11 @@ def sync_med_photos(conn, storage, doc_index, push_fn=None, days=3, max_docs=60)
                             "ON CONFLICT DO NOTHING", (doc_id, hn))
                 continue
             pid = pid_by_hn[hn]
+            n_dup = 0
             for it in items:
+                if find_pending_duplicate(cur, pid, it["drug"], it["dose"], it["frequency"]):
+                    n_dup += 1
+                    continue
                 warns = med_warnings(cur, pid, it["drug"])
                 cur.execute("""
                     INSERT INTO hd_medication_orders
@@ -301,6 +349,8 @@ def sync_med_photos(conn, storage, doc_index, push_fn=None, days=3, max_docs=60)
                     VALUES (%s,%s,%s,%s,%s,'other',FALSE,%s,'line_photo',%s,NOW(),%s)
                 """, (pid, it["drug"], it["dose"], it["route"], it["frequency"],
                       ST_AI, ("; ".join(warns))[:300] or None, doc_id))
+            if n_dup:
+                stats["dup_skipped"] = stats.get("dup_skipped", 0) + n_dup
             cur.execute("INSERT INTO hd_med_doc_seen (doc_id, hn, n_items) VALUES (%s,%s,%s) "
                         "ON CONFLICT DO NOTHING", (doc_id, hn, len(items)))
             seen.add(doc_id)

@@ -2494,7 +2494,13 @@ def med_sheet_drafts():
                 return jsonify({"error": f"ไม่พบ HN {hn}"}), 404
             pid, cur_allergy = pr
             src_doc = f"sheet:{res['read_id']}"
+            from .medications import find_pending_duplicate as _fpd
+            ins_drafts, n_dup = [], 0
             for d in drafts:
+                if _fpd(cur, pid, d["drug"], d.get("dose"), d.get("frequency")):   # 28 พ.ย. 2569: กันร่างซ้ำ
+                    n_dup += 1
+                    continue
+                ins_drafts.append(d)
                 warns = []
                 try:
                     warns = med_warnings(cur, pid, d["drug"])
@@ -2508,7 +2514,7 @@ def med_sheet_drafts():
                             (pid, d["drug"][:100], (d.get("dose") or "")[:50], d.get("route") or "PO", (d.get("frequency") or "")[:50],
                              ST_AI, notes, src_doc, g.get("hd_user_id")))
                 ids.append(cur.fetchone()[0])
-            msr.record_samples(cur, res["read_id"], res.get("form"), hn, drafts, ids)
+            msr.record_samples(cur, res["read_id"], res.get("form"), hn, ins_drafts, ids)
             new_allergy = [a for a in (res.get("header") or {}).get("allergies") or [] if a and a.lower() not in (cur_allergy or "").lower()]
             if new_allergy and data.get("apply_allergies") and g.get("hd_role") in ("physician", "admin"):
                 merged = ", ".join(x for x in ([cur_allergy.strip()] if cur_allergy else []) + new_allergy)[:300]
@@ -2524,7 +2530,7 @@ def med_sheet_drafts():
     log_action(user_id=g.get("hd_user_id"), action="med_sheet.drafts", resource_type="patient", resource_id=hn,
                new_values={"read_id": res["read_id"], "form": res.get("form"), "drafts": len(ids), "allergies": allergy_note},
                ip_address=request.remote_addr or "")
-    return jsonify({"ok": True, "hn": hn, "drafts": len(ids), "order_ids": ids, "allergy": allergy_note,
+    return jsonify({"ok": True, "hn": hn, "drafts": len(ids), "dup_skipped": n_dup, "order_ids": ids, "allergy": allergy_note,
                     "new_allergies": [a for a in (res.get("header") or {}).get("allergies") or []],
                     "next": f"/hd/pending-inbox"})
 
@@ -3970,6 +3976,15 @@ def pending_inbox():
         conn = psycopg2.connect(db_url, connect_timeout=5)
         conn.autocommit = True
         with conn.cursor() as cur:
+            # 28 พ.ย. 2569: รวมร่างยาที่ซ้ำกันก่อนแสดง (ยา+ขนาด+ความถี่เดียวกัน ของคนเดียวกัน) — กันกรณีใบเดิมถูกอ่าน 2 ทาง
+            if not counts_only:
+                try:
+                    from .medications import dedup_pending_drafts as _ddp
+                    _merged = _ddp(cur)
+                    if _merged:
+                        out["dedup_merged"] = _merged
+                except Exception as _de:
+                    logger.info("inbox dedup: %s", type(_de).__name__)
             cur.execute("""SELECT m.id, p.hn, p.patient_name, m.drug_name, m.dose,
                                   m.frequency, m.verify_status, m.source_doc, m.updated_at, m.source, m.notes
                            FROM hd_medication_orders m
@@ -14488,7 +14503,12 @@ def medications_read_photo():
                 conn.close()
                 return jsonify({"error": f"ไม่พบ HN {hn}"}), 404
             out = []
+            from .medications import find_pending_duplicate as _fpd2
             for it in items:
+                if _fpd2(cur, pr[0], it["drug"], it.get("dose"), it.get("frequency")):   # 28 พ.ย. 2569: กันร่างซ้ำ
+                    it["duplicate"] = True
+                    out.append(it)
+                    continue
                 warns = med_warnings(cur, pr[0], it["drug"])
                 cur.execute("""
                     INSERT INTO hd_medication_orders
@@ -18180,3 +18200,32 @@ def lab_repair_bulk_rejects():
         conn.close()
     log_action(user_id=g.get("hd_user_id"), action="lab_doc.repair_bulk_rejects", resource_type="lab_doc", new_values={"restored": n}, ip_address=request.remote_addr or "")
     return jsonify({"ok": True, "restored": n})
+
+
+@hd_bp.route("/medications/dedup-drafts", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def medications_dedup_drafts():
+    """28 พ.ย. 2569: รวมร่างยาที่ซ้ำกัน (ยา+ขนาด+ความถี่เดียวกัน ของผู้ป่วยเดียวกัน) — เก็บตัวเก่าสุด ที่เหลือปิดเป็น merged
+    body {hn?} ไม่ระบุ = ทุกคน · ทำซ้ำได้ ไม่กระทบรายการยาจริง"""
+    from .medications import dedup_pending_drafts
+    data = request.get_json(silent=True) or {}
+    hn = (data.get("hn") or "").strip()
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            pid = None
+            if hn:
+                cur.execute("SELECT id FROM hd_patient_mapping WHERE hn = %s", (hn,))
+                r = cur.fetchone()
+                if not r:
+                    return jsonify({"error": f"ไม่พบ HN {hn}"}), 404
+                pid = r[0]
+            n = dedup_pending_drafts(cur, pid, g.get("hd_username") or "")
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="med.dedup_drafts", resource_type="patient", resource_id=hn or "all",
+               new_values={"merged": n}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "merged": n})

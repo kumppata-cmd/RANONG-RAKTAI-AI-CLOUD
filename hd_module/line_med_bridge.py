@@ -53,10 +53,11 @@ def _pages(filepath, data=None):
     return [data]
 
 
-def _summary_text(hn, name, pages, n_drafts, n_flag, n_off, base_url, read_ids):
+def _summary_text(hn, name, pages, n_drafts, n_flag, n_off, base_url, read_ids, n_dup=0):
     lines = [f"💊📄 อ่านใบยาแล้ว — {name or ''} (HN {hn})".strip()]
     total = sum(len(p.get("items") or []) for p in pages)
-    lines.append(f"อ่านได้ {total} รายการ · สร้างร่าง {n_drafts} รายการ" + (f" · ⚠️ มีธง {n_flag}" if n_flag else "") + (f" · หยุด/hold {n_off} (ไม่สร้างร่าง)" if n_off else ""))
+    lines.append(f"อ่านได้ {total} รายการ · สร้างร่าง {n_drafts} รายการ" + (f" · ⚠️ มีธง {n_flag}" if n_flag else "") + (f" · หยุด/hold {n_off} (ไม่สร้างร่าง)" if n_off else "")
+                 + (f" · ซ้ำกับร่างที่ค้างอยู่ {n_dup} (ไม่สร้างซ้ำ)" if n_dup else ""))
     shown = 0
     for p in pages:
         for it in p.get("items") or []:
@@ -89,7 +90,7 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
         import psycopg2
         from . import med_sheet_reader as msr
         from .lab_sheet_reader import match_patient
-        from .medications import med_warnings, ST_AI
+        from .medications import med_warnings, ST_AI, find_pending_duplicate
         from .patient_engage import ai_model
         db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
         if not db_url:
@@ -170,7 +171,14 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                     read_ids.append(res["read_id"])
                     n_off += sum(1 for it in (res.get("items") or []) if (it.get("status") or "active") != "active")
                     ids = []
+                    ins_drafts = []
+                    n_dup = 0
                     for d in drafts:
+                        # กันร่างซ้ำ (ใบเดิมส่งซ้ำ/หน้าซ้ำ/อ่านจากหน้าเว็บไปแล้ว): ยา+ขนาด+ความถี่เดียวกันค้างอยู่ → ข้าม
+                        if find_pending_duplicate(cur, pid, d["drug"], d.get("dose"), d.get("frequency")):
+                            n_dup += 1
+                            continue
+                        ins_drafts.append(d)
                         warns = []
                         try:
                             warns = med_warnings(cur, pid, d["drug"])
@@ -186,8 +194,9 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                                     (pid, d["drug"][:100], (d.get("dose") or "")[:50], d.get("route") or "PO", (d.get("frequency") or "")[:50],
                                      ST_AI, notes, f"sheet:{res['read_id']}"))
                         ids.append(cur.fetchone()[0])
-                    msr.record_samples(cur, res["read_id"], res.get("form"), hn, drafts, ids)
+                    msr.record_samples(cur, res["read_id"], res.get("form"), hn, ins_drafts, ids)
                     n_drafts += len(ids)
+                    out["dup_skipped"] = out.get("dup_skipped", 0) + n_dup
                 # กันรอบ "รูปยาจาก LINE" (ทุก 15 นาที) มาร่างซ้ำ doc เดียวกัน
                 try:
                     from .medications import MED_SEEN_SQL as _SEEN_SQL
@@ -199,7 +208,7 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
             conn.commit()
             out.update({"status": "drafted", "hn": hn, "drafts": n_drafts, "flagged": n_flag, "pages": len(pages), "read_ids": read_ids})
             if push_fn and line_user_id:
-                push_fn(line_user_id, _summary_text(hn, pname, pages, n_drafts, n_flag, n_off, base_url, read_ids))
+                push_fn(line_user_id, _summary_text(hn, pname, pages, n_drafts, n_flag, n_off, base_url, read_ids, out.get("dup_skipped", 0)))
             try:
                 from .blueprint import log_action
                 log_action(user_id=None, action="med_sheet.line_drafts", resource_type="patient", resource_id=hn,

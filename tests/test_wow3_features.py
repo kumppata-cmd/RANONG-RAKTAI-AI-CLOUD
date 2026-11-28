@@ -312,3 +312,35 @@ class TimeMachineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MedDedupTest(unittest.TestCase):
+    def test_find_pending_duplicate_and_dedup(self):
+        from hd_module import medications as md
+
+        class Cur:
+            def __init__(self):
+                self.rows = [(1, 7, "Folic Acid 5 mg", "5 mg", "1x1 pc"), (2, 7, "folic acid", "5mg", "1 x 1 PC"),
+                             (3, 7, "Folic Acid 5 mg", "5 mg", "hs"), (4, 8, "Folic Acid 5 mg", "5 mg", "1x1 pc")]
+                self.sql = []
+
+            def execute(self, q, p=None):
+                self.sql.append((" ".join(q.split()), p))
+
+            def fetchall(self):
+                q = self.sql[-1][0]
+                if q.startswith("SELECT id, drug_name, dose, frequency FROM hd_medication_orders"):
+                    pid = self.sql[-1][1][0]
+                    return [(r[0], r[2], r[3], r[4]) for r in self.rows if r[1] == pid]
+                if q.startswith("SELECT id, patient_id, drug_name, dose, frequency"):
+                    return self.rows
+                return []
+        cur = Cur()
+        self.assertEqual(md.find_pending_duplicate(cur, 7, "FOLIC ACID", "5 mg", "1x1pc"), 1)
+        self.assertIsNone(md.find_pending_duplicate(cur, 7, "Folic Acid", "10 mg", "1x1 pc"))
+        self.assertIsNone(md.find_pending_duplicate(cur, 9, "Folic Acid", "5 mg", "1x1 pc"))
+        n = md.dedup_pending_drafts(cur)
+        self.assertEqual(n, 1)   # only #2 duplicates #1 (same patient, same freq); #3 differs by freq, #4 other patient
+        upd = [p for q, p in cur.sql if q.startswith("UPDATE hd_medication_orders SET verify_status = 'merged'")]
+        self.assertEqual(upd[0][1], 2)
+        self.assertIn("#1", upd[0][0])
