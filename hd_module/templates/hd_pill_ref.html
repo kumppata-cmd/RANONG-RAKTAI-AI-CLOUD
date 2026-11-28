@@ -73,10 +73,35 @@ async function prLoad(){
 }
 /* ── ถ่ายรูป: กล้องในหน้า → ถ้าเปิดกล้องไม่ได้ (ไม่อนุญาต/เบราว์เซอร์ไม่รองรับ) → ใช้ตัวเลือกไฟล์แบบ capture ── */
 let _stream=null, _facing='environment', _pending=null;
+/* เบราว์เซอร์ในแอป (LINE/Facebook) ไม่ให้สิทธิ์กล้องกับหน้าเว็บ → แนะนำเปิดใน Chrome/Safari (LINE รองรับ ?openExternalBrowser=1) */
+const IN_APP = /\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent||'');
+function openExternal(){
+  const u = new URL(location.href); u.searchParams.set('openExternalBrowser','1');
+  location.href = u.toString();
+}
+(function(){
+  if(!IN_APP) return;
+  const n = document.createElement('div');
+  n.style.cssText='background:#fff7ed;border:1px solid #f59e0b;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:.86rem';
+  n.innerHTML='📵 กำลังเปิดในแอป LINE ซึ่ง<b>ไม่อนุญาตให้หน้าเว็บใช้กล้อง</b> — ถ่ายรูปได้ 2 ทาง: <button class="btn btn-primary" style="padding:4px 10px" onclick="openExternal()">เปิดหน้านี้ใน Chrome/Safari</button> (ใช้กล้องในหน้าได้) หรือถ่ายด้วยแอปกล้องแล้วกด 🖼 อัปโหลด';
+  const grid = document.getElementById('prGrid'); grid.parentNode.insertBefore(n, grid);
+})();
 async function prShoot(s){
   _slot=s;
-  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ document.getElementById('prFileCam').click(); return; }
-  try{ await camOpen(); }catch(e){ showToast('เปิดกล้องในหน้าไม่ได้ ('+(e.name||e)+') — ใช้กล้องของเครื่องแทน','warning'); document.getElementById('prFileCam').click(); }
+  if(IN_APP || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    showToast(IN_APP ? 'ในแอป LINE ใช้กล้องในหน้าไม่ได้ — เลือกรูปที่ถ่ายด้วยแอปกล้อง หรือกด "เปิดใน Chrome/Safari" ด้านบน' : 'เบราว์เซอร์นี้ไม่รองรับกล้องในหน้า — เลือกรูปจากเครื่อง','warning');
+    document.getElementById('prFileGal').click(); return;
+  }
+  try{ await camOpen(); }
+  catch(e){
+    const why = (e && e.name) || String(e);
+    if(why==='NotAllowedError' || why==='SecurityError'){
+      showToast('เบราว์เซอร์ไม่อนุญาตกล้อง — แตะไอคอน 🔒 ข้าง URL → อนุญาต "กล้อง" แล้วลองใหม่ หรือถ่ายด้วยแอปกล้องแล้วกด 🖼 อัปโหลด','warning');
+    } else {
+      showToast('เปิดกล้องในหน้าไม่ได้ ('+why+') — เลือกรูปจากเครื่องแทน','warning');
+    }
+    document.getElementById('prFileGal').click();
+  }
 }
 function prPick(s){ _slot=s; document.getElementById('prFileGal').click(); }
 async function camOpen(){

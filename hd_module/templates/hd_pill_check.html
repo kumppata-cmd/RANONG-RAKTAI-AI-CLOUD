@@ -34,6 +34,7 @@
     <div class="slots">{% for s, th in slots %}<div class="slot {% if s == slot_now %}on{% endif %}" data-slot="{{ s }}" onclick="pickSlot(this)">{{ th }}</div>{% endfor %}</div>
     <div class="exp" id="exp">⏳ กำลังดูว่าคลินิกจัดยามื้อนี้อะไรไว้…</div>
   </div>
+  <div id="inAppNote" style="display:none;background:#fff7ed;border:1px solid #f59e0b;border-radius:12px;padding:10px;font-size:.85rem;margin-bottom:8px">📵 เปิดอยู่ในแอป LINE ซึ่งใช้กล้องในหน้าไม่ได้ — <button onclick="(function(){const u=new URL(location.href);u.searchParams.set('openExternalBrowser','1');location.href=u.toString();})()" style="padding:6px 10px;border-radius:8px;border:none;background:var(--p);color:#fff;font-weight:700">เปิดใน Chrome/Safari</button> หรือถ่ายด้วยแอปกล้องแล้วกด "เลือกรูปที่ถ่ายไว้แล้ว"</div>
   <div style="font-weight:700;margin:4px 0">2) ถ่ายรูปยาในมือ</div>
   <button class="shoot" onclick="openCam()">📸 ถ่ายรูปกำยามื้อนี้</button>
   <button class="shoot" style="margin-top:8px;background:#fff;color:var(--p);border:2px solid var(--p)" onclick="document.getElementById('gal').click()">🖼 เลือกรูปที่ถ่ายไว้แล้ว</button>
@@ -93,9 +94,17 @@ function useFile(f){
 }
 /* กล้องในหน้า (บางเครื่องกดปุ่มถ่ายแล้วเปิดแกลเลอรีแทน) — เปิดไม่ได้ → ใช้กล้องของเครื่อง */
 let _stream=null, _facing='environment';
+const IN_APP = /\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent||'');
 async function openCam(){
-  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ document.getElementById('cam').click(); return; }
-  try{ await camOpen(); }catch(e){ document.getElementById('cam').click(); }
+  if(IN_APP || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    document.getElementById('status').textContent = IN_APP ? 'ในแอป LINE ใช้กล้องในหน้าไม่ได้ — เลือกรูปที่ถ่ายไว้ หรือเปิดลิงก์นี้ใน Chrome/Safari' : '';
+    document.getElementById('gal').click(); return;
+  }
+  try{ await camOpen(); }
+  catch(e){
+    document.getElementById('status').textContent = (e && e.name)==='NotAllowedError' ? 'ยังไม่อนุญาตกล้อง — แตะ 🔒 ข้าง URL → อนุญาตกล้อง หรือเลือกรูปที่ถ่ายไว้' : 'เปิดกล้องไม่ได้ — เลือกรูปที่ถ่ายไว้แทน';
+    document.getElementById('gal').click();
+  }
 }
 async function camOpen(){
   camClose(true);
@@ -135,6 +144,7 @@ async function notifyNurse(){
     nb.textContent = d.ok ? '✅ แจ้งพยาบาลแล้ว รอคลินิกติดต่อกลับ' : '⚠️ ส่งไม่สำเร็จ — โทรหาคลินิกโดยตรง';
   }catch(e){ nb.textContent = '⚠️ ส่งไม่สำเร็จ — โทรหาคลินิกโดยตรง'; }
 }
+if(IN_APP){ const n=document.getElementById('inAppNote'); if(n) n.style.display='block'; }
 loadExpected();
 </script>
 </body></html>
