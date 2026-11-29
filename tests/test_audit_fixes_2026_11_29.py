@@ -49,3 +49,21 @@ class SingleTableSelectsUseRealColumns(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NavRoleMarksTest(unittest.TestCase):
+    """เมนูที่ API หลังบ้านไม่ให้พยาบาลเข้า ต้องมี data-roles (JS ซ่อนตามบทบาทใน token) — API ยังเป็นด่านจริง"""
+
+    def test_physician_only_pages_marked(self):
+        html = open(os.path.join(MOD, "templates", "hd_base.html"), encoding="utf-8").read()
+        for href in ("/hd/settings", "/hd/clone", "/hd/morning-brief", "/hd/clinic-profile", "/hd/doc-classify-test"):
+            m = re.search(rf'<a href="{re.escape(href)}"[^>]*>', html)
+            self.assertIsNotNone(m, href)
+            self.assertIn('data-roles="physician,admin"', m.group(0), href)
+        for href in ("/hd/kpi", "/hd/analytics", "/hd/ocr-accuracy"):
+            m = re.search(rf'<a href="{re.escape(href)}"[^>]*>', html)
+            self.assertIn('data-roles="physician,admin,auditor"', m.group(0), href)
+        # nurse-accessible pages must NOT be marked
+        for href in ("/hd/dashboard", "/hd/labs", "/hd/shadow", "/hd/mm", "/hd/pending-inbox", "/hd/ai"):
+            m = re.search(rf'<a href="{re.escape(href)}"[^>]*>', html)
+            self.assertNotIn("data-roles", m.group(0), href)

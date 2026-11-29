@@ -282,10 +282,10 @@ function hdFetch(url, opts={}){
     <details class="nav-group" data-group="assist">
       <summary>🧠 ผู้ช่วยแพทย์</summary>
       <a href="/hd/shadow" class="{% block nav_shadow %}{% endblock %}"><span class="icon">🕵️</span> หมอเงา</a>
-      <a href="/hd/clone" class="{% block nav_clone %}{% endblock %}"><span class="icon">🪞</span> เงาสอง</a>
+      <a href="/hd/clone" class="{% block nav_clone %}{% endblock %}" data-roles="physician,admin"><span class="icon">🪞</span> เงาสอง</a>
       <a href="/hd/mm" class="{% block nav_mm %}{% endblock %}"><span class="icon">🎬</span> Auto-M&amp;M</a>
       <a href="/hd/esa" class="{% block nav_esa %}{% endblock %}"><span class="icon">🤖</span> Autopilot (ESA/DW)</a>
-      <a href="/hd/morning-brief" class="{% block nav_brief %}{% endblock %}"><span class="icon">☀️</span> Morning Brief</a>
+      <a href="/hd/morning-brief" class="{% block nav_brief %}{% endblock %}" data-roles="physician,admin"><span class="icon">☀️</span> Morning Brief</a>
       <a href="/hd/anemia" class="{% block nav_anemia %}{% endblock %}"><span class="icon">🧲</span> Anemia Center</a>
       <a href="/hd/va-watch" class="{% block nav_va %}{% endblock %}"><span class="icon">🩸</span> VA Watch</a>
       <a href="/hd/fluid" class="{% block nav_fluid %}{% endblock %}"><span class="icon">💧</span> Fluid Status (BCM)</a>
@@ -301,25 +301,25 @@ function hdFetch(url, opts={}){
     </details>
     <details class="nav-group" data-group="reports">
       <summary>📈 รายงาน / ตาราง</summary>
-      <a href="/hd/kpi" class="{% block nav_kpi %}{% endblock %}"><span class="icon">📈</span> KPI</a>
-      <a href="/hd/analytics" class="{% block nav_analytics %}{% endblock %}"><span class="icon">📊</span> Analytics</a>
+      <a href="/hd/kpi" class="{% block nav_kpi %}{% endblock %}" data-roles="physician,admin,auditor"><span class="icon">📈</span> KPI</a>
+      <a href="/hd/analytics" class="{% block nav_analytics %}{% endblock %}" data-roles="physician,admin,auditor"><span class="icon">📊</span> Analytics</a>
       <a href="/hd/quality" class="{% block nav_quality %}{% endblock %}"><span class="icon">🏥</span> ตัวชี้วัดคุณภาพ</a>
       <a href="/hd/srt-report" class="{% block nav_srt %}{% endblock %}"><span class="icon">📊</span> รายงาน ศ.ร.ต.</a>
-      <a href="/hd/clinic-profile" class="{% block nav_clinic %}{% endblock %}"><span class="icon">🏥</span> ประวัติคลินิก/ศรต.</a>
+      <a href="/hd/clinic-profile" class="{% block nav_clinic %}{% endblock %}" data-roles="physician,admin"><span class="icon">🏥</span> ประวัติคลินิก/ศรต.</a>
       <a href="/hd/weekly" class="{% block nav_weekly %}{% endblock %}"><span class="icon">📅</span> ตารางฟอกรายสัปดาห์</a>
       <a href="/hd/scheduler" class="{% block nav_scheduler %}{% endblock %}"><span class="icon">🗓</span> จัดเตียงอัตโนมัติ</a>
     </details>
     <details class="nav-group" data-group="readers">
       <summary>📷 AI อ่านเอกสาร/จอ</summary>
-      <a href="/hd/ocr-accuracy" class="{% block nav_ocr %}{% endblock %}"><span class="icon">📷</span> ความแม่นอ่านจอ</a>
+      <a href="/hd/ocr-accuracy" class="{% block nav_ocr %}{% endblock %}" data-roles="physician,admin,auditor"><span class="icon">📷</span> ความแม่นอ่านจอ</a>
       <a href="/hd/lab-sheet-accuracy" class="{% block nav_labsheet %}{% endblock %}"><span class="icon">📄</span> ความแม่นอ่านใบแล็บ</a>
-      <a href="/hd/doc-classify-test" class="{% block nav_docclassify %}{% endblock %}"><span class="icon">🧭</span> ทดสอบ AI ตัดสินประเภท</a>
+      <a href="/hd/doc-classify-test" class="{% block nav_docclassify %}{% endblock %}" data-roles="physician,admin"><span class="icon">🧭</span> ทดสอบ AI ตัดสินประเภท</a>
       <a href="/hd/med-sheet-test" class="{% block nav_medsheet %}{% endblock %}"><span class="icon">💊</span> อ่านใบยา (AI)</a>
       <a href="/hd/doc-trace" class="{% block nav_trace %}{% endblock %}"><span class="icon">🔎</span> ตามรอยเอกสาร LINE</a>
     </details>
     <details class="nav-group" data-group="system">
       <summary>⚙️ ระบบ</summary>
-      <a href="/hd/settings" class="{% block nav_settings %}{% endblock %}"><span class="icon">⚙️</span> ตั้งค่าระบบ</a>
+      <a href="/hd/settings" class="{% block nav_settings %}{% endblock %}" data-roles="physician,admin"><span class="icon">⚙️</span> ตั้งค่าระบบ</a>
       <a href="/hd/water-ro" class="{% block nav_water %}{% endblock %}"><span class="icon">💧</span> ตรวจน้ำ RO</a>
     </details>
     {# ซ่อนเมนูซ้ำซ้อนตามมติ 21 พ.ย. 2026 — โค้ด/หน้าไม่ถูกลบ ยังเข้าผ่าน URL ตรงได้: /hd/bedmap (ซ่อมแล้ว 29 พ.ย.) /hd/calculator /hd/radar #}
@@ -348,6 +348,23 @@ function hdFetch(url, opts={}){
 
 <script>
 /* Sidebar toggle */
+/* 29 พ.ย. 2569: ซ่อนเมนูที่บทบาทนี้เข้าไม่ได้ (ตาม require_role ของ API หน้านั้น) — API ยังกันอยู่เหมือนเดิม นี่แค่ความเรียบร้อย */
+(function(){
+  try{
+    const tk = getHdToken(); if(!tk) return;
+    const parts = tk.split('.'); if(parts.length!==3) return;
+    const role = (JSON.parse(atob(parts[1].replace(/-/g,'+').replace(/_/g,'/'))).role||'').toLowerCase();
+    if(!role) return;
+    document.querySelectorAll('.sidebar-nav a[data-roles]').forEach(a=>{
+      const ok = a.dataset.roles.split(',').map(x=>x.trim()).includes(role);
+      if(!ok) a.style.display = 'none';
+    });
+    document.querySelectorAll('details.nav-group').forEach(d=>{
+      const visible = Array.from(d.querySelectorAll('a')).some(a => a.style.display !== 'none');
+      if(!visible) d.style.display = 'none';
+    });
+  }catch(e){}
+})();
 /* 29 พ.ย. 2569: เมนู 6 หมวด — เปิดหมวดของหน้าปัจจุบัน + จำสถานะ */
 (function(){
   try{
