@@ -32,6 +32,11 @@ def register_hd_module(app):
         app.register_blueprint(hd_bp)
         app.register_blueprint(hd_web)
         logger.info("HD Smart Monitoring module registered at /hd/api/v1/ + /hd/ (web)")
+        try:  # 29 พ.ย. 2569 (แพ็ก 4.2): hook LINE↔HD A–E — server.py เรียกผ่าน app.config เมื่อมี · ทุกตัวมีสวิตช์
+            from .line_bridge import register as _lb_register
+            _lb_register(app)
+        except Exception as _lbe:  # noqa: BLE001
+            logger.warning("line_bridge register: %s", _lbe)
 
         # Auto-run database migrations (idempotent — CREATE IF NOT EXISTS)
         # 24 พ.ย. 2569: รันครั้งเดียวต่อ instance (worker ตัวถัดไป/ที่สร้างใหม่ข้าม) → worker บูตเร็ว

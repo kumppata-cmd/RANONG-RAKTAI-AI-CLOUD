@@ -12617,6 +12617,8 @@ def update_settings():
         "patient_msg_budget", "patient_msg_budget_max", "patient_msg_budget_exempt",   # 29 พ.ย. 2569: 📨 งบข้อความผู้ป่วย
         "physician_roster_on", "physician_roster",                  # 29 พ.ย. 2569: 🗓 เวรแพทย์รับ 1:1
         "prehd_single_message",                                      # 29 พ.ย. 2569: รวมเตือนฟอก 18:00 + เช็กอิน 06:30
+        "lab_sync_on_event", "hb_from_hd", "line_med_change_to_hd", "legacy_digest_0800", "legacy_backup_0800",
+        "portal_link_for_patients",                                  # 29 พ.ย. 2569: 🔗 hook LINE↔HD A–E
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400

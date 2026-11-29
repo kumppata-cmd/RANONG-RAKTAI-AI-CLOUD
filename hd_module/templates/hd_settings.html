@@ -252,6 +252,41 @@
   </div>
 </div>
 
+<!-- 29 พ.ย. 2569 (แพ็ก 4.2): 🔗 hook LINE OA ↔ HD A–E -->
+<div class="card setting-card">
+  <div class="card-header"><span>🔗 เชื่อม LINE OA ↔ HD ให้ครบสองทาง (hook A–E · อนุมัติ 29 พ.ย.)</span></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_lab_sync_on_event"><option value="off">A ปิด — แล็บจาก LINE เข้า HD ตามรอบ 5 นาที (เดิม)</option><option value="on">A เปิด — ซิงก์ทันทีภายใน ~15 วิ หลัง LINE อ่านใบแล็บเสร็จ</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ทางไป LINE→HD · ไม่เปลี่ยนเนื้อหา แค่เร็วขึ้น</div><button class="btn btn-primary" style="padding:4px 10px;white-space:nowrap" onclick="saveSetting('lab_sync_on_event')">💾</button></div>
+    <div class="setting-status" id="status_lab_sync_on_event"></div>
+  </div>
+  <div class="form-group">
+    <select class="form-control" id="setting_hb_from_hd"><option value="off">B ปิด — ติดตามHb/พยากรณ์Hb ใน LINE อ่านจาก OCR เอกสาร (เดิม)</option><option value="on">B เปิด — อ่านจาก hd_labs (ค่าที่ยืนยันแล้ว วันเจาะจริง) ตรงกับ Anemia Center</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ทางกลับ HD→LINE · ตัวเลขอาจต่างจากเดิมเพราะถูกต้องขึ้น</div><button class="btn btn-primary" style="padding:4px 10px;white-space:nowrap" onclick="saveSetting('hb_from_hd')">💾</button></div>
+    <div class="setting-status" id="status_hb_from_hd"></div>
+  </div>
+  <div class="form-group">
+    <select class="form-control" id="setting_line_med_change_to_hd"><option value="off">C ปิด — 'ปรับยา <HN> …' บันทึกเฉพาะประวัติ (เดิม)</option><option value="on">C เปิด — ส่งต่อเข้า 'รายการยาปัจจุบัน' ด้วย: หยุด→ปิดแถว · เพิ่ม/ลด→แก้ขนาด · เริ่ม→ร่างรอยืนยัน</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ทางไป LINE→HD · Passport/กำยา/หมอเงา/เงาสอง เห็นยาชุดเดียวกัน · ตอบใน LINE ว่าทำอะไรไป</div><button class="btn btn-primary" style="padding:4px 10px;white-space:nowrap" onclick="saveSetting('line_med_change_to_hd')">💾</button></div>
+    <div class="setting-status" id="status_line_med_change_to_hd"></div>
+  </div>
+  <div class="form-group">
+    <select class="form-control" id="setting_legacy_digest_0800"><option value="on">D1 เปิด — ส่ง '📊 สรุปประจำวัน' 08:00 ของระบบเดิม (เดิม)</option><option value="off">D1 ปิด — ไม่ส่ง (ใช้ หมอเงา 06:30 + Morning Brief 07:30 ของ HD แทน)</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ลดข้อความเช้าแพทย์จาก 3 เหลือ 2 ฉบับ</div><button class="btn btn-primary" style="padding:4px 10px;white-space:nowrap" onclick="saveSetting('legacy_digest_0800')">💾</button></div>
+    <div class="setting-status" id="status_legacy_digest_0800"></div>
+  </div>
+  <div class="form-group">
+    <select class="form-control" id="setting_legacy_backup_0800"><option value="on">D2 เปิด — backup ดัชนีเอกสาร 08:00 ของระบบเดิม (เดิม · ล้ม Forbidden อยู่)</option><option value="off">D2 ปิด — ข้าม (HD backup 23:00 + Drive ครอบคลุม)</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">หยุด error รายวันที่ไม่มีผล</div><button class="btn btn-primary" style="padding:4px 10px;white-space:nowrap" onclick="saveSetting('legacy_backup_0800')">💾</button></div>
+    <div class="setting-status" id="status_legacy_backup_0800"></div>
+  </div>
+  <div class="form-group">
+    <select class="form-control" id="setting_portal_link_for_patients"><option value="off">E ปิด — ผู้ป่วยพิมพ์ 'ผลเลือด' ได้ลิงก์ LIFF (ต้องตั้ง LIFF_ID)</option><option value="on">E เปิด — ได้ลิงก์ Portal /hd/my/<token> ของตัวเอง (ไม่ต้อง LIFF ไม่ต้องล็อกอิน)</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ทางกลับ HD→LINE · เฉพาะบัญชีที่ผูก HN แล้ว</div><button class="btn btn-primary" style="padding:4px 10px;white-space:nowrap" onclick="saveSetting('portal_link_for_patients')">💾</button></div>
+    <div class="setting-status" id="status_portal_link_for_patients"></div>
+  </div>
+</div>
+
 <!-- 29 พ.ย. 2569 (แพ็ก 4.1c): 📨 งบข้อความผู้ป่วย · 🗓 เวรแพทย์รับ 1:1 · รวมเตือนฟอก -->
 <div class="card setting-card">
   <div class="card-header"><span>📨 งบข้อความอัตโนมัติถึงผู้ป่วยต่อวัน</span><button class="btn btn-primary save-btn" onclick="saveSetting('patient_msg_budget')">💾 บันทึก</button></div>

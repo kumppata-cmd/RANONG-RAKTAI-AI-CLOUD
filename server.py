@@ -3443,6 +3443,15 @@ def _get_hb_history(hn: str, limit: int = 10) -> list[dict]:
 
     Returns: list of {date, value, doc_id} เรียงจากเก่า→ใหม่
     """
+    # ── hook B (29 พ.ย. 2569, อนุมัติ): ใช้ค่าที่ยืนยันแล้วใน HD (hd_labs) ก่อน เมื่อเปิด ⚙️ hb_from_hd ──
+    try:
+        _hd_hb = app.config.get("HD_HB_HISTORY_FN")
+        if _hd_hb:
+            _hist = _hd_hb(hn, limit)
+            if _hist:
+                return _hist
+    except Exception as _hb_e:
+        logger.info(f"hd hb history: {type(_hb_e).__name__}")
     patient = master_registry.match_hn(hn)
     if not patient:
         return []
@@ -7983,6 +7992,23 @@ def handle_search_command(
 
     # ── "ผลเลือด" — ลิงก์เปิดหน้า HD Labs (LIFF) สำหรับผู้ป่วย/แพทย์ ──
     if text_stripped in ("ผลเลือด", "ผลเลือดของฉัน", "ดูผลเลือด", "hd labs", "ผลhd", "ผล hd"):
+        # ── hook E (29 พ.ย. 2569, อนุมัติ): ผู้ป่วยที่ผูก HN แล้ว → ลิงก์ Portal ของ HD (ไม่ต้อง LIFF) เมื่อเปิด ⚙️ portal_link_for_patients ──
+        try:
+            _hd_pl = app.config.get("HD_PORTAL_LINK_FN")
+            if _hd_pl:
+                _me_pl = hn_registry.get_by_owner(user_hash)
+                _hn_pl = getattr(_me_pl, "clinic_hn", None) if _me_pl else None
+                _url_pl = _hd_pl(_hn_pl) if _hn_pl else None
+                if _url_pl:
+                    return (
+                        "\U0001fa78 ผลเลือดและผลฟอกของคุณ\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        "ดู Hb · Kt/V · น้ำหนัก · ยา พร้อมคำอธิบายภาษาบ้าน:\n"
+                        f"{_url_pl}\n\n"
+                        "\U0001f512 ลิงก์เฉพาะของคุณ ไม่ต้องล็อกอิน อย่าส่งต่อให้ผู้อื่น"
+                    )
+        except Exception as _pl_e:
+            logger.info(f"hd portal link: {type(_pl_e).__name__}")
         _liff_id = os.environ.get("LIFF_ID", "")
         _hd_url = (f"https://liff.line.me/{_liff_id}/hd-labs" if _liff_id
                    else f"{_RENDER_BASE}/liff/hd-labs")
@@ -12395,8 +12421,16 @@ def job_daily_reminders() -> dict:
     # ส่งได้วันละ 1 ครั้งจริง ๆ: จอง marker create-only ใน GCS ก่อนส่ง
     # (_last_run_day ใน thread เป็น memory ของ process — ทุก worker และทุก
     # restart/deploy ในชั่วโมง 08:xx จะส่งซ้ำ → หมอได้ 4 ข้อความ 12 พ.ย.)
+    # ── hook D (29 พ.ย. 2569, อนุมัติ): ⚙️ legacy_digest_0800 = off → ไม่ส่งสรุปประจำวัน 08:00 (Morning Brief/หมอเงา ของ HD แทน) ──
     try:
-        if not _claim_daily_once("daily_digest"):
+        _hd_set = app.config.get("HD_SETTING_FN")
+        _digest_on = str((_hd_set("legacy_digest_0800", "on") if _hd_set else "on") or "on").strip().lower() not in ("off", "false", "0", "no")
+    except Exception:
+        _digest_on = True
+    try:
+        if not _digest_on:
+            out["daily_digest"] = {"skipped": "legacy_digest_0800 = off"}
+        elif not _claim_daily_once("daily_digest"):
             out["daily_digest"] = {"skipped": "already sent today (other worker/restart)"}
         else:
             _digest = _build_daily_digest()
@@ -12413,11 +12447,20 @@ def job_daily_reminders() -> dict:
     # treatment_followup: ข้อมูลรวมอยู่ใน daily_digest section 4 แล้ว ไม่ส่งแยก
     out["treatment_followup"] = {"merged_into": "daily_digest"}
     # ── Automated Daily Backup (เพิ่ม 2026-11-05) ──
+    # hook D (29 พ.ย. 2569, อนุมัติ): ⚙️ legacy_backup_0800 = off → ข้าม (HD backup 23:00 ครอบคลุมแล้ว)
     try:
-        out["daily_backup"] = backup_manager.run_daily_backup(
-            doc_index=doc_index,
-            master_registry=master_registry,
-        )
+        _hd_set_b = app.config.get("HD_SETTING_FN")
+        _backup_on = str((_hd_set_b("legacy_backup_0800", "on") if _hd_set_b else "on") or "on").strip().lower() not in ("off", "false", "0", "no")
+    except Exception:
+        _backup_on = True
+    try:
+        if not _backup_on:
+            out["daily_backup"] = {"skipped": "legacy_backup_0800 = off"}
+        else:
+            out["daily_backup"] = backup_manager.run_daily_backup(
+                doc_index=doc_index,
+                master_registry=master_registry,
+            )
     except Exception as _e:
         out["daily_backup"] = {"error": type(_e).__name__}
         logger.warning("daily_backup: %s", _e)
@@ -15451,6 +15494,13 @@ def process_file_async(
                             f"Lab extraction สำเร็จ: doc={_doc_id[:8]}, "
                             f"results={len(lab_report.results)}"
                         )
+                        # ── hook A (29 พ.ย. 2569, อนุมัติ): ซิงก์ค่าเข้า HD ภายใน ~15 วิ (⚙️ lab_sync_on_event) ──
+                        try:
+                            _hd_ls = app.config.get("HD_LAB_SYNC_FN")
+                            if _hd_ls:
+                                _hd_ls(_doc_id)
+                        except Exception as _hd_ls_e:
+                            logger.info(f"hd lab sync kick: {type(_hd_ls_e).__name__}")
                         # ── V5.0 Workflow trigger: lab_result_extracted ──
                         # ส่งเฉพาะค่าตัวเลข/จำนวนผิดปกติ + HN folder (ไม่ส่งชื่อ)
                         if v5 is not None:
@@ -20307,6 +20357,20 @@ def webhook():
                                 )
                                 _cat_th = TREATMENT_CATEGORIES.get(
                                     category, {}).get("name_th", category)
+                                # ── hook C (29 พ.ย. 2569, อนุมัติ): ส่งต่อเข้า "รายการยาปัจจุบัน" ของ HD (⚙️ line_med_change_to_hd) ──
+                                _hd_med_line = ""
+                                try:
+                                    _hd_mc = app.config.get("HD_MED_CHANGE_FN")
+                                    if _hd_mc:
+                                        _hd_res = _hd_mc(change.patient_hn, change.action, change.drug_name,
+                                                         change.old_value, change.new_value, change.reason,
+                                                         who=("แพทย์" if user_hash in PHYSICIAN_USERS else "เจ้าหน้าที่")) or {}
+                                        if _hd_res.get("done"):
+                                            _hd_med_line = f"\n🏥 HD รายการยา: {_hd_res['done']}"
+                                        elif _hd_res.get("skipped") and _hd_res["skipped"] != "off":
+                                            _hd_med_line = f"\n🏥 HD รายการยา: ไม่ได้อัปเดต ({_hd_res['skipped']})"
+                                except Exception as _hd_mc_e:
+                                    logger.info(f"hd med change hook: {type(_hd_mc_e).__name__}")
                                 reply_message(reply_token,
                                     f"✅ บันทึกการปรับการรักษา\n"
                                     f"━━━━━━━━━━━━━━━━\n"
@@ -20318,7 +20382,8 @@ def webhook():
                                     f"📂 หมวด: {_cat_th}\n"
                                     f"\n📅 ติดตามผล: {change.followup_date}\n"
                                     f"🔬 ตรวจ: {change.monitor_lab} "
-                                    f"(เป้า {change.monitor_target})\n"
+                                    f"(เป้า {change.monitor_target})"
+                                    f"{_hd_med_line}\n"
                                     f"\n💡 ID: {change.change_id}")
                             except Exception as _rx_err:
                                 logger.warning("Treatment record: %s", _rx_err)

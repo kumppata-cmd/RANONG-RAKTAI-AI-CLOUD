@@ -1,0 +1,197 @@
+"""🔗 สะพาน LINE OA ↔ HD (29 พ.ย. 2569, แพ็ก 4.2 — hook A–E ที่อาจารย์อนุมัติ)
+
+ฝั่ง HD ของ hook ที่ server.py เรียกผ่าน app.config (ทุกตัว try/except ฝั่ง server, คืนค่าปลอดภัยเมื่อปิดสวิตช์):
+  A  HD_LAB_SYNC_FN(doc_id)        หลังเขียน _lab_results/<doc>.json → ซิงก์แล็บเข้า HD ภายใน ~15 วิ (แทนรอรอบ 5 นาที)   ⚙️ lab_sync_on_event
+  B  HD_HB_HISTORY_FN(hn, limit)   ติดตามHb / พยากรณ์Hb ใน LINE อ่านจาก hd_labs (ค่าที่ยืนยันแล้ว, วันเจาะจริง)            ⚙️ hb_from_hd
+  C  HD_MED_CHANGE_FN(...)         "ปรับยา <HN> …" ใน LINE → hd_medication_orders (start/stop/increase/decrease/switch)      ⚙️ line_med_change_to_hd
+  D  HD_SETTING_FN(key, default)   ให้ server.py อ่าน ⚙️ ของ HD: legacy_digest_0800 / legacy_backup_0800 = off → ไม่ส่ง/ไม่รัน     (ค่าเริ่มต้น on = เหมือนเดิม)
+  E  HD_PORTAL_LINK_FN(hn)         ผู้ป่วยพิมพ์ "ผลเลือด" → ลิงก์ Portal /hd/my/<token> (ไม่ต้อง LIFF)                        ⚙️ portal_link_for_patients
+ทางไป (LINE→HD): A, C · ทางกลับ (HD→LINE): B, E · D = ลดข้อความซ้ำ
+"""
+import logging
+import os
+import re
+import threading
+import time
+
+logger = logging.getLogger(__name__)
+
+_KICK = {"pending": False, "lock": threading.Lock()}
+
+
+def _on(key, default="off"):
+    try:
+        from .blueprint import _setting_cached
+        return str(_setting_cached(key, default) or default).strip().lower() in ("on", "true", "1", "yes")
+    except Exception:
+        return default == "on"
+
+
+def _db():
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        return None
+    import psycopg2
+    return psycopg2.connect(db_url, connect_timeout=5)
+
+
+# ── A: ซิงก์แล็บทันทีหลัง LINE อ่านใบแล็บเสร็จ ─────────────────────────────────
+
+def lab_sync_kick(app, doc_id=None, delay=15):
+    """Debounced: หลาย doc ติดกัน → รัน run_lab_sync ครั้งเดียวหลัง delay วิ (รอให้ doc index อัปเดตก่อน)"""
+    if not _on("lab_sync_on_event"):
+        return {"skipped": "off"}
+    with _KICK["lock"]:
+        if _KICK["pending"]:
+            return {"queued": "coalesced"}
+        _KICK["pending"] = True
+
+    def _run():
+        try:
+            time.sleep(delay)
+            with app.app_context():
+                from .blueprint import run_lab_sync
+                st = run_lab_sync()
+                logger.info("lab sync (event %s): %s", (doc_id or "")[:8], {k: st.get(k) for k in ("synced", "skipped", "error") if isinstance(st, dict)})
+        except Exception as e:  # noqa: BLE001
+            logger.warning("lab sync kick: %s", e)
+        finally:
+            with _KICK["lock"]:
+                _KICK["pending"] = False
+    threading.Thread(target=_run, daemon=True, name="hd-lab-sync-kick").start()
+    return {"queued": True, "delay": delay}
+
+
+# ── B: ประวัติ Hb จาก hd_labs ───────────────────────────────────────────────────
+
+def hb_history(hn, limit=10):
+    """→ [{"date": "YYYY-MM-DD", "value": float, "doc_id": "hd_labs"}] เรียงเก่า→ใหม่ · None = ปิดสวิตช์/ไม่มีข้อมูล (ให้ server ใช้ทางเดิม)"""
+    if not _on("hb_from_hd"):
+        return None
+    hn = re.sub(r"^\s*HN\s*", "", str(hn or ""), flags=re.I).strip()
+    if not hn:
+        return None
+    conn = _db()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT l.lab_date, l.hb FROM hd_labs l JOIN hd_patient_mapping p ON p.id = l.patient_id
+                           WHERE p.hn = %s AND l.hb IS NOT NULL AND COALESCE(l.verified_status,'') <> 'rejected'
+                           ORDER BY l.lab_date DESC LIMIT %s""", (hn, int(limit)))
+            rows = cur.fetchall()
+    except Exception as e:  # noqa: BLE001
+        logger.info("hb_history: %s", type(e).__name__)
+        return None
+    finally:
+        conn.close()
+    if not rows:
+        return None
+    out = [{"date": r[0].isoformat() if hasattr(r[0], "isoformat") else str(r[0]), "value": float(r[1]), "doc_id": "hd_labs"} for r in rows]
+    out.sort(key=lambda x: x["date"])
+    return out
+
+
+# ── C: ปรับยา ใน LINE → hd_medication_orders ───────────────────────────────────
+
+def _drugkey(s):
+    return re.sub(r"[^a-z0-9฀-๿]+", "", (s or "").lower())
+
+
+def med_change(hn, action, drug_name, old_value="", new_value="", reason="", who=""):
+    """→ dict ผล (ไม่ raise) · สวิตช์ line_med_change_to_hd"""
+    if not _on("line_med_change_to_hd"):
+        return {"skipped": "off"}
+    hn = re.sub(r"^\s*HN\s*", "", str(hn or ""), flags=re.I).strip()
+    action = (action or "").lower()
+    drug = (drug_name or "").strip()
+    if not hn or not action:
+        return {"skipped": "no hn/action"}
+    conn = _db()
+    if conn is None:
+        return {"skipped": "no db"}
+    note = f"LINE ปรับยา โดย {who or '-'}: {action} {drug} {old_value}→{new_value} {('เพราะ ' + reason) if reason else ''}".strip()[:300]
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM hd_patient_mapping WHERE hn = %s LIMIT 1", (hn,))
+            r = cur.fetchone()
+            if not r:
+                return {"skipped": f"HN {hn} ไม่อยู่ใน HD"}
+            pid = r[0]
+            cur.execute("""SELECT id, drug_name, dose FROM hd_medication_orders WHERE patient_id = %s AND is_active = TRUE
+                           AND COALESCE(verify_status,'confirmed') <> 'rejected' ORDER BY id""", (pid,))
+            rows = cur.fetchall()
+            k = _drugkey(drug)
+            match = [x for x in rows if k and (k in _drugkey(x[1]) or _drugkey(x[1]) in k)] if k else []
+            done, ids = "", []
+            if action == "stop":
+                for x in match:
+                    cur.execute("UPDATE hd_medication_orders SET is_active = FALSE, stop_reason = %s, updated_at = NOW() WHERE id = %s", (note[:200], x[0]))
+                    ids.append(x[0])
+                done = f"หยุด {len(ids)} รายการ" if ids else f"ไม่พบ {drug} ในรายการยาปัจจุบัน (บันทึกไว้ในประวัติแล้ว)"
+            elif action in ("increase", "decrease") and match:
+                for x in match:
+                    cur.execute("UPDATE hd_medication_orders SET dose = COALESCE(NULLIF(%s,''), dose), notes = %s, updated_at = NOW() WHERE id = %s",
+                                (str(new_value or "")[:50], note, x[0]))
+                    ids.append(x[0])
+                done = f"ปรับขนาด {len(ids)} รายการ → {new_value or '(ดูหมายเหตุ)'}"
+            elif action == "switch" and match:
+                for x in match:
+                    cur.execute("UPDATE hd_medication_orders SET is_active = FALSE, stop_reason = %s, updated_at = NOW() WHERE id = %s", (("เปลี่ยนยา: " + note)[:200], x[0]))
+                    ids.append(x[0])
+                done = f"ปิดยาเดิม {len(ids)} รายการ — ยาใหม่ให้เพิ่มจากหน้าผู้ป่วย/ใบยา"
+            else:
+                # start (หรือ increase/decrease/switch ที่ไม่พบยาเดิม) → ร่างรอยืนยัน
+                cur.execute("""INSERT INTO hd_medication_orders (patient_id, drug_name, drug_category, dose, route, frequency, is_active,
+                                                                 verify_status, source, notes, updated_at)
+                               VALUES (%s,%s,'other',%s,'PO','',TRUE,'pending','line_cmd',%s,NOW()) RETURNING id""",
+                            (pid, (drug or "ยา (ระบุชื่อ)")[:100], str(new_value or "")[:50], note))
+                ids = [cur.fetchone()[0]]
+                done = f"สร้างร่าง {drug or '?'} {new_value or ''} (รอยืนยันในกล่องรอหมอ)".strip()
+        conn.commit()
+        return {"done": done, "ids": ids}
+    except Exception as e:  # noqa: BLE001
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning("med_change: %s", e)
+        return {"skipped": f"error {type(e).__name__}"}
+    finally:
+        conn.close()
+
+
+# ── D: ให้ server.py อ่าน ⚙️ ของ HD ─────────────────────────────────────────────
+
+def setting(key, default=""):
+    try:
+        from .blueprint import _setting_cached
+        return _setting_cached(key, default)
+    except Exception:
+        return default
+
+
+# ── E: ลิงก์ Portal ให้ผู้ป่วยที่พิมพ์ "ผลเลือด" ─────────────────────────────────
+
+def portal_link(hn):
+    if not _on("portal_link_for_patients"):
+        return None
+    hn = re.sub(r"^\s*HN\s*", "", str(hn or ""), flags=re.I).strip()
+    if not hn:
+        return None
+    try:
+        from .blueprint import portal_token
+        base = (os.environ.get("RENDER_EXTERNAL_URL") or "https://ranong-raktai-ai-cloud.onrender.com").rstrip("/")
+        return f"{base}/hd/my/{portal_token(hn)}?openExternalBrowser=1"
+    except Exception as e:  # noqa: BLE001
+        logger.info("portal_link: %s", type(e).__name__)
+        return None
+
+
+def register(app):
+    """เรียกจาก register_hd_module — ลงทะเบียน hook ทั้ง 5 ใน app.config (server.py เรียกเมื่อมี)"""
+    app.config["HD_LAB_SYNC_FN"] = lambda doc_id=None: lab_sync_kick(app, doc_id)
+    app.config["HD_HB_HISTORY_FN"] = hb_history
+    app.config["HD_MED_CHANGE_FN"] = med_change
+    app.config["HD_SETTING_FN"] = setting
+    app.config["HD_PORTAL_LINK_FN"] = portal_link
