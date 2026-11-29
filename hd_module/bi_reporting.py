@@ -213,7 +213,7 @@ class BiReportEngine:
             with conn.cursor() as cur:
                 cur.execute("""
                     SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'completed'),
-                           AVG(EXTRACT(EPOCH FROM (end_time - start_time))/3600)
+                           AVG(EXTRACT(EPOCH FROM (ended_at - started_at))/3600)
                     FROM hd_sessions
                     WHERE EXTRACT(MONTH FROM session_date) = %s
                       AND EXTRACT(YEAR FROM session_date) = %s

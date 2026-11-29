@@ -159,7 +159,7 @@ def detect(conn, since_days=3, now=None):
         for pid, hn, lab_date, hb, k, prev_hb in _q(cur, """
                 SELECT l.patient_id, p.hn, l.lab_date, l.hb, l.k,
                        (SELECT l2.hb FROM hd_labs l2 WHERE l2.patient_id = l.patient_id AND l2.hb IS NOT NULL AND l2.lab_date < l.lab_date
-                        AND l2.lab_date >= l.lab_date - INTERVAL '90 days' ORDER BY l2.lab_date DESC LIMIT 1)
+                        AND l2.lab_date >= l.lab_date - INTERVAL '90 days' ORDER BY l2.lab_date DESC LIMIT 1) AS prev_hb
                 FROM hd_labs l JOIN hd_patient_mapping p ON p.id = l.patient_id
                 WHERE l.lab_date >= %s AND COALESCE(l.verified_status,'') <> 'rejected'""", (since,)):
             ev_at = datetime(lab_date.year, lab_date.month, lab_date.day, 9)
@@ -476,11 +476,11 @@ def board(conn, months=3):
     """กระดานเดือน: จำนวนเหตุการณ์ตามชนิด · นาทีเตือนล่วงหน้าเฉลี่ย · % ที่ Twin ทายได้ · สถานะทบทวน"""
     since = (_thai_now().replace(day=1) - timedelta(days=31 * (months - 1))).replace(day=1)
     with conn.cursor() as cur:
-        rows = _q(cur, """SELECT to_char(event_at, 'YYYY-MM') AS ym, kind, COUNT(*),
-                                 AVG(NULLIF(summary->'replay'->>'lead_min','')::numeric) FILTER (WHERE kind = 'idh'),
-                                 COUNT(*) FILTER (WHERE kind = 'idh' AND (summary->'replay'->>'lead_min') IS NOT NULL AND (summary->'replay'->>'lead_min')::numeric > 0),
-                                 COUNT(*) FILTER (WHERE status IN ('reviewed','agenda')),
-                                 COUNT(*) FILTER (WHERE lesson IS NOT NULL AND lesson <> '')
+        rows = _q(cur, """SELECT to_char(event_at, 'YYYY-MM') AS ym, kind, COUNT(*) AS n,
+                                 AVG(NULLIF(summary->'replay'->>'lead_min','')::numeric) FILTER (WHERE kind = 'idh') AS lead_avg,
+                                 COUNT(*) FILTER (WHERE kind = 'idh' AND (summary->'replay'->>'lead_min') IS NOT NULL AND (summary->'replay'->>'lead_min')::numeric > 0) AS predicted,
+                                 COUNT(*) FILTER (WHERE status IN ('reviewed','agenda')) AS reviewed,
+                                 COUNT(*) FILTER (WHERE lesson IS NOT NULL AND lesson <> '') AS lessons
                           FROM hd_mm_cases WHERE event_at >= %s GROUP BY 1, 2 ORDER BY 1 DESC, 3 DESC""", (since,))
     months_out = {}
     for ym, kind, n, lead, predicted, reviewed, lessons in rows:

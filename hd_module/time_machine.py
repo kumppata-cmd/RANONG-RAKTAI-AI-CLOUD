@@ -177,7 +177,7 @@ def build(conn, hn, days=548, today=None):
         meds = [{"drug": r_[0], "dose": r_[1], "freq": r_[2], "start": r_[3].isoformat() if r_[3] else None, "active": r_[4],
                  "stop": r_[5].isoformat() if r_[5] else None, "cat": r_[6]}
                 for r_ in _q(cur, """SELECT drug_name, dose, frequency, ordered_at, is_active,
-                                           CASE WHEN is_active THEN NULL ELSE COALESCE(stopped_at, ordered_at) END, drug_category
+                                           CASE WHEN is_active THEN NULL ELSE COALESCE(updated_at, ordered_at) END, drug_category
                                     FROM hd_medication_orders WHERE patient_id = %s
                                       AND COALESCE(verify_status,'confirmed') IN ('confirmed','merged')
                                     ORDER BY ordered_at""", (pid,))]

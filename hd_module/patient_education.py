@@ -123,16 +123,51 @@ def run_weekly_tips(conn, push_fn, get_setting_fn, log_action_fn=None):
 
     sent = 0
     errors = 0
-    with conn.cursor() as cur:
-        # All active patients with LINE user ID
-        cur.execute("""
-            SELECT DISTINCT p.hn, r.line_user_id
-            FROM hd_patient_mapping p
-            JOIN patient_hn_registry r ON r.clinic_hn = p.hn
-            WHERE p.is_active = TRUE AND r.line_user_id IS NOT NULL
-              AND r.line_user_id != ''
-        """)
-        patients = cur.fetchall()
+    patients = []
+    # 29 พ.ย. 2569: ทะเบียน LINE↔HN อยู่บน GCS (ไม่ใช่ตาราง patient_hn_registry) → ใช้ตัวแก้ของ server (PATIENT_LINE_ID_FN)
+    # ที่ทุกฟีเจอร์ HD→ผู้ป่วยใช้ร่วมกัน; ของเดิมคงไว้เป็น fallback ใน try (ตารางไม่มี = ข้าม ไม่ล้ม)
+    line_id_fn = None
+    try:
+        from flask import current_app
+        line_id_fn = current_app.config.get("PATIENT_LINE_ID_FN")
+    except Exception:
+        line_id_fn = None
+    if line_id_fn is None:
+        try:
+            from . import APP_REF
+            if APP_REF is not None:
+                line_id_fn = APP_REF.config.get("PATIENT_LINE_ID_FN")
+        except Exception:
+            line_id_fn = None
+    if line_id_fn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT hn FROM hd_patient_mapping WHERE is_active = TRUE ORDER BY hn")
+            hns = [r[0] for r in cur.fetchall()]
+        for hn in hns:
+            try:
+                lid = line_id_fn(hn)
+            except Exception:
+                lid = None
+            if lid:
+                patients.append((hn, lid))
+    else:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT p.hn, r.line_user_id
+                    FROM hd_patient_mapping p
+                    JOIN patient_hn_registry r ON r.clinic_hn = p.hn
+                    WHERE p.is_active = TRUE AND r.line_user_id IS NOT NULL
+                      AND r.line_user_id != ''
+                """)
+                patients = cur.fetchall()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("weekly_tip recipients: %s", e)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            patients = []
 
     for hn, line_id in patients:
         try:

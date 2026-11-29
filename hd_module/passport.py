@@ -186,7 +186,7 @@ def assemble(cur, hn, get_setting=None) -> dict | None:
     try:
         cur.execute("""SELECT session_date, dialyzer_type, blood_flow_rate, dialysate_flow_rate, heparin_dose,
                               access_type, started_at, ended_at, uf_goal, post_weight
-                       FROM hd_sessions WHERE patient_id = %s AND status IN ('completed','active','in_progress')
+                       FROM hd_sessions WHERE patient_id = %s AND status IN ('completed','in_progress')
                        ORDER BY session_date DESC, id DESC LIMIT 1""", (pid,))
         s = cur.fetchone()
         if s:

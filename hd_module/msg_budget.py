@@ -158,6 +158,8 @@ def decide(user_id, text, now=None, conn_factory=_conn, enabled=None, limit=None
                 prev = (text if isinstance(text, str) else _preview_of(text))[:80]
                 cur.execute("INSERT INTO hd_patient_push_log (recipient_hash, kind, preview, suppressed) VALUES (%s,%s,%s,%s)",
                             (rh, kind, prev, suppress))
+            if not getattr(c, "autocommit", False):
+                c.commit()
             return ("suppress" if suppress else "send"), kind
         finally:
             try:
@@ -204,7 +206,7 @@ def today_summary(conn, now=None):
             cur.execute(CREATE_SQL)
         except Exception:
             pass
-        cur.execute("""SELECT kind, COUNT(*) FILTER (WHERE NOT suppressed), COUNT(*) FILTER (WHERE suppressed)
+        cur.execute("""SELECT kind, COUNT(*) FILTER (WHERE NOT suppressed) AS sent, COUNT(*) FILTER (WHERE suppressed) AS suppressed_n
                        FROM hd_patient_push_log WHERE sent_at >= %s GROUP BY kind ORDER BY 2 DESC""", (day_start,))
         rows = cur.fetchall()
         cur.execute("SELECT COUNT(DISTINCT recipient_hash) FROM hd_patient_push_log WHERE sent_at >= %s", (day_start,))

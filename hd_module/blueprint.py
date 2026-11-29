@@ -17328,7 +17328,8 @@ def delete_sop_file(file_id):
 @hd_bp.route("/clinic-profile/self-assessment", methods=["GET"])
 @require_role("physician", "nurse", "admin")
 def get_self_assessment():
-    """Get self-assessment checklist data."""
+    """Get self-assessment checklist data.
+    29 พ.ย. 2569: ใช้ตาราง hd_srt_self_check — ของเดิมชื่อชน hd_self_assessment ใน migrations (คนละสคีมา: ไม่มีคอลัมน์ checked) ทำให้อ่าน/บันทึกล้มเงียบมาตลอด"""
     import os, psycopg2
     db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
     items = []
@@ -17337,13 +17338,13 @@ def get_self_assessment():
     try:
         conn = psycopg2.connect(db_url, connect_timeout=5)
         with conn.cursor() as cur:
-            cur.execute("""CREATE TABLE IF NOT EXISTS hd_self_assessment (
+            cur.execute("""CREATE TABLE IF NOT EXISTS hd_srt_self_check (
                 id SERIAL PRIMARY KEY, category VARCHAR(100) NOT NULL,
                 item_key VARCHAR(100) NOT NULL, checked BOOLEAN DEFAULT FALSE,
                 evidence TEXT, assessed_by VARCHAR(100), assessed_at TIMESTAMP,
                 UNIQUE(category, item_key))""")
             conn.commit()
-            cur.execute("SELECT category, item_key, checked, evidence, assessed_by, assessed_at FROM hd_self_assessment ORDER BY id")
+            cur.execute("SELECT category, item_key, checked, evidence, assessed_by, assessed_at FROM hd_srt_self_check ORDER BY id")
             for r in cur.fetchall():
                 items.append({"category": r[0], "key": r[1], "checked": r[2], "evidence": r[3], "assessed_by": r[4],
                               "assessed_at": (r[5].isoformat() + "Z") if r[5] else None})
@@ -17366,14 +17367,14 @@ def save_self_assessment():
     try:
         conn = psycopg2.connect(db_url, connect_timeout=5)
         with conn.cursor() as cur:
-            cur.execute("""CREATE TABLE IF NOT EXISTS hd_self_assessment (
+            cur.execute("""CREATE TABLE IF NOT EXISTS hd_srt_self_check (
                 id SERIAL PRIMARY KEY, category VARCHAR(100) NOT NULL,
                 item_key VARCHAR(100) NOT NULL, checked BOOLEAN DEFAULT FALSE,
                 evidence TEXT, assessed_by VARCHAR(100), assessed_at TIMESTAMP,
                 UNIQUE(category, item_key))""")
             who = g.get("hd_username") or str(g.get("hd_user_id") or "")
             for item in items:
-                cur.execute("""INSERT INTO hd_self_assessment (category, item_key, checked, assessed_by, assessed_at)
+                cur.execute("""INSERT INTO hd_srt_self_check (category, item_key, checked, assessed_by, assessed_at)
                     VALUES (%s, %s, %s, %s, NOW())
                     ON CONFLICT (category, item_key) DO UPDATE SET checked = EXCLUDED.checked,
                         assessed_by = EXCLUDED.assessed_by, assessed_at = NOW()""",

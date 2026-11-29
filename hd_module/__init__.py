@@ -9,6 +9,7 @@ import logging
 import os
 
 logger = logging.getLogger(__name__)
+APP_REF = None  # set in register_hd_module
 
 HD_MODULE_ENABLED = os.environ.get("HD_MODULE_ENABLED", "false").lower() == "true"
 
@@ -32,6 +33,8 @@ def register_hd_module(app):
         app.register_blueprint(hd_bp)
         app.register_blueprint(hd_web)
         logger.info("HD Smart Monitoring module registered at /hd/api/v1/ + /hd/ (web)")
+        global APP_REF
+        APP_REF = app   # 29 พ.ย. 2569: ให้โมดูลที่ถูกเรียกนอก app context (เช่น weekly tips จาก scheduler ของ server) หา app.config ได้
         try:  # 29 พ.ย. 2569 (แพ็ก 4.2): hook LINE↔HD A–E — server.py เรียกผ่าน app.config เมื่อมี · ทุกตัวมีสวิตช์
             from .line_bridge import register as _lb_register
             _lb_register(app)

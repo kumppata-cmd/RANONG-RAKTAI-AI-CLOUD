@@ -562,12 +562,12 @@ def scoreboard(conn, gate=DEFAULT_GATE, days=28):
     """Per-domain live agreement (shadow mode) over the last `days` + all-time, with the gate flag."""
     since = _thai_now() - timedelta(days=days)
     with conn.cursor() as cur:
-        rows = _q(cur, """SELECT domain, COUNT(*) FILTER (WHERE matched IS NOT NULL),
-                                 COUNT(*) FILTER (WHERE matched), COUNT(*) FILTER (WHERE actual IS NULL AND predicted IS NOT NULL),
-                                 COUNT(*) FILTER (WHERE matched IS NOT NULL AND resolved_at >= %s),
-                                 COUNT(*) FILTER (WHERE matched AND resolved_at >= %s)
+        rows = _q(cur, """SELECT domain, COUNT(*) FILTER (WHERE matched IS NOT NULL) AS n_all,
+                                 COUNT(*) FILTER (WHERE matched) AS hit_all, COUNT(*) FILTER (WHERE actual IS NULL AND predicted IS NOT NULL) AS open_n,
+                                 COUNT(*) FILTER (WHERE matched IS NOT NULL AND resolved_at >= %s) AS n_win,
+                                 COUNT(*) FILTER (WHERE matched AND resolved_at >= %s) AS hit_win
                           FROM hd_clone_predictions GROUP BY domain ORDER BY domain""", (since, since))
-        ledger = {r[0]: r[1] for r in _q(cur, "SELECT domain, COUNT(*) FROM hd_clone_decisions GROUP BY domain")}
+        ledger = {r[0]: r[1] for r in _q(cur, "SELECT domain, COUNT(*) AS n FROM hd_clone_decisions GROUP BY domain")}
     out = []
     seen = set()
     for dom, n_all, hit_all, open_n, n_win, hit_win in rows:
@@ -591,7 +591,7 @@ def mirror(conn, days=7, limit=30):
     with conn.cursor() as cur:
         rows = _q(cur, """SELECT source, hn, domain, predicted, actual, confidence, n_cases, resolved_at, neighbors
                           FROM hd_clone_predictions WHERE matched = FALSE AND resolved_at >= %s ORDER BY resolved_at DESC LIMIT %s""", (since, limit))
-        tot = _q(cur, "SELECT COUNT(*), COUNT(*) FILTER (WHERE matched) FROM hd_clone_predictions WHERE matched IS NOT NULL AND resolved_at >= %s", (since,))
+        tot = _q(cur, "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE matched) AS hit FROM hd_clone_predictions WHERE matched IS NOT NULL AND resolved_at >= %s", (since,))
     items = []
     for r in rows:
         nb = r[8] if isinstance(r[8], dict) else (json.loads(r[8]) if r[8] else {})
@@ -710,8 +710,8 @@ def status(conn, gate=DEFAULT_GATE, physician=None, min_cases=DEFAULT_MIN_CASES,
                 except Exception as e:  # noqa: BLE001
                     row["backtest"] = {"error": str(e)[:80]}
     with conn.cursor() as cur:
-        phys = [{"physician": r[0], "n": r[1]} for r in _q(cur, "SELECT COALESCE(physician,'?'), COUNT(*) FROM hd_clone_decisions GROUP BY 1 ORDER BY 2 DESC")]
-        tot = _q(cur, "SELECT COUNT(*), MIN(decided_at), MAX(decided_at) FROM hd_clone_decisions")
+        phys = [{"physician": r[0], "n": r[1]} for r in _q(cur, "SELECT COALESCE(physician,'?') AS physician, COUNT(*) AS n FROM hd_clone_decisions GROUP BY 1 ORDER BY 2 DESC")]
+        tot = _q(cur, "SELECT COUNT(*) AS n, MIN(decided_at) AS d0, MAX(decided_at) AS d1 FROM hd_clone_decisions")
     t = tot[0] if tot else (0, None, None)
     return {"enabled": is_enabled(), "gate": gate, "min_cases": min_cases, "physician_filter": physician or "",
             "ledger_total": t[0], "ledger_from": _iso(t[1]), "ledger_to": _iso(t[2]), "physicians": phys,
