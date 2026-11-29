@@ -252,6 +252,16 @@
   </div>
 </div>
 
+<!-- 29 พ.ย. 2569 (แพ็ก 4.1b): 🌉 สะพาน Autopilot → รายการยา -->
+<div class="card setting-card">
+  <div class="card-header"><span>🌉 อนุมัติ Autopilot แล้วอัปเดต "รายการยาปัจจุบัน" ให้ด้วย</span><button class="btn btn-primary save-btn" onclick="saveSetting('ap_sync_orders')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_ap_sync_orders"><option value="off">ปิด — อนุมัติแล้วเปลี่ยนเฉพาะ esa_dose ของผู้ป่วย (แบบเดิม)</option><option value="on">เปิด — ESA: แก้ขนาด/ปิด/เปิดแถว ESA ใน hd_medication_orders · Lab-to-Order: เหล็ก/binder/วิตามินดี สร้างร่าง (รอยืนยัน) หรือปิดแถว</option></select>
+    <div class="setting-desc">ทำให้ Passport · ตรวจกำยา · หมอเงา · เงาสอง · หน้าผู้ป่วย เห็นยาชุดเดียวกับที่อนุมัติ (ทางไป: อนุมัติบนเว็บหรือ LINE → ทางกลับ: ทุกช่องทางอ่าน orders ชุดเดียว) · ไม่ลบแถวใด ใช้ปิด/เปิด + หมายเหตุ "Autopilot: …" · แถวใหม่จากข้อความอิสระเป็นร่าง pending ให้ตรวจชื่อยาอีกครั้ง</div>
+    <div class="setting-status" id="status_ap_sync_orders"></div>
+  </div>
+</div>
+
 <!-- 29 พ.ย. 2569: 🪞 เงาสอง — Digital Clone ของวิธีตัดสินใจของแพทย์ (อนุมัติ 28 พ.ย.) -->
 <div class="card setting-card">
   <div class="card-header"><span>🪞 เงาสอง — เรียนรู้วิธีตัดสินใจของแพทย์เอง (shadow mode)</span><button class="btn btn-primary save-btn" onclick="saveSetting('shadow_clone')">💾 บันทึก</button></div>

@@ -2105,11 +2105,23 @@ def esa_decide(pid):
             cur.execute("""UPDATE hd_esa_proposals SET status = %s, decided_by = %s, decided_at = NOW(), note = %s,
                            proposed_dose = COALESCE(NULLIF(%s, ''), proposed_dose) WHERE id = %s""",
                         ("approved" if decision == "approve" else "rejected", who, note, override_dose, pid))
+        # 29 พ.ย. 2569 (แพ็ก 4.1b): สะพาน → hd_medication_orders ให้ Passport/กำยา/หมอเงา/เงาสอง เห็นขนาดเดียวกัน (สวิตช์ ap_sync_orders)
+        bridge = None
+        if decision == "approve" and applied and applied != "iron":
+            try:
+                from . import order_bridge as _ob
+                if _ob.is_enabled():
+                    with conn.cursor() as cur2:
+                        cur2.execute("SELECT esa_drug FROM hd_patient_mapping WHERE id = %s", (patient_id,))
+                        _ed = (cur2.fetchone() or [None])[0]
+                    bridge = _ob.sync_esa(conn, patient_id, action, (override_dose or proposed) if action != "hold" else None, current, who, esa_drug=_ed)
+            except Exception as _obe:  # noqa: BLE001
+                logger.info("order bridge esa: %s", _obe)
         conn.commit()
     finally:
         conn.close()
     log_action(user_id=g.get("hd_user_id"), action=f"esa.{decision}", resource_type="esa", resource_id=pid,
-               new_values={"hn": hn, "action": action, "applied": applied, "note": note}, ip_address=request.remote_addr or "")
+               new_values={"hn": hn, "action": action, "applied": applied, "note": note, "orders": bridge}, ip_address=request.remote_addr or "")
     # tell the nurse group so the next session uses the new dose
     if decision == "approve" and applied:
         try:
@@ -2118,7 +2130,7 @@ def esa_decide(pid):
             push_nurse_group(f"💊 {cur_txt}\nโดย {who} — ใช้ขนาดใหม่ตั้งแต่รอบถัดไป", fallback_recipients=False)
         except Exception as e:
             logger.warning("esa nurse push: %s", e)
-    return jsonify({"ok": True, "decision": decision, "applied": applied})
+    return jsonify({"ok": True, "decision": decision, "applied": applied, "orders": bridge})
 
 
 # ── ว้าว พิเศษ (27 พ.ย. 2569): 🧬 IDH Fingerprint — จุดหักส่วนตัวของผู้ป่วย ──
@@ -2726,12 +2738,24 @@ def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, 
             cur.execute("""UPDATE hd_lab_proposals SET status = %s, decided_by = %s, decided_at = NOW(), note = %s,
                            proposed = COALESCE(NULLIF(%s, ''), proposed) WHERE id = %s""",
                         ("approved" if decision == "approve" else "rejected", (who or "")[:100], note, override, int(pid)))
+            cur.execute("SELECT patient_id FROM hd_lab_proposals WHERE id = %s", (int(pid),))
+            _pid_row = cur.fetchone()
+        # 29 พ.ย. 2569 (แพ็ก 4.1b): สะพาน → hd_medication_orders (สวิตช์ ap_sync_orders) — ใช้ทั้งหน้าเว็บและคำสั่ง LINE เพราะผ่านแกนนี้
+        bridge = None
+        if decision == "approve" and _pid_row:
+            try:
+                from . import order_bridge as _ob
+                if _ob.is_enabled():
+                    bridge = _ob.sync_lab_ap(conn, _pid_row[0], row["action"], row["proposed"], who)
+            except Exception as _obe:  # noqa: BLE001
+                logger.info("order bridge lab_ap: %s", _obe)
         conn.commit()
     finally:
         conn.close()
+    row["orders"] = bridge
     log_action(user_id=user_id, action=f"lab_ap.{decision}", resource_type="lab_ap", resource_id=int(pid),
                new_values={"hn": row["hn"], "domain": row["domain"], "action": row["action"], "proposed": row["proposed"],
-                           "note": note, "by": who}, ip_address=ip or "")
+                           "note": note, "by": who, "orders": bridge}, ip_address=ip or "")
     relayed = {"sent": False}
     if decision == "approve" and relay:
         try:
@@ -2750,7 +2774,7 @@ def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, 
             relayed = {"sent": False, "error": str(e)[:120]}
     return {"ok": True, "decision": decision, "relayed_to_nurses": bool(relayed.get("sent")),
             "relay_error": relayed.get("error"), "hn": row["hn"], "name": row["name"], "proposed": row["proposed"],
-            "action_th": lap.ACTION_TH.get(row["action"], row["action"])}, 200
+            "action_th": lap.ACTION_TH.get(row["action"], row["action"]), "orders": bridge}, 200
 
 
 @hd_bp.route("/lab-ap/proposals/<int:pid>/decide", methods=["POST"])
@@ -12589,6 +12613,7 @@ def update_settings():
         "med_sheet_ai",                                              # 28 พ.ย. 2569: 💊📄 ใบยาจาก LINE → ร่าง (ขั้น 3 อนุมัติ)
         "bruit_check",                                               # 28 พ.ย. 2569: 🩺 ฟังเสียงเส้นฟอก
         "shadow_clone", "shadow_clone_min_cases", "shadow_clone_gate", "shadow_clone_physician",   # 29 พ.ย. 2569: 🪞 เงาสอง
+        "ap_sync_orders",                                            # 29 พ.ย. 2569: 🌉 Autopilot → รายการยา
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
