@@ -62,6 +62,18 @@ def _bind(sql, params):
     return out.replace("%%", "%")
 
 
+class _Pairs(list):
+    """ผลจาก object_pairs_hook — ชั้นบนสุดใช้เป็นลำดับคอลัมน์ ชั้นในแปลงกลับเป็น dict"""
+
+
+def _undo_pairs(v):
+    if isinstance(v, _Pairs):
+        return {k: _undo_pairs(x) for k, x in v}
+    if isinstance(v, list):
+        return [_undo_pairs(x) for x in v]
+    return v
+
+
 def _conv(v):
     if isinstance(v, str):
         if _TS.match(v):
@@ -110,10 +122,12 @@ class Cursor:
             for line in out:
                 if not line.strip():
                     continue
-                d = json.loads(line)
+                # 29 พ.ย. 2569 ค่ำ: เก็บคอลัมน์ชื่อซ้ำ (เช่น COUNT(*) FILTER … 3 ตัว) ให้ครบตามลำดับ — เหมือน psycopg2 จริง
+                # (เฉพาะชั้นบนสุด · JSONB ซ้อนใน (nested object) ยังเป็น dict ตามเดิม)
+                pairs = json.loads(line, object_pairs_hook=_Pairs)
                 if keys is None:
-                    keys = list(d.keys())
-                rows.append(tuple(_conv(d[k]) for k in keys))
+                    keys = [k for k, _ in pairs]
+                rows.append(tuple(_conv(_undo_pairs(v)) for _, v in pairs))
             self._rows = rows
             self.description = [(k,) for k in (keys or [])]
             self.rowcount = len(rows)

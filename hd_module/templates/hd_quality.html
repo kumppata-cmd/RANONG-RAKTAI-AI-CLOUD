@@ -109,19 +109,22 @@ function loadQI(){
       grid.innerHTML = '';
       (d.indicators||[]).forEach(ind=>{
         const lower = ind.lower_is_better;
+        const na = ind.status === 'na';            /* 🎯 29 พ.ย. 2569: scorecard มาตรฐาน — ยังไม่มีผลแล็บในช่วง */
         const pass = ind.status === 'pass';
-        const icon = pass ? '✅' : '❌';
-        const color = pass ? 'var(--success)' : 'var(--danger)';
+        const icon = na ? '⬜' : (pass ? '✅' : '❌');
+        const color = na ? 'var(--fg-muted)' : (pass ? 'var(--success)' : 'var(--danger)');
         const targetLabel = lower ? '≤'+ind.target_pct+'%' : '≥'+ind.target_pct+'%';
         const barW = Math.min(100, ind.value_pct);
+        const sub = ind.target_text ? `<div style="font-size:.74rem;color:var(--fg-muted);margin-top:-2px">🎯 เป้ารายบุคคล ${ind.target_text} · ค่าล่าสุด ${ind.lookback_days||90} วัน</div>` : '';
 
         grid.innerHTML += `
-          <div class="qi-item ${ind.status}">
+          <div class="qi-item ${na ? 'fail' : ind.status}" ${na ? 'style="opacity:.75"' : ''}>
             <div class="qi-name">${icon} ${ind.name}</div>
-            <div class="qi-value" style="color:${color};">${ind.value_pct}%</div>
+            ${sub}
+            <div class="qi-value" style="color:${color};">${na ? '—' : ind.value_pct+'%'}</div>
             <div class="qi-bar"><div class="qi-bar-fill" style="width:${barW}%;background:${color};"></div></div>
             <div class="qi-meta">
-              <span>${ind.numerator}/${ind.denominator}</span>
+              <span>${na ? 'ยังไม่มีผล' : ind.numerator+'/'+ind.denominator}</span>
               <span>เป้า: ${targetLabel}</span>
             </div>
           </div>`;

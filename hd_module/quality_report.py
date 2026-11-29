@@ -304,6 +304,9 @@ def line_text(D, base_url=""):
         L.append(f"🔧 เครื่องฟอก: สัญญาหมด {eq.get('expired', 0)} · หมดใน 90 วัน {eq.get('expiring_soon', 0)}")
     if D["adequacy_list"]:
         L.append(f"🔎 ฟอกไม่พอ (Kt/V <1.2) {len(D['adequacy_list'])} คน — ดูข้อเสนอที่ {base_url}/hd/adequacy")
+    if D.get("targets"):   # 🎯 29 พ.ย. 2569: scorecard มาตรฐาน (เฉพาะเมื่อสวิตช์เปิด)
+        L.append("🎯 เทียบมาตรฐาน (ค่าล่าสุด 90 วัน):")
+        L.extend("  " + x for x in scorecard_lines(D["targets"]))
     L.append("━━━━━━━━━━━━")
     L.append("📄 PDF ฉบับเต็มอยู่ใน Google Drive › รายงานคุณภาพ")
     return "\n".join(L)
@@ -338,7 +341,7 @@ def pdf_bytes(D, clinic_name="คลินิกระนอง รักษ์�
                    ["รอบฟอกที่เสร็จ", f"{s.get('completed', 0)} รอบ (เช้า {s.get('morning', 0)} / บ่าย {s.get('afternoon', 0)} / ค่ำ {s.get('evening', 0)})", f"ยกเลิก {s.get('cancelled', 0)}"],
                    ["ผู้ป่วยที่ฟอกในเดือน", f"{s.get('patients', 0)} คน", f"active ทั้งหมด {D['active_patients']}"],
                    ["Hb อยู่ในเป้า 10–12 g/dL", f"{_pct(a['in_target'], a['checked'])} ({a['in_target']}/{a['checked']})", f"ต่ำ {a['below']} · สูง {a['above']} · เฉลี่ย {a['mean'] or '—'}"],
-                   ["Kt/V ≥ 1.2 (หรือ URR ≥ 65%)", f"{_pct(k['adequate'], k['checked'])} ({k['adequate']}/{k['checked']})", f"เฉลี่ย {k['mean_ktv'] or '—'} · ตรวจ {k['checked']} คน"],
+                   ["Kt/V >= 1.2 (หรือ URR >= 65%)", f"{_pct(k['adequate'], k['checked'])} ({k['adequate']}/{k['checked']})", f"เฉลี่ย {k['mean_ktv'] or '—'} · ตรวจ {k['checked']} คน"],
                    ["IDH (ความดันตกระหว่างฟอก)", f"{D['idh_sessions']} รอบ ({D['idh_rate'] if D['idh_rate'] is not None else '—'}%)", "เป้า < 10% ของรอบ"],
                    ["ตรวจเหล็ก (ferritin/TSAT)", f"{D['iron'].get('checked', 0)} คน", f"ขาดเหล็ก {D['iron'].get('deficient', 0)}"],
                    ["ESA ที่ให้", f"{D['esa'].get('given', 0)}/{D['esa'].get('sessions', 0)} รอบ", f"เหล็ก IV {D['iron_doses']} ครั้ง"],
@@ -355,6 +358,18 @@ def pdf_bytes(D, clinic_name="คลินิกระนอง รักษ์�
                    ["IDWG > 5% DW", f"{D.get('idwg',{}).get('over_5pct',0)}/{D.get('idwg',{}).get('sessions',0)} รอบ", f"เป้า < 5% (> 3%: {D.get('idwg',{}).get('over_3pct',0)})"],
                    ["สัญญาเครื่องฟอก", f"ทั้งหมด {D.get('equipment',{}).get('total',0)} เครื่อง", f"สัญญาหมดอายุ {D.get('equipment',{}).get('expired',0)} · จะหมดใน 90 วัน {D.get('equipment',{}).get('expiring_soon',0)}"]],
                   [62 * mm, 62 * mm, 58 * mm]))
+    if D.get("targets"):   # 🎯 29 พ.ย. 2569: scorecard มาตรฐาน KDOQI/KDIGO/TRT (เฉพาะเมื่อสวิตช์เปิด)
+        el.append(Paragraph("1b. Scorecard เทียบมาตรฐาน (ค่าล่าสุดของแต่ละคนใน 90 วัน)", st["h2"]))
+        _g = lambda x: str(x).replace("≥", ">=").replace("≤", "<=")   # ฟอนต์ Loma ไม่มี ≥/≤ (แสดงเป็นกล่อง)
+        trs = [["ตัวชี้วัด", "เป้ารายบุคคล", "ผู้ป่วยในเป้า", "% (เกณฑ์หน่วย)", "ผล"]]
+        for r in D["targets"]:
+            if not r.get("denominator"):
+                trs.append([_g(r["name"]), _g(r.get("target_text", "")), "—", f"— (>={r['target_pct']}%)", "ยังไม่มีผล"])
+            else:
+                trs.append([_g(r["name"]), _g(r.get("target_text", "")), f"{r['numerator']}/{r['denominator']}",
+                            f"{r['value_pct']:g}% (>={r['target_pct']}%)", "ผ่าน" if r["status"] == "pass" else "ต่ำกว่าเกณฑ์"])
+        el.append(tbl(trs, [60 * mm, 38 * mm, 26 * mm, 32 * mm, 26 * mm]))
+        el.append(Paragraph("เป้ารายบุคคลอิง KDOQI/KDIGO CKD-MBD และมาตรฐาน TRT · เกณฑ์หน่วยเป็นค่าตั้งต้นเพื่อเทียบแนวโน้ม ไม่ใช่เกณฑ์รับรอง", st["base"]))
     el.append(Paragraph("2. เส้นฟอกเลือด (ผู้ป่วย active)", st["h2"]))
     acc = D["access"] or {}
     tot = sum(acc.values()) or 1
@@ -371,3 +386,70 @@ def pdf_bytes(D, clinic_name="คลินิกระนอง รักษ์�
         el.append(Paragraph("ค่าประมาณจาก K≈0.68×BFR, V≈0.55×น้ำหนัก — ใช้ชี้เป้าเท่านั้น การปรับใบสั่งฟอกเป็นดุลยพินิจแพทย์", st["base"]))
     doc.build(el)
     return buf.getvalue()
+
+
+# ───────────────── 🎯 Scorecard มาตรฐาน (29 พ.ย. 2569, ปรับปรุงรายงานเดิม) ─────────────────
+# แนวคิดจากรายงาน "เทียบมาตรฐานสากล" ของระบบต่างประเทศ: ต่อตัวชี้วัด → เป้ารายบุคคล (KDOQI/KDIGO/
+# มาตรฐาน TRT) → % ผู้ป่วย active ที่อยู่ในเป้า → เทียบเกณฑ์ระดับหน่วย · ใช้ค่าล่าสุดของแต่ละคน
+# ในช่วง 90 วันก่อนสิ้นเดือน (PTH/เหล็กตรวจรายไตรมาส) · สวิตช์ ⚙️ quality_targets (ปิด = รายงานเหมือนเดิม)
+TARGETS = [
+    # code, ชื่อ, คอลัมน์ hd_labs, ตรวจ(v)→bool, ข้อความเป้า, เกณฑ์หน่วย (% ผู้ป่วยที่ผ่าน)
+    ("HD-PO4",  "Phosphate ≤ 5.5 mg/dL",     "phos",    lambda v: v <= 5.5,          "≤5.5",      60),
+    ("HD-CA",   "Calcium 8.4–10.2 mg/dL",    "ca",      lambda v: 8.4 <= v <= 10.2,  "8.4–10.2",  70),
+    ("HD-PTH",  "iPTH 150–600 pg/mL",        "pth",     lambda v: 150 <= v <= 600,   "150–600",   60),
+    ("HD-ALB",  "Albumin ≥ 3.5 g/dL",        "albumin", lambda v: v >= 3.5,          "≥3.5",      70),
+    ("HD-K",    "K ก่อนฟอก 3.5–5.5 mmol/L",  "k",       lambda v: 3.5 <= v <= 5.5,   "3.5–5.5",   80),
+    ("HD-HCO3", "HCO3 ≥ 22 mmol/L",          "hco3",    lambda v: v >= 22,           "≥22",       70),
+]
+IRON_TARGET = ("HD-FE", "เหล็กเพียงพอ (TSAT & Ferritin)", "TSAT ≥20% · Fer ≥200", 70)
+
+
+def _latest_per_patient(cur, col, first, last):
+    """{patient_id: ค่าล่าสุด} ของผู้ป่วย active ในช่วง (ไม่นับแถวที่แพทย์ปฏิเสธ)."""
+    out = {}
+    for pid, d, v in _q(cur, f"""SELECT l.patient_id, l.lab_date, l.{col} FROM hd_labs l
+                                 JOIN hd_patient_mapping p ON p.id = l.patient_id
+                                 WHERE p.is_active = TRUE AND l.{col} IS NOT NULL
+                                   AND l.lab_date BETWEEN %s AND %s
+                                   AND (l.verified_status IS DISTINCT FROM 'rejected')""", (first, last)):
+        if d and (pid not in out or d > out[pid][0]):
+            out[pid] = (d, _f(v))
+    return {k: v for k, (_, v) in out.items() if v is not None}
+
+
+def target_scorecard(conn, year, month, lookback_days=90):
+    """→ รายการตัวชี้วัดรูปแบบเดียวกับ /report/quality-indicators (code, name, numerator, denominator,
+    value_pct, target_pct, status, detail) เพื่อให้หน้า Quality / LINE / PDF แสดงต่อท้ายได้ทันที."""
+    _, last = month_bounds(year, month)
+    first = last - timedelta(days=lookback_days)
+    rows = []
+    with conn.cursor() as cur:
+        for code, name, col, fn, tgt_txt, unit_pct in TARGETS:
+            vals = _latest_per_patient(cur, col, first, last)
+            n, d = sum(1 for v in vals.values() if fn(v)), len(vals)
+            pct = round(n / d * 100, 1) if d else 0.0
+            rows.append({"code": code, "name": name, "numerator": n, "denominator": d, "value_pct": pct,
+                         "target_pct": unit_pct, "unit": "%", "status": "pass" if d and pct >= unit_pct else ("na" if not d else "fail"),
+                         "target_text": tgt_txt, "lookback_days": lookback_days})
+        tsat = _latest_per_patient(cur, "tsat", first, last)
+        fer = _latest_per_patient(cur, "ferritin", first, last)
+        both = [p for p in tsat if p in fer]
+        n = sum(1 for p in both if tsat[p] >= 20 and fer[p] >= 200)
+        d = len(both)
+        pct = round(n / d * 100, 1) if d else 0.0
+        code, name, tgt_txt, unit_pct = IRON_TARGET
+        rows.append({"code": code, "name": name, "numerator": n, "denominator": d, "value_pct": pct,
+                     "target_pct": unit_pct, "unit": "%", "status": "pass" if d and pct >= unit_pct else ("na" if not d else "fail"),
+                     "target_text": tgt_txt, "lookback_days": lookback_days})
+    return rows
+
+
+def scorecard_lines(rows):
+    """บรรทัดสั้นสำหรับ LINE/สรุป."""
+    out = []
+    for r in rows:
+        if not r.get("denominator"):
+            continue
+        icon = "✅" if r["status"] == "pass" else "❌"
+        out.append(f"{icon} {r['name']}: {r['value_pct']:g}% ({r['numerator']}/{r['denominator']}) เป้าหน่วย ≥{r['target_pct']}%")
+    return out

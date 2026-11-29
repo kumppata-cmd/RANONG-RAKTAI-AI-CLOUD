@@ -131,6 +131,15 @@
       <div class="add-field"><label>AST (U/L)</label><input type="number" step="0.1" id="lAst"></div>
       <div class="add-field"><label>ALT (U/L)</label><input type="number" step="0.1" id="lAlt"></div>
     </div>
+    <!-- 🛡 29 พ.ย. 2569: Lab Anti-Error — แสดงเมื่อสวิตช์เปิดและค่าน่าสงสัย (สวิตช์ปิด = ไม่เคยแสดง) -->
+    <div id="labGuardBox" style="display:none;margin-top:12px;padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;font-size:.86rem">
+      <div style="font-weight:600;color:#9a3412;margin-bottom:6px">🛡 ด่านตรวจค่าแล็บ — ค่าบางตัวน่าสงสัย ตรวจอีกครั้งก่อนบันทึก</div>
+      <ul id="labGuardList" style="margin:0 0 8px 18px;padding:0;line-height:1.5"></ul>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn btn-secondary" style="flex:1" onclick="labGuardCancel()">✏️ กลับไปแก้</button>
+        <button type="button" class="btn btn-warning" style="flex:1" onclick="saveLab(true)">✅ ค่าถูกต้อง บันทึกเลย</button>
+      </div>
+    </div>
     <button class="btn btn-success" onclick="saveLab()" style="width:100%;padding:14px;font-size:1rem;margin-top:12px">💾 บันทึก</button>
     <button class="btn" onclick="closeAddLab()" style="width:100%;margin-top:8px;padding:10px">ยกเลิก</button>
   </div>
@@ -157,9 +166,16 @@ function loadLabs(){/* replaced below with enhanced version that adds trend + co
 function openAddLab(){
   document.getElementById('labDate').value=new Date().toISOString().split('T')[0];
   document.getElementById('addOverlay').classList.add('open');
+  try{ labGuardCancel(); }catch(e){}
 }
 function closeAddLab(){document.getElementById('addOverlay').classList.remove('open')}
-function saveLab(){
+function labGuardCancel(){ const b=document.getElementById('labGuardBox'); if(b) b.style.display='none'; }
+function labGuardShow(ws){
+  const b=document.getElementById('labGuardBox'), ul=document.getElementById('labGuardList'); if(!b||!ul) return;
+  ul.innerHTML=(ws||[]).map(w=>{ const c=w.sev==='error'?'#b91c1c':(w.sev==='warning'?'#9a3412':'#1d4ed8'); return '<li style="color:'+c+'">'+(w.text||'').replace(/</g,'&lt;')+'</li>'; }).join('');
+  b.style.display='block'; b.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function saveLab(confirmWarnings){
   const data={
     lab_date:document.getElementById('labDate').value,
     bun:parseFloat(document.getElementById('lBun').value)||null,
@@ -193,11 +209,14 @@ function saveLab(){
     ast:parseFloat(document.getElementById('lAst').value)||null,
     alt:parseFloat(document.getElementById('lAlt').value)||null,
   };
+  if(confirmWarnings) data.confirm_warnings=true;   /* 🛡 ผู้ใช้ยืนยันค่าที่ติดธงแล้ว */
   if(_sheet.readId){ data.sheet_read_id=_sheet.readId; data.sheet_ai=_sheet.ai; data.sheet_uncertain=_sheet.uncertain; if(_sheet.confirmHospitalHn && document.getElementById('lsRememberHn') && document.getElementById('lsRememberHn').checked) data.confirm_hospital_hn=_sheet.confirmHospitalHn; }
   hdFetch('/hd/api/v1/patients/hn/'+HN+'/labs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
     .then(r=>r.json()).then(d=>{
+      if(d.needs_confirm){ labGuardShow(d.warnings); return }   /* 🛡 409: ขอยืนยันก่อน ไม่บันทึก */
       if(d.error){showToast(d.error,'danger');return}
-      showToast('บันทึกผล Lab สำเร็จ','success');
+      labGuardCancel();
+      showToast('บันทึกผล Lab สำเร็จ'+((d.warnings||[]).length?' · มีค่าที่ควรให้แพทย์ดู '+(d.warnings||[]).length+' รายการ':''),'success');
       if(typeof _afterLabSaved==='function'){ try{ _afterLabSaved(d); }catch(e){} }   /* 📄 ขั้นที่ 4: เก็บรูปใบเป็นเอกสาร */
       closeAddLab();loadLabs();
     }).catch(()=>showToast('บันทึกไม่สำเร็จ','danger'));

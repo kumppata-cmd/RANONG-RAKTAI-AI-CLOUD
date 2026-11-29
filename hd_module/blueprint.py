@@ -3016,6 +3016,7 @@ def run_quality_report(year=None, month=None, trigger="scheduled", send_line=Tru
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
         D = collect_month(conn, year, month)
+        _attach_targets(conn, D, year, month)
     finally:
         conn.close()
     pdf = pdf_bytes(D)
@@ -3076,6 +3077,16 @@ def adequacy_list():
                                               "measured": sum(1 for i in items if i["source"] == "measured")}})
 
 
+def _attach_targets(conn, D, y, m):
+    """🎯 29 พ.ย. 2569: ใส่ D["targets"] เมื่อสวิตช์ quality_targets เปิด (ปิด = ไม่มีคีย์ → รายงานเหมือนเดิม)."""
+    try:
+        if get_setting_value("quality_targets", "off") == "on":
+            from .quality_report import target_scorecard
+            D["targets"] = target_scorecard(conn, y, m)
+    except Exception as e:  # noqa: BLE001
+        logger.info("quality targets skipped: %s", type(e).__name__)
+
+
 @hd_bp.route("/quality-report", methods=["GET"])
 @require_role("physician", "nurse", "admin", "auditor")
 def quality_report_json():
@@ -3087,6 +3098,7 @@ def quality_report_json():
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
         D = collect_month(conn, y, m)
+        _attach_targets(conn, D, y, m)
     finally:
         conn.close()
     D["text"] = line_text(D, "")
@@ -3105,6 +3117,7 @@ def quality_report_pdf():
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
         D = collect_month(conn, y, m)
+        _attach_targets(conn, D, y, m)
     finally:
         conn.close()
     log_action(user_id=g.get("hd_user_id"), action="quality.report_pdf", resource_type="report", resource_id=None,
@@ -6152,25 +6165,46 @@ def create_session():
 
         # Fetch ESA drug for the UI session page
         _esa_drug = None
+        _dw_db = None
         try:
             import psycopg2 as _pg2
             _ec = _pg2.connect(db_url, connect_timeout=3)
             with _ec.cursor() as _ecur:
-                _ecur.execute("SELECT esa_drug FROM hd_patient_mapping WHERE id = %s", (patient_id,))
+                _ecur.execute("SELECT esa_drug, dry_weight FROM hd_patient_mapping WHERE id = %s", (patient_id,))
                 _er = _ecur.fetchone()
                 if _er:
                     _esa_drug = _er[0]
+                    _dw_db = _er[1]
             _ec.close()
         except Exception:
             pass
 
-        return jsonify({
+        # 💧 29 พ.ย. 2569 (ปรับปรุง, สวิตช์ uf_rate_guard): ตรวจ UF rate ตอนเริ่มรอบ — เตือน ไม่กั้น
+        _uf_warn = []
+        _uf_rate = None
+        try:
+            if get_setting_value("uf_rate_guard", "off") == "on":
+                from .uf_guard import rate_check
+                _dw_use = dry_w if dry_w not in (None, "", 0) else _dw_db
+                _uf_rate, _uf_warn = rate_check(uf_goal, _dw_use, data.get("duration_hours"), _dw_limits())
+                if _uf_warn:
+                    log_action(user_id=g.get("hd_user_id"), action="session.uf_rate_warn", resource_type="session",
+                               resource_id=session_id, new_values={"uf_goal": uf_goal, "rate": _uf_rate, "warn": _uf_warn[:3]},
+                               ip_address=request.remote_addr or "")
+        except Exception as _ue:  # noqa: BLE001
+            logger.info("uf_rate_guard skipped: %s", type(_ue).__name__)
+
+        _resp = {
             "status": "created",
             "session_id": session_id,
             "bed_number": bed,
             "patient_hn": data["patient_hn"],
             "esa_drug": _esa_drug,
-        }), 201
+        }
+        if _uf_warn:
+            _resp["warnings"] = _uf_warn
+            _resp["uf_rate"] = _uf_rate
+        return jsonify(_resp), 201
 
     except Exception as e:
         logger.error("create_session error: %s", e)
@@ -10343,6 +10377,16 @@ def get_patient_last_clinical(hn):
                 cur.execute("ROLLBACK TO SAVEPOINT sp_lc_machine")
                 logger.debug("last-clinical machine: %s", e)
 
+            # 💧 29 พ.ย. 2569 (ปรับปรุง, สวิตช์ uf_rate_guard): น้ำหนักที่ผู้ป่วยส่งเองวันนี้ → เติมช่องน้ำหนักก่อนฟอก
+            try:
+                if get_setting_value("uf_rate_guard", "off") == "on":
+                    from .uf_guard import home_weight_today
+                    hw = home_weight_today(cur, hn, _thai_today())
+                    if hw:
+                        result["home_weight_today"] = hw
+            except Exception as e:  # noqa: BLE001
+                logger.debug("last-clinical home weight: %s", e)
+
         conn.close()
     except Exception as e:
         logger.warning("last-clinical error: %s", e)
@@ -12699,6 +12743,7 @@ def update_settings():
         "lab_sync_on_event", "hb_from_hd", "line_med_change_to_hd", "legacy_digest_0800", "legacy_backup_0800",
         "portal_link_for_patients",                                  # 29 พ.ย. 2569: 🔗 hook LINE↔HD A–E
         "auto_mm", "auto_mm_line",                                   # 29 พ.ย. 2569: 🎬 Auto-M&M
+        "lab_anti_error", "uf_rate_guard", "quality_targets", "rx_timeline",   # 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงจากโปรแกรมอื่น (อนุมัติ 1–4)
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
@@ -14858,6 +14903,11 @@ def save_lab_result(hn):
     data = request.get_json(silent=True) or {}
     if not data.get("lab_date"):
         return jsonify({"error": "ต้องระบุวันที่ lab"}), 400
+    # 🛡 29 พ.ย. 2569 (ปรับปรุง): Lab Anti-Error — อ่านสวิตช์ก่อนเปิด connection หลัก · ปิด = ไม่ตรวจ บันทึกตรงเหมือนเดิม
+    try:
+        _guard_on = str(get_setting_value("lab_anti_error", "off") or "off").strip().lower() == "on"
+    except Exception:
+        _guard_on = False
     try:
         import psycopg2
         conn = psycopg2.connect(db_url, connect_timeout=5)
@@ -14867,6 +14917,19 @@ def save_lab_result(hn):
             if not pr:
                 conn.close()
                 return jsonify({"error": f"ไม่พบ HN {hn}"}), 404
+            guard_flags = []
+            if _guard_on:
+                try:
+                    from . import lab_guard as _lg
+                    guard_flags = _lg.check(data, _lg.prev_values(cur, pr[0], data["lab_date"]))
+                    if _lg.needs_confirm(guard_flags) and not data.get("confirm_warnings"):
+                        conn.rollback()
+                        conn.close()
+                        return jsonify({"needs_confirm": True, "warnings": guard_flags,
+                                        "note": "ค่าบางตัวน่าสงสัย — ตรวจอีกครั้ง ถ้าถูกต้องกดยืนยันเพื่อบันทึก"}), 409
+                except Exception as _ge:  # noqa: BLE001 — ด่านตรวจล้มต้องไม่ขวางการบันทึก
+                    logger.info("lab_guard skipped: %s", type(_ge).__name__)
+                    guard_flags = []
             lab_cols = ["bun","creatinine","potassium","sodium","calcium","phosphate",
                         "albumin","ipth","hemoglobin","hematocrit","ferritin","tsat",
                         "iron","tibc","wbc","platelet","hba1c","uric_acid","ast","alt",
@@ -14906,9 +14969,70 @@ def save_lab_result(hn):
                     logger.info("hospital_hn confirm: %s", type(e).__name__)
         conn.commit()
         conn.close()
-        return jsonify({"id": lid, "saved": True, "sheet_stats": sheet_stats}), 201
+        if guard_flags:   # 🛡 บันทึกไว้ใน audit ว่าแพทย์/พยาบาลยืนยันค่าที่ติดธง
+            try:
+                log_action(user_id=g.get("hd_user_id"), action="lab.anti_error_confirmed" if data.get("confirm_warnings") else "lab.anti_error_info",
+                           resource_type="lab", resource_id=lid,
+                           new_values={"hn": hn, "flags": [f.get("code") for f in guard_flags][:20]},
+                           ip_address=request.remote_addr or "")
+            except Exception:
+                pass
+        out = {"id": lid, "saved": True, "sheet_stats": sheet_stats}
+        if guard_flags:
+            out["warnings"] = guard_flags
+        return jsonify(out), 201
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@hd_bp.route("/patients/hn/<hn>/rx-timeline", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def rx_timeline(hn):
+    """📜 29 พ.ย. 2569: ใบสั่งฟอกเปลี่ยนเมื่อไร (อ่านอย่างเดียว) — สวิตช์ rx_timeline ปิด → {enabled:false}."""
+    import os, psycopg2
+    if get_setting_value("rx_timeline", "off") != "on":
+        return jsonify({"enabled": False})
+    from . import rx_timeline as _rx
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    conn = psycopg2.connect(db_url, connect_timeout=5)
+    try:
+        out = _rx.build(conn, hn)
+    finally:
+        conn.close()
+    if out is None:
+        return jsonify({"error": "ไม่พบผู้ป่วย"}), 404
+    out["enabled"] = True
+    return jsonify(out)
+
+
+@hd_bp.route("/patients/hn/<hn>/labs/check", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def lab_guard_check(hn):
+    """🛡 29 พ.ย. 2569: ตรวจค่าแล็บก่อนบันทึก (ไม่บันทึก) — {lab_date, hemoglobin, …} → {enabled, warnings[], prev_date}.
+
+    ฟอร์มเรียกตอนกดบันทึกเพื่อแสดงธงก่อน · สวิตช์ปิด → enabled:false, warnings:[] (ฟอร์มทำงานเหมือนเดิม)."""
+    import os, psycopg2
+    from . import lab_guard as _lg
+    data = request.get_json(silent=True) or {}
+    if get_setting_value("lab_anti_error", "off") != "on":
+        return jsonify({"enabled": False, "warnings": []})
+    prev = None
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if db_url and data.get("lab_date"):
+        try:
+            conn = psycopg2.connect(db_url, connect_timeout=5)
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM hd_patient_mapping WHERE hn = %s", (hn,))
+                pr = cur.fetchone()
+                if pr:
+                    prev = _lg.prev_values(cur, pr[0], data["lab_date"])
+            conn.close()
+        except Exception as e:  # noqa: BLE001
+            logger.info("lab_guard_check prev: %s", type(e).__name__)
+    flags = _lg.check(data, prev)
+    return jsonify({"enabled": True, "warnings": flags, "needs_confirm": _lg.needs_confirm(flags),
+                    "prev_date": (prev or {}).get("_date")})
 
 
 # ══════════════════════════════════════════════════════════
@@ -15766,6 +15890,19 @@ def quality_indicators_report():
             ],
         }
 
+        # 🎯 29 พ.ย. 2569 (ปรับปรุง, สวิตช์ quality_targets): scorecard มาตรฐาน CKD-MBD/โภชนาการ/เหล็ก ต่อท้าย
+        try:
+            if get_setting_value("quality_targets", "off") == "on":
+                from .quality_report import target_scorecard
+                conn2 = psycopg2.connect(db_url, connect_timeout=5)
+                try:
+                    indicators["indicators"].extend(target_scorecard(conn2, year, month))
+                    indicators["targets_on"] = True
+                finally:
+                    conn2.close()
+        except Exception as _te:  # noqa: BLE001
+            logger.info("quality_targets skipped: %s", type(_te).__name__)
+
         # LINE summary if requested
         if request.args.get("send_line") == "true":
             line_msg = _format_qi_line(indicators)
@@ -15796,6 +15933,9 @@ def _format_qi_line(qi):
         "━━━━━━━━━━━━",
     ]
     for ind in qi["indicators"]:
+        if ind.get("status") == "na":   # 🎯 scorecard มาตรฐาน: ยังไม่มีผลแล็บในช่วง
+            lines.append(f"⬜ {ind['name']}: ยังไม่มีผล")
+            continue
         icon = "✅" if ind["status"] == "pass" else "❌"
         lower = ind.get("lower_is_better", False)
         target_label = f"≤{ind['target_pct']}%" if lower else f"≥{ind['target_pct']}%"
@@ -18815,6 +18955,8 @@ PRESET_2026_11_29 = {
     "safe": {"label": "ชุดปลอดภัย (แนะนำเปิดก่อน)", "keys": ["lab_sync_on_event", "hb_from_hd", "ap_sync_orders", "auto_mm", "portal_link_for_patients", "shadow_clone"]},
     "bridge": {"label": "ชุดเชื่อม LINE→HD เพิ่ม", "keys": ["line_med_change_to_hd", "auto_mm_line", "prehd_single_message", "patient_msg_budget"]},
     "legacy_off": {"label": "ปิดข้อความ/งานซ้ำของระบบเดิม", "keys_off": ["legacy_digest_0800", "legacy_backup_0800"]},
+    # 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงฟีเจอร์เดิมจากจุดแข็งโปรแกรมอื่น (Lab Anti-Error · UF rate · scorecard · ใบสั่งฟอก)
+    "improve": {"label": "ชุดปรับปรุง 4 ข้อ (29 พ.ย. ค่ำ)", "keys": ["lab_anti_error", "uf_rate_guard", "quality_targets", "rx_timeline"]},
 }
 
 

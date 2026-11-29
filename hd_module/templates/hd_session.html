@@ -1125,6 +1125,19 @@ function fillLastClinical(hn){
         document.getElementById('prevPostWeight').value = d.prev_post_weight;
         autoFilled = true;
       }
+      /* 💧 29 พ.ย. 2569 (uf_rate_guard): น้ำหนักที่ผู้ป่วยส่งเองวันนี้ → เติมช่องน้ำหนักก่อนฟอกถ้ายังว่าง → UF Planner คำนวณทันที */
+      if(d.home_weight_today && d.home_weight_today.weight){
+        const pw = document.getElementById('preWeight');
+        if(pw && !pw.value){
+          pw.value = d.home_weight_today.weight;
+          pw.style.background = '#fff7ed';
+          let hw = document.getElementById('homeWeightHint');
+          if(!hw){ hw = document.createElement('div'); hw.id='homeWeightHint'; hw.style.cssText='margin-top:4px;font-size:.8rem;color:#9a3412;'; pw.parentElement && pw.parentElement.appendChild(hw); }
+          hw.textContent = '⚖️ น้ำหนักที่ผู้ป่วยส่งทาง '+(d.home_weight_today.via==='checkin'?'เช็คอินเช้า':'LINE')+' วันนี้ '+d.home_weight_today.weight+' กก. — ชั่งที่คลินิกแล้วแก้ได้';
+          try{ calcIDWG(); }catch(e){}
+          autoFilled = true;
+        }
+      }
       /* เครื่องฟอก (Machine) ที่ผูกเตียง */
       if(d.machine){
         const ml = (d.machine.brand||'')+' '+(d.machine.model||'');
@@ -1325,6 +1338,8 @@ function startSession(){
       document.getElementById('sessionStatus').textContent = 'กำลังฟอก';
       document.getElementById('sessionStatus').className = 'badge badge-success';
       showToast('✅ เริ่มฟอกเลือดสำเร็จ (รอบ #'+d.session_id+')','success');
+      /* 💧 29 พ.ย. 2569: uf_rate_guard — เซิร์ฟเวอร์เตือนอัตรา UF (สวิตช์ปิด = ไม่มี warnings) */
+      if(d.warnings && d.warnings.length){ setTimeout(()=>showToast('💧 '+d.warnings[0],'danger'), 900); }
       startTimer();
       switchTab('session','intra');
       /* 24 พ.ย. 2569: ล็อก Pre-HD ทันที — กันกดเริ่มซ้ำ/แก้ข้อมูลก่อนฟอกหลังเริ่มแล้ว */

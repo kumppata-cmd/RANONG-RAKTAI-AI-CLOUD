@@ -415,7 +415,8 @@ class TestStage2(unittest.TestCase):
         from hd_module import blueprint as bp
         fake_pg = mock.MagicMock()
         cur = fake_pg.connect.return_value.cursor.return_value.__enter__.return_value
-        cur.fetchone.side_effect = [(7,), (99,)]
+        # 29 พ.ย. 2569: ค่าแรกคือ ⚙️ lab_anti_error (อ่านก่อนเปิด connection หลัก) → off = ทางเดิมทุกประการ
+        cur.fetchone.side_effect = [("off",), (7,), (99,)]
         cur.rowcount = 1
         app = Flask(__name__)
         body = {"lab_date": "2026-11-26", "ferritin": 226.1, "vitamin_d": 46.17, "anti_hbs": "positive",

@@ -344,6 +344,40 @@
   </div>
 </div>
 
+<!-- 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงฟีเจอร์เดิม 4 ข้อ (จุดแข็งจาก Nephro-M / NEXADIA / NephroFlow) — อนุมัติ 29 พ.ย. -->
+<div class="card setting-card">
+  <div class="card-header"><span>🛡 Lab Anti-Error — ด่านตรวจค่าแล็บก่อนบันทึก</span><button class="btn btn-primary save-btn" onclick="saveSetting('lab_anti_error')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_lab_anti_error"><option value="off">ปิด — ฟอร์มแล็บบันทึกตรง (แบบเดิม)</option><option value="on">เปิด — ตรวจช่วงค่าที่เป็นไปได้ · Hct≈3×Hb · Kt/V↔URR · TSAT↔Iron/TIBC · ค่ากระโดดจากครั้งก่อน → ค่าน่าสงสัยต้องกดยืนยันก่อนบันทึก · ค่าวิกฤต (K≥6.5, Hb<7 …) แจ้งเฉย ๆ</option></select>
+    <div class="setting-desc">ทางรูปถ่ายจาก LINE มีด่านนี้อยู่แล้ว (lab_sync) — ข้อนี้ทำให้ทางกรอกมือ/ใบแล็บ AI เข้มเท่ากัน · การยืนยันค่าที่ติดธงถูกบันทึกใน audit log</div>
+    <div class="setting-status" id="status_lab_anti_error"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>💧 UF Rate Guard — น้ำหนักวันนี้ → เป้า UF → เตือนอัตรา</span><button class="btn btn-primary save-btn" onclick="saveSetting('uf_rate_guard')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_uf_rate_guard"><option value="off">ปิด — หน้า Pre-HD เหมือนเดิม</option><option value="on">เปิด — เติมช่องน้ำหนักก่อนฟอกด้วยน้ำหนักที่ผู้ป่วยส่งทาง LINE/เช็คอินวันนี้ (พยาบาลชั่งจริงแล้วแก้ได้) + เซิร์ฟเวอร์ตรวจ UF rate ตอนกดเริ่มฟอก เกินเพดาน (⚙️ uf_rate_max) แจ้งเตือนทันทีและลง audit</option></select>
+    <div class="setting-desc">ไม่กั้นการเริ่มรอบ — แค่เตือนพร้อมทางเลือก (ยืดเวลา / จำกัดเป้า) · ใช้เพดานเดียวกับ UF Planner</div>
+    <div class="setting-status" id="status_uf_rate_guard"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🎯 Scorecard มาตรฐาน — ในรายงานคุณภาพ</span><button class="btn btn-primary save-btn" onclick="saveSetting('quality_targets')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_quality_targets"><option value="off">ปิด — รายงานคุณภาพเหมือนเดิม</option><option value="on">เปิด — เพิ่ม P ≤5.5 · Ca 8.4–10.2 · iPTH 150–600 · Alb ≥3.5 · K 3.5–5.5 · HCO3 ≥22 · เหล็ก (TSAT≥20 & Ferritin≥200) เป็น % ผู้ป่วยในเป้า ต่อท้ายหน้า Quality · LINE · PDF รายเดือน</option></select>
+    <div class="setting-desc">ใช้ค่าล่าสุดของแต่ละคนใน 90 วันก่อนสิ้นเดือน (PTH/เหล็กตรวจรายไตรมาส) · เป้ารายบุคคลอิง KDOQI/KDIGO/TRT</div>
+    <div class="setting-status" id="status_quality_targets"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📜 ใบสั่งฟอก — เปลี่ยนเมื่อไร (หน้าผู้ป่วย)</span><button class="btn btn-primary save-btn" onclick="saveSetting('rx_timeline')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_rx_timeline"><option value="off">ปิด — ไม่แสดงการ์ด</option><option value="on">เปิด — การ์ด "ค่าปัจจุบัน + ประวัติการเปลี่ยน" ตัวกรอง/BFR/DFR/เวลา/Heparin/เส้นฟอก/ESA/DW เทียบรอบต่อรอบ</option></select>
+    <div class="setting-desc">อ่านจากรอบฟอกที่เสร็จแล้ว + DW ที่อนุมัติผ่าน Autopilot + ใบสั่งทางการ (ถ้ามี) · อ่านอย่างเดียว ไม่แก้ข้อมูล</div>
+    <div class="setting-status" id="status_rx_timeline"></div>
+  </div>
+</div>
+
 <!-- 29 พ.ย. 2569 (แพ็ก 4.1b): 🌉 สะพาน Autopilot → รายการยา -->
 <div class="card setting-card">
   <div class="card-header"><span>🌉 อนุมัติ Autopilot แล้วอัปเดต "รายการยาปัจจุบัน" ให้ด้วย</span><button class="btn btn-primary save-btn" onclick="saveSetting('ap_sync_orders')">💾 บันทึก</button></div>
@@ -752,7 +786,8 @@
 const PRESET_DESC = {
   safe: ['lab_sync_on_event แล็บจาก LINE เข้า HD ≤15 วิ', 'hb_from_hd ติดตามHb จาก hd_labs', 'ap_sync_orders อนุมัติ Autopilot → รายการยา', 'auto_mm Auto-M&M จับเหตุการณ์ทุก 5 นาที', 'portal_link_for_patients ผลเลือด → Portal', 'shadow_clone เงาสอง เรียนรู้ทุกชั่วโมง'],
   bridge: ['line_med_change_to_hd ปรับยาใน LINE → รายการยา', 'auto_mm_line ส่งเคส M&M ถึงแพทย์ 1:1', 'prehd_single_message รวมเตือนฟอก+เช็กอิน', 'patient_msg_budget งบข้อความผู้ป่วย 3/วัน'],
-  legacy_off: ['legacy_digest_0800 ปิดสรุปประจำวัน 08:00 ของระบบเดิม', 'legacy_backup_0800 ปิด backup 08:00 ที่ล้มอยู่']
+  legacy_off: ['legacy_digest_0800 ปิดสรุปประจำวัน 08:00 ของระบบเดิม', 'legacy_backup_0800 ปิด backup 08:00 ที่ล้มอยู่'],
+  improve: ['lab_anti_error 🛡 ด่านตรวจค่าแล็บก่อนบันทึก (ช่วงค่า · Hb/Hct · Kt/V↔URR · ค่ากระโดด)', 'uf_rate_guard 💧 น้ำหนักจาก LINE เติมให้ + เตือน UF rate ตอนเริ่มรอบ', 'quality_targets 🎯 scorecard P/Ca/PTH/Alb/K/HCO3/เหล็ก ในรายงานคุณภาพ', 'rx_timeline 📜 การ์ดใบสั่งฟอกเปลี่ยนเมื่อไรในหน้าผู้ป่วย']
 };
 async function presetLoad(){
   const box = document.getElementById('presetBox');

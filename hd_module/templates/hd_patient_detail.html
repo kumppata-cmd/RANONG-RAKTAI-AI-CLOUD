@@ -187,6 +187,35 @@ async function sendPortalLink(){
   <div id="homeWeights" style="font-size:.85rem;margin-top:4px">-</div>
 </div>
 
+<!-- 📜 29 พ.ย. 2569: ใบสั่งฟอก — เปลี่ยนเมื่อไร (สวิตช์ rx_timeline · ปิด = การ์ดไม่แสดง) -->
+<div class="card" style="margin-bottom:20px;display:none" id="rxTimelineCard">
+  <div class="card-header">📜 ใบสั่งฟอก — ค่าปัจจุบันและประวัติการเปลี่ยน</div>
+  <div id="rxCurrent" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
+  <div id="rxChanges" style="font-size:.86rem;line-height:1.55"></div>
+</div>
+<script>
+function _rxDate(iso){ if(!iso) return '—'; const d=new Date(String(iso).slice(0,10)+'T00:00:00'); return isNaN(d)?iso:d.getDate()+'/'+(d.getMonth()+1)+'/'+(d.getFullYear()+543); }
+async function loadRxTimeline(){
+  try{
+    const r = await hdFetch('/hd/api/v1/patients/hn/'+encodeURIComponent(HN)+'/rx-timeline');
+    if(!r.ok) return; const d = await r.json(); if(!d.enabled) return;
+    const card = document.getElementById('rxTimelineCard'); card.style.display = 'block';
+    const LB = {dialyzer_type:'ตัวกรอง', blood_flow_rate:'BFR', dialysate_flow_rate:'DFR', duration_hours:'เวลา', heparin_dose:'Heparin', access_type:'เส้นฟอก', esa:'ESA', dry_weight:'DW'};
+    const UN = {blood_flow_rate:' mL/min', dialysate_flow_rate:' mL/min', duration_hours:' ชม.', dry_weight:' kg'};
+    const esc = x => String(x==null?'':x).replace(/</g,'&lt;');
+    document.getElementById('rxCurrent').innerHTML = Object.keys(LB).filter(k=>d.current[k]!=null).map(k =>
+      `<span style="padding:3px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--border);font-size:.8rem"><b>${LB[k]}</b> ${esc(d.current[k])}${UN[k]||''}</span>`).join('') || '<span style="color:var(--fg-muted)">ยังไม่มีรอบฟอกที่เสร็จ</span>';
+    const ch = d.changes || [];
+    const box = document.getElementById('rxChanges');
+    if(!ch.length){ box.innerHTML = `<span style="color:var(--fg-muted)">ไม่มีการเปลี่ยนใบสั่งฟอกใน ${d.sessions||0} รอบล่าสุด${d.stable_since?' (คงเดิมตั้งแต่ '+_rxDate(d.stable_since)+')':''}</span>`; return; }
+    box.innerHTML = `<div style="color:var(--fg-muted);font-size:.78rem;margin-bottom:4px">เปลี่ยนล่าสุด ${_rxDate(d.last_change)} · ${ch.length} รายการจาก ${d.sessions} รอบ</div>` +
+      ch.slice(0,25).map(c => `<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px dashed var(--border)"><span style="min-width:86px;color:var(--fg-muted)">${_rxDate(c.date)}</span><span><b>${esc(c.label)}</b> ${esc(c.from)} → <b>${esc(c.to)}</b> <span style="color:var(--fg-muted);font-size:.76rem">· ${esc(c.source)}</span></span></div>`).join('') +
+      (ch.length>25 ? `<div style="color:var(--fg-muted);font-size:.78rem;margin-top:4px">… อีก ${ch.length-25} รายการ</div>` : '');
+  }catch(e){}
+}
+document.addEventListener('DOMContentLoaded', loadRxTimeline);
+</script>
+
 <!-- BP Trend Chart -->
 <div class="card" style="margin-bottom:20px;">
   <div class="card-header">📈 แนวโน้ม BP (ย้อนหลัง)</div>
