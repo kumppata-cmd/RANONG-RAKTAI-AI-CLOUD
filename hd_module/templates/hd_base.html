@@ -63,6 +63,11 @@ body {
 }
 .sidebar-nav a:hover, .sidebar-nav a.active { background: rgba(255,255,255,.08); border-left-color: var(--accent); }
 .sidebar-nav a .icon { font-size: 1.2rem; width: 24px; text-align: center; }
+.nav-group summary { list-style: none; cursor: pointer; padding: 8px 18px 4px; font-size: .74rem; letter-spacing: .04em; color: rgba(255,255,255,.55); text-transform: uppercase; user-select: none; }
+.nav-group summary::-webkit-details-marker { display: none; }
+.nav-group summary::after { content: "▸"; float: right; opacity: .5; transition: transform .15s; }
+.nav-group[open] summary::after { transform: rotate(90deg); }
+.nav-group a { padding-left: 22px; }
 .sidebar-user { padding: 12px 16px; border-top: 1px solid rgba(255,255,255,.1); font-size: .85rem; }
 /* === Main Content === */
 .main {
@@ -257,53 +262,67 @@ function hdFetch(url, opts={}){
     <small>คลินิกระนอง รักษ์ไต <span style="opacity:.4;">v2.2</span></small>
   </div>
   <nav class="sidebar-nav">
+    {# 29 พ.ย. 2569: จัดเมนู 44 รายการเป็น 6 หมวด (ไม่ลบลิงก์ใด) · หมวดที่มีหน้าปัจจุบันเปิดเอง · จำสถานะเปิด/ปิดใน localStorage #}
     <a href="/hd/clinic-pulse" class="{% block nav_pulse %}{% endblock %}" style="background:linear-gradient(135deg,#dc2626,#f59e0b);color:#fff;border-radius:10px;margin-bottom:2px"><span class="icon">🫀</span> Clinic Pulse LIVE</a>
-    <a href="/hd/ai" class="{% block nav_ai %}{% endblock %}" style="background:linear-gradient(135deg,#1e40af,#7c3aed);color:#fff;border-radius:10px;margin-bottom:4px"><span class="icon">🤖</span> AI Assistant</a>
-    <a href="/hd/dashboard" class="{% block nav_dashboard %}{% endblock %}"><span class="icon">📊</span> แดชบอร์ด {{ total_beds or 28 }} เตียง</a>
-    {# ซ่อนเมนูซ้ำซ้อนตามมติ 21 พ.ย. 2026 — โค้ด/หน้าไม่ถูกลบ ยังเข้าผ่าน URL ตรงได้ (/hd/bedmap) #}
-    {# <a href="/hd/bedmap" class="{% block nav_bedmap %}{% endblock %}"><span class="icon">🗺</span> Smart Bed Map</a> #}
-    <a href="/hd/session/new" class="{% block nav_session %}{% endblock %}"><span class="icon">💉</span> เริ่มรอบฟอก</a>
-    <a href="/hd/patients" class="{% block nav_patients %}{% endblock %}"><span class="icon">👥</span> รายชื่อผู้ป่วย</a>
-    <a href="/hd/labs" class="{% block nav_labs %}{% endblock %}"><span class="icon">🔬</span> Lab ผลเลือด</a>
-    <a href="/hd/pending-inbox" class="{% block nav_inbox %}{% endblock %}"><span class="icon">🗂</span> กล่องรอหมอ</a>
-    <a href="/hd/serology" class="{% block nav_serology %}{% endblock %}"><span class="icon">🛡</span> Serology ทั้งหน่วย</a>
-    <a href="/hd/alerts" class="{% block nav_alerts %}{% endblock %}"><span class="icon">🔔</span> การแจ้งเตือน</a>
-    <a href="/hd/kpi" class="{% block nav_kpi %}{% endblock %}"><span class="icon">📈</span> KPI</a>
-    <a href="/hd/analytics" class="{% block nav_analytics %}{% endblock %}"><span class="icon">📊</span> Analytics</a>
-    {# ซ่อน — Adequacy (Kt/V) ครอบคลุมแล้ว; ยังเข้าได้ที่ /hd/calculator #}
-    {# <a href="/hd/calculator" class="{% block nav_calculator %}{% endblock %}"><span class="icon">🧮</span> Kt/V Calculator</a> #}
-    <a href="/hd/quality" class="{% block nav_quality %}{% endblock %}"><span class="icon">🏥</span> ตัวชี้วัดคุณภาพ</a>
-    <a href="/hd/checklist/page" class="{% block nav_checklist %}{% endblock %}"><span class="icon">✅</span> เช็คลิสส์ประจำวัน</a>
-    <a href="/hd/daily" class="{% block nav_daily %}{% endblock %}"><span class="icon">📒</span> ทะเบียนประจำวัน</a>
-    <a href="/hd/morning-brief" class="{% block nav_brief %}{% endblock %}"><span class="icon">☀️</span> Morning Brief</a>
-    <a href="/hd/esa" class="{% block nav_esa %}{% endblock %}"><span class="icon">🤖</span> Autopilot (ESA/DW)</a>
-    <a href="/hd/va-watch" class="{% block nav_va %}{% endblock %}"><span class="icon">🩸</span> VA Watch</a>
-    <a href="/hd/anemia" class="{% block nav_anemia %}{% endblock %}"><span class="icon">🧲</span> Anemia Center</a>
-    <a href="/hd/fluid" class="{% block nav_fluid %}{% endblock %}"><span class="icon">💧</span> Fluid Status (BCM)</a>
-    <a href="/hd/adequacy" class="{% block nav_adequacy %}{% endblock %}"><span class="icon">🧪</span> Adequacy (Kt/V)</a>
-    <a href="/hd/weekly" class="{% block nav_weekly %}{% endblock %}"><span class="icon">📅</span> ตารางฟอกรายสัปดาห์</a>
-    <a href="/hd/scheduler" class="{% block nav_scheduler %}{% endblock %}"><span class="icon">🗓</span> จัดเตียงอัตโนมัติ</a>
-    <a href="/hd/consents" class="{% block nav_consents %}{% endblock %}"><span class="icon">🔐</span> ความยินยอม PDPA</a>
-    <a href="/hd/water-ro" class="{% block nav_water %}{% endblock %}"><span class="icon">💧</span> ตรวจน้ำ RO</a>
-    {# ซ่อน — alert strip + Alert Center บน dashboard ทำหน้าที่นี้แล้ว; ยังเข้าได้ที่ /hd/radar #}
-    {# <a href="/hd/radar" class="{% block nav_radar %}{% endblock %}"><span class="icon">🎯</span> เรดาร์หัวหน้าเวร</a> #}
-    <a href="/hd/handover" class="{% block nav_handover %}{% endblock %}"><span class="icon">📋</span> ส่งต่อเวร</a>
-    <a href="/hd/api/v1/qr/beds" target="_blank" rel="noopener"><span class="icon">📱</span> QR Check-in (พิมพ์)</a>
-    <a href="/hd/tv" target="_blank" rel="noopener"><span class="icon">📺</span> TV Mode</a>
-    <a href="/hd/srt-report" class="{% block nav_srt %}{% endblock %}"><span class="icon">📊</span> รายงาน ศ.ร.ต.</a>
-    <a href="/hd/clinic-profile" class="{% block nav_clinic %}{% endblock %}"><span class="icon">🏥</span> ประวัติคลินิก/ศรต.</a>
-    <a href="/hd/ocr-accuracy" class="{% block nav_ocr %}{% endblock %}"><span class="icon">📷</span> ความแม่นอ่านจอ</a>
-    <a href="/hd/lab-sheet-accuracy" class="{% block nav_labsheet %}{% endblock %}"><span class="icon">📄</span> ความแม่นอ่านใบแล็บ</a>
-    <a href="/hd/doc-classify-test" class="{% block nav_docclassify %}{% endblock %}"><span class="icon">🧭</span> ทดสอบ AI ตัดสินประเภท</a>
-    <a href="/hd/med-sheet-test" class="{% block nav_medsheet %}{% endblock %}"><span class="icon">💊</span> อ่านใบยา (AI)</a>
-    <a href="/hd/drift-radar" class="{% block nav_drift %}{% endblock %}"><span class="icon">🔧</span> Drift Radar เครื่องฟอก</a>
-    <a href="/hd/doc-trace" class="{% block nav_trace %}{% endblock %}"><span class="icon">🔎</span> ตามรอยเอกสาร LINE</a>
-    <a href="/hd/shadow" class="{% block nav_shadow %}{% endblock %}"><span class="icon">🕵️</span> หมอเงา</a>
-    <a href="/hd/clone" class="{% block nav_clone %}{% endblock %}"><span class="icon">🪞</span> เงาสอง</a>
-    <a href="/hd/ask" class="{% block nav_ask %}{% endblock %}"><span class="icon">💬</span> ถามชาร์ตได้</a>
-    <a href="/hd/pill-board" class="{% block nav_pill %}{% endblock %}"><span class="icon">💊</span> ตรวจกำยาจากบ้าน</a>
-    <a href="/hd/bruit" class="{% block nav_bruit %}{% endblock %}"><span class="icon">🩺</span> เสียงเส้นฟอก</a>
-    <a href="/hd/settings" class="{% block nav_settings %}{% endblock %}"><span class="icon">⚙️</span> ตั้งค่าระบบ</a>
+    <a href="/hd/ai" class="{% block nav_ai %}{% endblock %}{% block nav_ask %}{% endblock %}" style="background:linear-gradient(135deg,#1e40af,#7c3aed);color:#fff;border-radius:10px;margin-bottom:4px"><span class="icon">🤖</span> ถาม AI (ข้อมูลจริง)</a>
+    <details class="nav-group" data-group="daily" open>
+      <summary>🏥 งานประจำวัน</summary>
+      <a href="/hd/dashboard" class="{% block nav_dashboard %}{% endblock %}"><span class="icon">📊</span> แดชบอร์ด {{ total_beds or 28 }} เตียง</a>
+      <a href="/hd/session/new" class="{% block nav_session %}{% endblock %}"><span class="icon">💉</span> เริ่มรอบฟอก</a>
+      <a href="/hd/patients" class="{% block nav_patients %}{% endblock %}"><span class="icon">👥</span> รายชื่อผู้ป่วย</a>
+      <a href="/hd/labs" class="{% block nav_labs %}{% endblock %}"><span class="icon">🔬</span> Lab ผลเลือด</a>
+      <a href="/hd/pending-inbox" class="{% block nav_inbox %}{% endblock %}"><span class="icon">🗂</span> กล่องรอหมอ</a>
+      <a href="/hd/alerts" class="{% block nav_alerts %}{% endblock %}"><span class="icon">🔔</span> การแจ้งเตือน</a>
+      <a href="/hd/handover" class="{% block nav_handover %}{% endblock %}"><span class="icon">📋</span> ส่งต่อเวร</a>
+      <a href="/hd/daily" class="{% block nav_daily %}{% endblock %}"><span class="icon">📒</span> ทะเบียนประจำวัน</a>
+      <a href="/hd/checklist/page" class="{% block nav_checklist %}{% endblock %}"><span class="icon">✅</span> เช็คลิสต์ประจำวัน</a>
+      <a href="/hd/api/v1/qr/beds" target="_blank" rel="noopener"><span class="icon">📱</span> QR Check-in (พิมพ์)</a>
+      <a href="/hd/tv" target="_blank" rel="noopener"><span class="icon">📺</span> TV Mode</a>
+    </details>
+    <details class="nav-group" data-group="assist">
+      <summary>🧠 ผู้ช่วยแพทย์</summary>
+      <a href="/hd/shadow" class="{% block nav_shadow %}{% endblock %}"><span class="icon">🕵️</span> หมอเงา</a>
+      <a href="/hd/clone" class="{% block nav_clone %}{% endblock %}"><span class="icon">🪞</span> เงาสอง</a>
+      <a href="/hd/esa" class="{% block nav_esa %}{% endblock %}"><span class="icon">🤖</span> Autopilot (ESA/DW)</a>
+      <a href="/hd/morning-brief" class="{% block nav_brief %}{% endblock %}"><span class="icon">☀️</span> Morning Brief</a>
+      <a href="/hd/anemia" class="{% block nav_anemia %}{% endblock %}"><span class="icon">🧲</span> Anemia Center</a>
+      <a href="/hd/va-watch" class="{% block nav_va %}{% endblock %}"><span class="icon">🩸</span> VA Watch</a>
+      <a href="/hd/fluid" class="{% block nav_fluid %}{% endblock %}"><span class="icon">💧</span> Fluid Status (BCM)</a>
+      <a href="/hd/adequacy" class="{% block nav_adequacy %}{% endblock %}"><span class="icon">🧪</span> Adequacy (Kt/V)</a>
+      <a href="/hd/serology" class="{% block nav_serology %}{% endblock %}"><span class="icon">🛡</span> Serology ทั้งหน่วย</a>
+      <a href="/hd/drift-radar" class="{% block nav_drift %}{% endblock %}"><span class="icon">🔧</span> Drift Radar เครื่องฟอก</a>
+    </details>
+    <details class="nav-group" data-group="home">
+      <summary>👨‍👩‍👧 ผู้ป่วยที่บ้าน</summary>
+      <a href="/hd/pill-board" class="{% block nav_pill %}{% endblock %}"><span class="icon">💊</span> ตรวจกำยาจากบ้าน</a>
+      <a href="/hd/bruit" class="{% block nav_bruit %}{% endblock %}"><span class="icon">🩺</span> เสียงเส้นฟอก</a>
+      <a href="/hd/consents" class="{% block nav_consents %}{% endblock %}"><span class="icon">🔐</span> ความยินยอม PDPA</a>
+    </details>
+    <details class="nav-group" data-group="reports">
+      <summary>📈 รายงาน / ตาราง</summary>
+      <a href="/hd/kpi" class="{% block nav_kpi %}{% endblock %}"><span class="icon">📈</span> KPI</a>
+      <a href="/hd/analytics" class="{% block nav_analytics %}{% endblock %}"><span class="icon">📊</span> Analytics</a>
+      <a href="/hd/quality" class="{% block nav_quality %}{% endblock %}"><span class="icon">🏥</span> ตัวชี้วัดคุณภาพ</a>
+      <a href="/hd/srt-report" class="{% block nav_srt %}{% endblock %}"><span class="icon">📊</span> รายงาน ศ.ร.ต.</a>
+      <a href="/hd/clinic-profile" class="{% block nav_clinic %}{% endblock %}"><span class="icon">🏥</span> ประวัติคลินิก/ศรต.</a>
+      <a href="/hd/weekly" class="{% block nav_weekly %}{% endblock %}"><span class="icon">📅</span> ตารางฟอกรายสัปดาห์</a>
+      <a href="/hd/scheduler" class="{% block nav_scheduler %}{% endblock %}"><span class="icon">🗓</span> จัดเตียงอัตโนมัติ</a>
+    </details>
+    <details class="nav-group" data-group="readers">
+      <summary>📷 AI อ่านเอกสาร/จอ</summary>
+      <a href="/hd/ocr-accuracy" class="{% block nav_ocr %}{% endblock %}"><span class="icon">📷</span> ความแม่นอ่านจอ</a>
+      <a href="/hd/lab-sheet-accuracy" class="{% block nav_labsheet %}{% endblock %}"><span class="icon">📄</span> ความแม่นอ่านใบแล็บ</a>
+      <a href="/hd/doc-classify-test" class="{% block nav_docclassify %}{% endblock %}"><span class="icon">🧭</span> ทดสอบ AI ตัดสินประเภท</a>
+      <a href="/hd/med-sheet-test" class="{% block nav_medsheet %}{% endblock %}"><span class="icon">💊</span> อ่านใบยา (AI)</a>
+      <a href="/hd/doc-trace" class="{% block nav_trace %}{% endblock %}"><span class="icon">🔎</span> ตามรอยเอกสาร LINE</a>
+    </details>
+    <details class="nav-group" data-group="system">
+      <summary>⚙️ ระบบ</summary>
+      <a href="/hd/settings" class="{% block nav_settings %}{% endblock %}"><span class="icon">⚙️</span> ตั้งค่าระบบ</a>
+      <a href="/hd/water-ro" class="{% block nav_water %}{% endblock %}"><span class="icon">💧</span> ตรวจน้ำ RO</a>
+    </details>
+    {# ซ่อนเมนูซ้ำซ้อนตามมติ 21 พ.ย. 2026 — โค้ด/หน้าไม่ถูกลบ ยังเข้าผ่าน URL ตรงได้: /hd/bedmap (ซ่อมแล้ว 29 พ.ย.) /hd/calculator /hd/radar #}
+    {% block nav_bedmap %}{% endblock %}{% block nav_calculator %}{% endblock %}{% block nav_radar %}{% endblock %}
   </nav>
   <div class="sidebar-user">
     👤 <span id="sidebarUsername">พยาบาล</span>
@@ -328,6 +347,18 @@ function hdFetch(url, opts={}){
 
 <script>
 /* Sidebar toggle */
+/* 29 พ.ย. 2569: เมนู 6 หมวด — เปิดหมวดของหน้าปัจจุบัน + จำสถานะ */
+(function(){
+  try{
+    const saved = JSON.parse(localStorage.getItem('hd_nav_groups')||'{}');
+    document.querySelectorAll('details.nav-group').forEach(d=>{
+      const k = d.dataset.group;
+      if(k in saved) d.open = !!saved[k];
+      if(d.querySelector('a.active')) d.open = true;
+      d.addEventListener('toggle', ()=>{ try{ const s=JSON.parse(localStorage.getItem('hd_nav_groups')||'{}'); s[k]=d.open; localStorage.setItem('hd_nav_groups', JSON.stringify(s)); }catch(e){} });
+    });
+  }catch(e){}
+})();
 function toggleSidebar(){
   document.getElementById('sidebar').classList.toggle('open');
   document.getElementById('sidebarOverlay').classList.toggle('show');

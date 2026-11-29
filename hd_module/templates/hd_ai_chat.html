@@ -6,7 +6,7 @@
 <!-- Header -->
 <div style="padding:12px 16px;text-align:center;border-bottom:1px solid var(--border)">
   <h2 style="margin:0">🤖 รักษ์ไต AI Assistant</h2>
-  <div style="font-size:.75rem;color:var(--fg-muted)">ตอบจากข้อมูลระบบจริง · คำถามทั่วไปมี Claude AI ช่วยตอบ (ระบุที่มาเสมอ)</div>
+  <div style="font-size:.75rem;color:var(--fg-muted)">ตอบจากข้อมูลระบบจริง · คำถามอิสระใช้ "ถามชาร์ต" (SQL อ่านอย่างเดียว) เมื่อเปิด ⚙️ ask_chart · <a href="/hd/ask">ประวัติคำถาม/SQL</a></div>
 </div>
 
 <!-- Quick buttons -->
@@ -79,7 +79,12 @@ async function sendChat(){
     if(d.error){
       addMsg('❌ ' + d.error, 'bot');
     } else {
-      addMsg(d.answer || 'ไม่พบข้อมูล', 'bot');
+      const m = addMsg(d.answer || 'ไม่พบข้อมูล', 'bot');
+      if(d.source && d.source !== 'rule-based (no external AI)'){
+        const tag = document.createElement('div'); tag.style.cssText='font-size:.68rem;color:var(--fg-muted);margin-top:4px';
+        tag.textContent = (d.source.startsWith('ask-chart') ? '💬 ถามชาร์ต — SQL: ' + (d.sql||'').slice(0,160) : '🤖 ' + d.source);
+        m.appendChild(tag);
+      }
     }
   }catch(e){
     loading.remove();

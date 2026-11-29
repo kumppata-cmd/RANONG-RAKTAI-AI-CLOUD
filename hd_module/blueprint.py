@@ -11561,8 +11561,27 @@ def ai_assistant_ask():
             reply = extended
 
         source = "rule-based (no external AI)"
+        # 29 พ.ย. 2569 (รวมหน้าถาม AI): rule-based จนมุม → ใช้ "ถามชาร์ต" (SQL อ่านอย่างเดียวจากข้อมูลจริง, บันทึก log,
+        # ทางเดียวกับ LINE @รักษ์ไต) ก่อน — เฉพาะเมื่อเปิดสวิตช์ ask_chart และผู้ถามเป็นแพทย์/แอดมิน; ปิดสวิตช์ = เส้นทางเดิมทุกประการ
+        sql_used = None
+        if (not extended) and isinstance(reply, str) and reply.startswith("ไม่พบ ") and (g.get("hd_role") in ("physician", "admin")):
+            try:
+                from . import ask_chart as _ac_u
+                if _ac_u.is_enabled():
+                    _conn2 = _w3_db()
+                    if _conn2 is not None:
+                        try:
+                            _res = _ac_u.answer(_conn2, question, who=g.get("hd_username") or str(g.get("hd_user_id") or ""), channel="web")
+                        finally:
+                            _conn2.close()
+                        if _res and not _res.get("error") and _res.get("text"):
+                            reply = _res["text"]
+                            sql_used = _res.get("sql")
+                            source = "ask-chart (SQL on live data)"
+            except Exception as _ace:  # noqa: BLE001
+                logger.info("ai ask-chart path: %s", type(_ace).__name__)
         # 🤖 Claude fallback: rule-based จนมุม ("ไม่พบ ...") → Claude ตอบจาก snapshot จริง ไม่เดา
-        if (not extended) and isinstance(reply, str) and reply.startswith("ไม่พบ "):
+        if (not extended) and source == "rule-based (no external AI)" and isinstance(reply, str) and reply.startswith("ไม่พบ "):
             try:
                 _ai_ans = _ai_fallback_claude(question)
                 if _ai_ans:
@@ -11574,7 +11593,7 @@ def ai_assistant_ask():
         log_action(user_id=g.get("hd_user_id"), action="ai.ask", resource_type="ai_assistant",
                    new_values={"q": question[:100], "source": source}, ip_address=request.remote_addr or "")
 
-        return jsonify({"question": question, "answer": reply, "source": source})
+        return jsonify({"question": question, "answer": reply, "source": source, "sql": sql_used})
     except Exception as e:
         logger.error("ai ask error: %s", e)
         return jsonify({"error": str(e)}), 500
