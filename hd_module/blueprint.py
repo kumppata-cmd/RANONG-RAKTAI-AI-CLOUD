@@ -10200,24 +10200,24 @@ def get_patient_last_clinical(hn):
             # Dialysate defaults from latest prescription
             cur.execute("SAVEPOINT sp_lc_rx")
             try:
-                cur.execute("""SELECT duration_hours, dialysate_k, dialysate_ca, dialysate_hco3,
-                                      dialysate_na, dialysate_temp, dialysate_flow, blood_flow
+                # 29 พ.ย. 2569: ใช้คอลัมน์ที่มีจริงใน hd_prescriptions (เดิมอ้าง dialysate_k/…/blood_flow/prescribed_date
+                # ซึ่งไม่มีในสคีมา → query ล้มเงียบใน savepoint ทุกครั้ง ค่าเริ่มต้นจากใบสั่งฟอกจึงไม่เคยถูกใช้)
+                cur.execute("""SELECT duration_hours, dialysate_flow_rate, blood_flow_rate, dialyzer_type, uf_max
                                FROM hd_prescriptions
                                WHERE patient_id = %s AND is_active = TRUE
-                               ORDER BY prescribed_date DESC LIMIT 1""", (pid,))
+                               ORDER BY effective_date DESC, id DESC LIMIT 1""", (pid,))
                 rx = cur.fetchone()
                 if rx:
                     result["rx_duration"] = float(rx[0]) if rx[0] else None
-                    result["rx_dialysate_k"] = float(rx[1]) if rx[1] else None
-                    result["rx_dialysate_ca"] = float(rx[2]) if rx[2] else None
-                    result["rx_dialysate_hco3"] = float(rx[3]) if rx[3] else None
-                    result["rx_dialysate_na"] = float(rx[4]) if rx[4] else None
-                    result["rx_dialysate_temp"] = float(rx[5]) if rx[5] else None
-                    result["rx_dialysate_flow"] = float(rx[6]) if rx[6] else None
-                    result["rx_blood_flow"] = float(rx[7]) if rx[7] else None
+                    result["rx_dialysate_flow"] = float(rx[1]) if rx[1] else None
+                    result["rx_blood_flow"] = float(rx[2]) if rx[2] else None
+                    result["rx_dialyzer_type"] = rx[3]
+                    result["rx_uf_max"] = float(rx[4]) if rx[4] else None
                     # Use rx blood_flow as BFR default if patient mapping BFR is empty
-                    if not result.get("default_bfr") and rx[7]:
-                        result["default_bfr"] = int(rx[7])
+                    if not result.get("default_bfr") and rx[2]:
+                        result["default_bfr"] = int(rx[2])
+                    if not result.get("dialyzer_type") and rx[3]:
+                        result["dialyzer_type"] = rx[3]
                 cur.execute("RELEASE SAVEPOINT sp_lc_rx")
             except Exception as rx_e:
                 cur.execute("ROLLBACK TO SAVEPOINT sp_lc_rx")

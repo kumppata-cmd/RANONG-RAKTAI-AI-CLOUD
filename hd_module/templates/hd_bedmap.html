@@ -71,10 +71,24 @@ function autoShift(){
 async function loadMap(){
   const shift = document.getElementById('shiftSel').value;
   try{
-    const r = await hdFetch(`/hd/api/v1/dashboard?shift=${shift}`);
+    // 29 พ.ย. 2569: endpoint จริงคือ /dashboard/beds (ของเดิม /dashboard ไม่มีแล้ว → แผนที่ว่างตลอด)
+    const r = await hdFetch(`/hd/api/v1/dashboard/beds?shift=${encodeURIComponent(shift)}`);
     const d = await r.json();
     mapData = {};
-    (d.beds||[]).forEach(b=>{ mapData[b.bed_number] = b; });
+    (d.beds||[]).forEach(b=>{
+      // แปลงรูปแบบใหม่ → ฟิลด์ที่หน้านี้ใช้ (status: active/pre_hd/done · vitals อยู่ใน current_vitals)
+      const v = b.current_vitals || {};
+      const st = {active:'in_progress', pre_hd:'scheduled', done:'completed', warning:'in_progress', critical:'in_progress'}[b.status] || b.status;
+      let elapsed = '';
+      if(b.start_time){ const m = Math.max(0, Math.round((Date.now() - new Date(b.start_time).getTime())/60000)); elapsed = Math.floor(m/60)+':'+String(m%60).padStart(2,'0'); }
+      mapData[b.bed_number] = Object.assign({}, b, {
+        status: st, hn: b.patient_hn || (b.patient && b.patient.hn),
+        latest_sbp: v.sbp, latest_dbp: v.dbp, hr: v.hr,
+        actual_uf: (b.actual_uf != null ? b.actual_uf : b.uf_removed), uf_goal: b.uf_goal,
+        pre_weight: b.pre_weight, vascular_access: b.vascular_access || (b.patient && b.patient.vascular_access),
+        elapsed
+      });
+    });
     document.getElementById('mapTime').textContent = new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'});
     renderMap();
   }catch(e){console.error(e);}
