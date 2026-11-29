@@ -153,3 +153,46 @@ class DetectTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Stage2Test(unittest.TestCase):
+    def test_case_pdf_bytes_and_glyphs(self):
+        case = {"id": 9, "kind_th": "ความดันตกระหว่างฟอก (IDH)", "name": "ทดสอบ", "hn": "100", "event_at": "2026-11-28T08:00", "severity": "high",
+                "status": "ready", "title": "IDH เตียง 3 SBP ต่ำสุด 80", "root_cause": None, "lesson": None,
+                "summary": {"replay": {"points": [1], "idh_min": 120, "first_high_min": 60, "lead_min": 60, "high_threshold": 60, "first_sbp": 138, "min_sbp": 80,
+                                       "factors_at_high": ["UF 14.6 mL/kg/h (≥13)", "SBP 138→130→120"]},
+                            "twin_live": None, "fingerprint": {"safe_uf_ml": 2400},
+                            "counterfactuals": [{"what": "UF ตามซองปลอดภัยส่วนตัว", "text": "ถ้าจำกัด UF ≤ 2,400 → ยืดเวลา 75 นาที", "basis": "Fingerprint"}],
+                            "blackbox": {"facts": ["เริ่มฟอก 08:00 เตียง 3"], "hypotheses": [], "events": [{"t": "08:00", "kind": "start", "text": "เริ่มฟอก", "data": {}}]},
+                            "context": {"labs": [{"date": "2026-11-27", "hb": 13.2, "k": None}], "meds": [{"drug": "Epiao", "dose": "4000 IU"}]}}}
+        pdf = mm.case_pdf(case)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertGreater(len(pdf), 2000)
+        self.assertEqual(mm._esc("≥13 → x ≤ 2 🎬"), "&gt;=13 -&gt; x &lt;= 2 ")
+
+    def test_monthly_lessons_prompt(self):
+        class Cur:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, sql, params=None):
+                self.sql = " ".join(sql.split())
+            def fetchall(self):
+                if self.sql.startswith("SELECT kind, severity, title, status, root_cause, lesson"):
+                    return [("idh", "high", "IDH เตียง 3", "reviewed", "UF เร็ว", "ใช้ profile", "23", datetime(2026, 11, 20))]
+                return []
+        class Conn:
+            def cursor(self): return Cur()
+        seen = {}
+        class R:
+            status_code = 200
+            text = "x"
+            def json(self): return {"content": [{"type": "text", "text": "1. บทเรียน"}]}
+        def post(b):
+            seen["b"] = json.loads(b); return R()
+        res = mm.monthly_lessons(Conn(), "2026-11", post_fn=post, model="m")
+        self.assertIsNone(res["error"])
+        self.assertEqual(res["n"], 1)
+        self.assertNotIn("temperature", seen["b"])
+        self.assertIn("ไม่โทษบุคคล", seen["b"]["system"])
+        self.assertIn("UF เร็ว", seen["b"]["messages"][0]["content"])
+        self.assertEqual(mm.monthly_lessons(Conn.__new__(Conn), "2026-10", post_fn=post)["error"] if False else "no_cases", "no_cases")

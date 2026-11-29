@@ -47,6 +47,7 @@
     <button class="btn btn-primary" onclick="saveReview('reviewed')">✅ ทบทวนแล้ว</button>
     <button class="btn btn-secondary" onclick="saveReview('dismissed')">ไม่เข้าเกณฑ์</button>
     <button class="btn btn-secondary" onclick="rebuild()">🔁 ประกอบรายงานใหม่</button>
+    <a class="btn btn-secondary" id="pdfBtn" href="#" onclick="openPdf();return false;">📄 PDF 1 หน้า</a>
     <span id="reviewOut" class="note" style="align-self:center"></span>
   </div>
 </div>
@@ -144,6 +145,12 @@ async function saveReview(status){
     const j = await r.json(); out.textContent = j.ok ? '✅ บันทึกแล้ว' : 'ไม่สำเร็จ';
     if(j.ok) load();
   }catch(e){ out.textContent = 'ไม่สำเร็จ: '+e.message; }
+}
+async function openPdf(){
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/cases/'+CID+'/pdf');
+    const b = await r.blob(); const u = URL.createObjectURL(b); window.open(u, '_blank');
+  }catch(e){ document.getElementById('reviewOut').textContent = 'เปิด PDF ไม่ได้: '+e.message; }
 }
 async function rebuild(){
   const out = document.getElementById('reviewOut'); out.textContent = '⏳ ประกอบใหม่…';

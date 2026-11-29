@@ -40,6 +40,19 @@
   <button data-s="" class="active sbtn">ทุกสถานะ</button><button data-s="ready" class="sbtn">รอทบทวน</button><button data-s="agenda" class="sbtn">วาระ M&amp;M</button><button data-s="reviewed" class="sbtn">ทบทวนแล้ว</button>
 </div>
 <div id="mmList"><div class="mm-empty">⏳ กำลังโหลด…</div></div>
+
+<div class="card" style="margin-top:14px">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <b>🧾 บทเรียนของเดือน</b> <span class="mm-sub">AI ร่างจากเคส + บันทึกของแพทย์ · แพทย์แก้แล้วกดบันทึก = ฉบับทางการของหน่วย (ไม่ระบุชื่อบุคคล)</span>
+    <span style="flex:1"></span>
+    <input type="month" id="lessonMonth" class="form-control" style="width:160px">
+    <button class="btn btn-secondary" onclick="lessonDraft()">✍️ ให้ AI ร่าง</button>
+    <button class="btn btn-primary" onclick="lessonSave()">💾 บันทึกเป็นฉบับทางการ</button>
+  </div>
+  <textarea id="lessonText" class="form-control" style="margin-top:8px;min-height:120px" placeholder="กด 'ให้ AI ร่าง' หรือพิมพ์เอง…"></textarea>
+  <div id="lessonOut" class="mm-sub" style="margin-top:4px"></div>
+  <div id="lessonHist" style="margin-top:8px;font-size:.84rem"></div>
+</div>
 {% endblock %}
 {% block extra_js %}
 <script>
@@ -94,6 +107,32 @@ async function mmScan(){
     await mmLoad();
   }catch(e){ out.textContent = 'ไม่สำเร็จ: '+e.message; }
 }
-mmLoad();
+async function lessonDraft(){
+  const m = document.getElementById('lessonMonth').value; const out = document.getElementById('lessonOut');
+  if(!m){ out.textContent = 'เลือกเดือนก่อน'; return; }
+  out.textContent = '⏳ AI กำลังร่าง…';
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/monthly/draft', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({month:m})});
+    const j = await r.json();
+    if(j.error){ out.textContent = 'ร่างไม่ได้: ' + j.error + (j.error==='no_cases' ? ' (เดือนนี้ยังไม่มีเคส)' : ''); return; }
+    document.getElementById('lessonText').value = j.text; out.textContent = `ร่างจาก ${j.n} เคส — ตรวจ/แก้ แล้วกดบันทึก`;
+  }catch(e){ out.textContent = 'ร่างไม่ได้: ' + e.message; }
+}
+async function lessonSave(){
+  const m = document.getElementById('lessonMonth').value, t = document.getElementById('lessonText').value.trim(); const out = document.getElementById('lessonOut');
+  if(!m || !t){ out.textContent = 'ต้องมีเดือนและข้อความ'; return; }
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/monthly', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({month:m, lessons:t})});
+    const j = await r.json(); out.textContent = j.ok ? '✅ บันทึกแล้ว' : 'ไม่สำเร็จ'; lessonHist();
+  }catch(e){ out.textContent = 'ไม่สำเร็จ: ' + e.message; }
+}
+async function lessonHist(){
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/monthly'); const j = await r.json();
+    document.getElementById('lessonHist').innerHTML = (j.items||[]).map(x => `<div class="mm-row" style="cursor:default;display:block"><b>${esc(x.month)}</b> <span class="mm-sub">${x.n_cases||'?'} เคส · ${esc(x.approved_by||'')} · ${fmt(x.approved_at)}</span><div style="white-space:pre-wrap;font-size:.84rem;margin-top:4px">${esc(x.lessons)}</div></div>`).join('') || '<div class="mm-empty">ยังไม่มีบทเรียนรายเดือนที่บันทึก</div>';
+  }catch(e){}
+}
+(function(){ const d = new Date(); document.getElementById('lessonMonth').value = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); })();
+mmLoad(); lessonHist();
 </script>
 {% endblock %}

@@ -17,6 +17,13 @@
 {% endblock %}
 
 {% block content %}
+<!-- 29 พ.ย. 2569: 🚀 ชุดฟีเจอร์แนะนำ — เปิด/ปิดเป็นชุดด้วยคลิกเดียว -->
+<div class="card setting-card" style="border:2px solid #1e3a8a">
+  <div class="card-header"><span>🚀 ชุดฟีเจอร์ใหม่ 29 พ.ย. 2569 — เปิดใช้เป็นชุด (ย้อนกลับได้ทุกเมื่อ)</span><button class="btn btn-secondary" onclick="presetLoad()">🔄 สถานะ</button></div>
+  <div class="setting-desc" style="margin-bottom:8px">ทุกตัวปิดเป็นค่าเริ่มต้น · กด "เปิดชุด" แล้วระบบตั้งค่าหลายตัวให้พร้อมกัน · กด "ปิดชุด" = กลับเป็นเหมือนเดิมทุกประการ · ปรับทีละตัวได้ที่การ์ดด้านล่าง</div>
+  <div id="presetBox" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px"></div>
+  <div id="presetOut" style="font-size:.8rem;margin-top:6px"></div>
+</div>
 <!-- Google Drive (physician account) -->
 <div class="card setting-card">
   <div class="card-header">
@@ -742,6 +749,35 @@
 
 {% block extra_js %}
 <script>
+const PRESET_DESC = {
+  safe: ['lab_sync_on_event แล็บจาก LINE เข้า HD ≤15 วิ', 'hb_from_hd ติดตามHb จาก hd_labs', 'ap_sync_orders อนุมัติ Autopilot → รายการยา', 'auto_mm Auto-M&M จับเหตุการณ์ทุก 5 นาที', 'portal_link_for_patients ผลเลือด → Portal', 'shadow_clone เงาสอง เรียนรู้ทุกชั่วโมง'],
+  bridge: ['line_med_change_to_hd ปรับยาใน LINE → รายการยา', 'auto_mm_line ส่งเคส M&M ถึงแพทย์ 1:1', 'prehd_single_message รวมเตือนฟอก+เช็กอิน', 'patient_msg_budget งบข้อความผู้ป่วย 3/วัน'],
+  legacy_off: ['legacy_digest_0800 ปิดสรุปประจำวัน 08:00 ของระบบเดิม', 'legacy_backup_0800 ปิด backup 08:00 ที่ล้มอยู่']
+};
+async function presetLoad(){
+  const box = document.getElementById('presetBox');
+  try{
+    const r = await hdFetch('/hd/api/v1/settings/preset'); const d = await r.json();
+    box.innerHTML = Object.entries(d).map(([name,p]) => {
+      const cur = p.current || {};
+      const on = p.keys.filter(k => name==='legacy_off' ? (cur[k]||'on').toLowerCase()==='off' : (cur[k]||'off').toLowerCase()==='on').length;
+      return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px">
+        <div style="font-weight:700">${p.label} <span style="font-size:.72rem;color:var(--fg-muted)">(${on}/${p.keys.length} ${name==='legacy_off'?'ปิดแล้ว':'เปิดแล้ว'})</span></div>
+        <ul style="margin:6px 0;padding-left:16px;font-size:.76rem;color:var(--fg-muted)">${(PRESET_DESC[name]||[]).map(x=>'<li>'+x+'</li>').join('')}</ul>
+        <div style="display:flex;gap:6px"><button class="btn btn-primary" style="padding:4px 10px" onclick="presetApply('${name}','apply')">${name==='legacy_off'?'ปิดชุดนี้':'เปิดชุด'}</button><button class="btn btn-secondary" style="padding:4px 10px" onclick="presetApply('${name}','revert')">${name==='legacy_off'?'เปิดกลับ':'ปิดชุด (ย้อนกลับ)'}</button></div>
+      </div>`; }).join('');
+  }catch(e){ box.innerHTML = '<div class="setting-desc">โหลดสถานะไม่ได้: '+e.message+'</div>'; }
+}
+async function presetApply(name, action){
+  const out = document.getElementById('presetOut'); out.textContent = '⏳';
+  try{
+    const r = await hdFetch('/hd/api/v1/settings/preset', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({preset:name, action})});
+    const j = await r.json();
+    out.textContent = j.ok ? ('✅ ตั้งค่าแล้ว: ' + Object.entries(j.changes).map(([k,v])=>k+'='+v).join(', ')) : ('ไม่สำเร็จ: ' + (j.error||''));
+    await presetLoad(); setTimeout(()=>location.reload(), 1200);
+  }catch(e){ out.textContent = 'ไม่สำเร็จ: ' + e.message; }
+}
+presetLoad();
 async function rosterPreview(){
   const out = document.getElementById('rosterPreviewOut'); out.textContent = '⏳';
   try{ const r = await hdFetch('/hd/api/v1/physician-roster/preview'); const d = await r.json();

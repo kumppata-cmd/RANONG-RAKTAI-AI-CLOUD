@@ -494,3 +494,146 @@ def board(conn, months=3):
             m["idh_predicted"] = predicted
             m["lead_avg"] = round(float(lead), 1) if lead is not None else None
     return sorted(months_out.values(), key=lambda x: x["month"], reverse=True)
+
+
+# ───────────────────────── 5) ขั้น 2: PDF 1 หน้า + บทเรียนรายเดือน (AI ร่าง แพทย์อนุมัติ) ─────────────────────────
+
+_PDF_MAP = {"→": "->", "←": "<-", "≥": ">=", "≤": "<=", "×": "x", "·": "|", "—": "-", "–": "-", "≈": "~"}
+
+
+def _esc(s):
+    """escape สำหรับ Paragraph + แทนสัญลักษณ์ที่ฟอนต์ Loma ไม่มี (→ ≥ ≤ อีโมจิ) ให้อ่านออกใน PDF"""
+    t = str(s if s is not None else "")
+    for a, b in _PDF_MAP.items():
+        t = t.replace(a, b)
+    t = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", "", t)
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def case_pdf(case):
+    """รายงาน M&M 1–2 หน้า (ไทย, Loma) จาก get_case() → bytes · ไม่มีชื่อบุคคลในทีม · ไม่มี HIV"""
+    import io
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from .daily_records import _styles, register_fonts
+    register_fonts()
+    st = _styles()
+    S = case.get("summary") or {}
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=12 * mm, bottomMargin=12 * mm, title=f"Auto-M&M #{case['id']}")
+    el = [Paragraph(f"รายงานทบทวนเหตุการณ์อัตโนมัติ (Auto-M&amp;M) - เคส #{case['id']}", st["h1"]),
+          Paragraph(f"{_esc(case.get('kind_th'))} · {_esc(case.get('name'))} (HN {_esc(case.get('hn'))}) · เหตุการณ์ {_esc((case.get('event_at') or '')[:16].replace('T', ' '))} · "
+                    f"ระดับ {'รุนแรง' if case.get('severity') == 'high' else 'ปานกลาง'} · สถานะ {_esc(case.get('status'))}", st["muted"]),
+          Paragraph(_esc(case.get("title")), st["base"]), Spacer(1, 4)]
+    rp, tw, fp = S.get("replay") or {}, S.get("twin_live") or {}, S.get("fingerprint") or {}
+    if rp.get("points"):
+        el.append(Paragraph("IDH Replay — ย้อนรันคะแนน Kidney Twin บนข้อมูลจริงของรอบนี้", st["h2"]))
+        rows = [["นาทีที่เกิด IDH", rp.get("idh_min", "-")], [f"นาทีแรกที่คะแนน ≥ {rp.get('high_threshold')}", rp.get("first_high_min") if rp.get("first_high_min") is not None else "ไม่ถึง"],
+                ["เตือนล่วงหน้าได้", f"{rp['lead_min']} นาที" if rp.get("lead_min") is not None else "-"], ["SBP แรก → ต่ำสุด", f"{rp.get('first_sbp', '-')} → {rp.get('min_sbp', '-')}"],
+                ["Twin จริงตอนนั้น", (f"เตือนนาที {tw.get('alerted_min')} (คะแนน {tw.get('alert_score')})" if tw.get("alerted_min") is not None else ("ไม่ได้เตือน" if tw else "ไม่ได้เปิดใช้"))],
+                ["ซองปลอดภัย UF / เกินซองที่นาที", f"{fp.get('safe_uf_ml') or '-'} mL / {rp.get('envelope_breach_min', '-')}"]]
+        t = Table([[Paragraph(_esc(a), st["cell"]), Paragraph(_esc(b), st["cell"])] for a, b in rows], colWidths=[62 * mm, 110 * mm])
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.3, colors.lightgrey), ("BACKGROUND", (0, 0), (0, -1), colors.whitesmoke)]))
+        el.append(t)
+        if rp.get("factors_at_high"):
+            el.append(Paragraph("ปัจจัย ณ จุดเตือน: " + _esc(" · ".join(rp["factors_at_high"])), st["small"]))
+    cfs = S.get("counterfactuals") or []
+    if cfs:
+        el.append(Paragraph("\"ถ้า…\" — ทางเลือกที่ระบบประมาณจากข้อมูลของผู้ป่วยเอง (ไม่ใช่คำสั่ง)", st["h2"]))
+        for c in cfs:
+            el.append(Paragraph(f"<b>{_esc(c.get('what'))}</b> — {_esc(c.get('text'))} <font color='#666666'>(ที่มา: {_esc(c.get('basis'))})</font>", st["base"]))
+    bb = S.get("blackbox") or {}
+    if bb.get("facts"):
+        el.append(Paragraph("ข้อเท็จจริงของรอบ (Black Box)", st["h2"]))
+        for f in bb["facts"][:12]:
+            el.append(Paragraph("• " + _esc(f), st["base"]))
+    if bb.get("hypotheses"):
+        el.append(Paragraph("สมมติฐานจากกติกา: " + _esc(" / ".join(bb["hypotheses"][:5])), st["small"]))
+    ev = [e for e in (bb.get("events") or []) if e.get("kind") in ("start", "alert", "uf", "med", "order", "end") or (e.get("kind") == "vital" and (e.get("data") or {}).get("sbp") is not None)]
+    if ev:
+        el.append(Paragraph("ไทม์ไลน์ย่อ (เวลาไทย)", st["h2"]))
+        data = [[Paragraph(_esc(e["t"]), st["cell"]), Paragraph(_esc(e["kind"]), st["cell"]), Paragraph(_esc(e["text"]), st["cell"])] for e in ev[:40]]
+        t = Table(data, colWidths=[16 * mm, 20 * mm, 136 * mm])
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.2, colors.lightgrey)]))
+        el.append(t)
+    ctx = S.get("context") or {}
+    bits = []
+    if ctx.get("shadow"):
+        bits.append("หมอเงา: " + "; ".join(f"{x.get('text')} ({x.get('status')})" for x in ctx["shadow"][:4]))
+    if ctx.get("proposals"):
+        bits.append("ข้อเสนอ Autopilot: " + "; ".join(f"{p.get('kind')} {p.get('action')} → {p.get('status')}" for p in ctx["proposals"][:5]))
+    if ctx.get("labs"):
+        l0 = ctx["labs"][0]
+        _v = lambda x: "-" if x is None else x  # noqa: E731
+        bits.append(f"แล็บล่าสุด {str(l0.get('date') or '')[:10]}: Hb {_v(l0.get('hb'))} K {_v(l0.get('k'))} Alb {_v(l0.get('albumin'))} P {_v(l0.get('phos'))}")
+    if ctx.get("meds"):
+        bits.append("ยา: " + ", ".join(f"{m.get('drug')} {m.get('dose') or ''}".strip() for m in ctx["meds"][:10]))
+    if bits:
+        el.append(Paragraph("สัญญาณ 30 วันก่อนเกิดเหตุ", st["h2"]))
+        for b in bits:
+            el.append(Paragraph(_esc(b), st["small"]))
+    el.append(Paragraph("บันทึกของแพทย์", st["h2"]))
+    el.append(Paragraph("สาเหตุราก: " + _esc(case.get("root_cause") or "—"), st["base"]))
+    el.append(Paragraph("บทเรียน: " + _esc(case.get("lesson") or "—"), st["base"]))
+    el.append(Spacer(1, 6))
+    el.append(Paragraph("เอกสารนี้สร้างอัตโนมัติจากข้อมูลในระบบ HD Smart Monitoring เพื่อการทบทวนคุณภาพภายในหน่วย · ไม่ระบุชื่อบุคคลในทีม · การประมาณ \"ถ้า…\" ไม่ใช่คำแนะนำการรักษา", st["muted"]))
+    doc.build(el)
+    return buf.getvalue()
+
+
+LESSON_SYSTEM = ("คุณเป็นเลขานุการที่ประชุม M&M ของหน่วยไตเทียม สรุป 'บทเรียน 3–5 ข้อ' ของเดือนจากรายการเหตุการณ์และบันทึกของแพทย์ที่ให้ "
+                 "ภาษาไทย เป็นข้อ ๆ สั้น ๆ แต่ละข้อระบุ (ก) รูปแบบที่เห็นซ้ำ พร้อมจำนวน (ข) สิ่งที่จะเปลี่ยนในเชิงระบบ ไม่โทษบุคคล ไม่เอ่ยชื่อใคร "
+                 "ห้ามอ้างตำรา ห้ามแต่งตัวเลข ถ้าข้อมูลน้อยให้บอกตรง ๆ")
+
+
+def monthly_lessons(conn, month, post_fn=None, model=None):
+    """month 'YYYY-MM' → AI ร่างบทเรียน (ไม่บันทึกเอง ให้แพทย์กดบันทึกจากหน้าเว็บ) → {"text", "n", "error"}"""
+    from . import ai_text
+    with conn.cursor() as cur:
+        rows = _q(cur, """SELECT kind, severity, title, status, root_cause, lesson, summary->'replay'->>'lead_min' AS lead_min, event_at
+                          FROM hd_mm_cases WHERE to_char(event_at, 'YYYY-MM') = %s ORDER BY event_at""", (month,))
+    if not rows:
+        return {"text": None, "n": 0, "error": "no_cases"}
+    lines = []
+    for kind, sev, title, status, rc, lesson, lead, when in rows:
+        lines.append(f"- {str(when)[:10]} | {KIND_TH.get(kind, kind)} | {sev} | {title} | Twin ล่วงหน้า {lead or '-'} นาที | สถานะ {status}"
+                     + (f" | root cause: {rc}" if rc else "") + (f" | บทเรียนที่แพทย์บันทึก: {lesson}" if lesson else ""))
+    prompt = f"เดือน {month} — เหตุการณ์ {len(rows)} รายการ:\n" + "\n".join(lines) + "\n\nสรุปบทเรียนของเดือนนี้:"
+    txt, err = ai_text.ask(prompt, system=LESSON_SYSTEM, model=model, max_tokens=900, post_fn=post_fn)
+    if err or not txt:
+        return {"text": None, "n": len(rows), "error": err or "empty"}
+    return {"text": txt.strip()[:4000], "n": len(rows), "error": None}
+
+
+LESSONS_SQL = """
+CREATE TABLE IF NOT EXISTS hd_mm_monthly (
+    id SERIAL PRIMARY KEY,
+    month VARCHAR(7) UNIQUE NOT NULL,
+    lessons TEXT,
+    approved_by VARCHAR(100),
+    approved_at TIMESTAMP,
+    n_cases INTEGER,
+    created_at TIMESTAMP DEFAULT NOW()
+)"""
+
+
+def save_monthly(conn, month, text, who, n_cases=None):
+    with conn.cursor() as cur:
+        cur.execute(LESSONS_SQL)
+        cur.execute("""INSERT INTO hd_mm_monthly (month, lessons, approved_by, approved_at, n_cases) VALUES (%s,%s,%s,NOW(),%s)
+                       ON CONFLICT (month) DO UPDATE SET lessons = EXCLUDED.lessons, approved_by = EXCLUDED.approved_by, approved_at = NOW(), n_cases = EXCLUDED.n_cases""",
+                    (month, (text or "")[:6000], (who or "")[:100], n_cases))
+    conn.commit()
+    return True
+
+
+def list_monthly(conn):
+    with conn.cursor() as cur:
+        try:
+            cur.execute(LESSONS_SQL)
+        except Exception:
+            pass
+        rows = _q(cur, "SELECT month, lessons, approved_by, approved_at, n_cases FROM hd_mm_monthly ORDER BY month DESC LIMIT 12")
+    return [{"month": r[0], "lessons": r[1], "approved_by": r[2], "approved_at": _iso(r[3]), "n_cases": r[4]} for r in rows]

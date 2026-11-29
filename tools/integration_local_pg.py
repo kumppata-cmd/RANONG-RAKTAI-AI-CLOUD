@@ -155,3 +155,27 @@ cur.execute("""SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'completed'), AV
 print("bi stats:", cur.fetchone())
 conn.close()
 print("\n✅ ALL LOCAL INTEGRATION CHECKS PASSED")
+
+# ── stage 2: PDF + monthly lessons + preset ──
+conn = pgshim.connect()
+c1 = auto_mm.get_case(conn, 1)
+pdf = auto_mm.case_pdf(c1)
+assert pdf[:4] == b"%PDF" and len(pdf) > 3000, len(pdf)
+open("/tmp/pgtest/mm_case_1.pdf", "wb").write(pdf)
+print("pdf bytes:", len(pdf))
+seen = {}
+class R:
+    status_code = 200
+    text = "x"
+    def json(self):
+        return {"content": [{"type": "text", "text": "1. IDH 1 ครั้งจาก UF เกินซอง → ใช้ UF profile"}]}
+def post(b):
+    import json as _j
+    seen["body"] = _j.loads(b); return R()
+ml = auto_mm.monthly_lessons(conn, datetime.now().strftime("%Y-%m"), post_fn=post, model="m")
+print("monthly:", ml)
+assert ml["text"] and "temperature" not in seen["body"] and ml["n"] >= 5
+assert auto_mm.save_monthly(conn, datetime.now().strftime("%Y-%m"), ml["text"], "kamphon", ml["n"])
+print("monthly list:", auto_mm.list_monthly(conn)[0]["month"])
+conn.close()
+print("✔ stage 2 OK")

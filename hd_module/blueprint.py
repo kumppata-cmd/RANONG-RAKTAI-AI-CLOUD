@@ -18651,3 +18651,136 @@ def mm_page():
 @hd_web.route("/mm/<int:cid>")
 def mm_case_page(cid):
     return render_template("hd_mm_case.html", case_id=cid)
+
+
+# ── 🎬 Auto-M&M ขั้น 2: PDF + บทเรียนรายเดือน (29 พ.ย. 2569) ──────────────────────
+
+@hd_bp.route("/mm/cases/<int:cid>/pdf", methods=["GET"])
+@require_role("physician", "admin", "nurse", "auditor")
+def mm_case_pdf(cid):
+    from flask import Response
+    from . import auto_mm as _mm
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        c = _mm.get_case(conn, cid)
+        if not c:
+            return jsonify({"error": "not found"}), 404
+        if not c.get("summary"):
+            _mm.build_case(conn, cid)
+            c = _mm.get_case(conn, cid)
+        pdf = _mm.case_pdf(c)
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="auto_mm.pdf", resource_type="auto_mm", resource_id=cid, ip_address=request.remote_addr or "")
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f"inline; filename=auto-mm-{cid}.pdf"})
+
+
+@hd_bp.route("/mm/monthly", methods=["GET"])
+@require_role("physician", "admin", "nurse", "auditor")
+def mm_monthly_list():
+    from . import auto_mm as _mm
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"items": []})
+    try:
+        return jsonify({"items": _mm.list_monthly(conn)})
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/mm/monthly/draft", methods=["POST"])
+@require_role("physician", "admin")
+def mm_monthly_draft():
+    """AI ร่างบทเรียนของเดือน (ยังไม่บันทึก) body {month: 'YYYY-MM'}"""
+    from . import auto_mm as _mm
+    body = request.get_json(silent=True) or {}
+    month = (body.get("month") or "").strip()[:7]
+    if len(month) != 7:
+        return jsonify({"error": "month YYYY-MM"}), 400
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        model = (get_setting_value("ask_chart_model", "") or get_setting_value("ai_vision_model", "") or "").strip() or None
+        res = _mm.monthly_lessons(conn, month, model=model)
+    finally:
+        conn.close()
+    return jsonify(res), (200 if not res.get("error") else 502)
+
+
+@hd_bp.route("/mm/monthly", methods=["POST"])
+@require_role("physician", "admin")
+def mm_monthly_save():
+    from . import auto_mm as _mm
+    body = request.get_json(silent=True) or {}
+    month = (body.get("month") or "").strip()[:7]
+    text = (body.get("lessons") or "").strip()
+    if len(month) != 7 or not text:
+        return jsonify({"error": "month + lessons required"}), 400
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        _mm.save_monthly(conn, month, text, g.get("hd_username") or str(g.get("hd_user_id") or ""), body.get("n_cases"))
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="auto_mm.monthly", resource_type="auto_mm", resource_id=month, new_values={"len": len(text)}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True})
+
+
+# ── ⚙️ ชุดฟีเจอร์แนะนำ 29 พ.ย. 2569 — เปิด/ปิดเป็นชุดด้วยคลิกเดียว (แพทย์/แอดมิน) ──
+
+PRESET_2026_11_29 = {
+    "safe": {"label": "ชุดปลอดภัย (แนะนำเปิดก่อน)", "keys": ["lab_sync_on_event", "hb_from_hd", "ap_sync_orders", "auto_mm", "portal_link_for_patients", "shadow_clone"]},
+    "bridge": {"label": "ชุดเชื่อม LINE→HD เพิ่ม", "keys": ["line_med_change_to_hd", "auto_mm_line", "prehd_single_message", "patient_msg_budget"]},
+    "legacy_off": {"label": "ปิดข้อความ/งานซ้ำของระบบเดิม", "keys_off": ["legacy_digest_0800", "legacy_backup_0800"]},
+}
+
+
+@hd_bp.route("/settings/preset", methods=["GET"])
+@require_role("physician", "admin")
+def settings_preset_get():
+    out = {}
+    for name, p in PRESET_2026_11_29.items():
+        keys = p.get("keys", []) + p.get("keys_off", [])
+        out[name] = {"label": p["label"], "keys": keys, "current": {k: get_setting_value(k, "") for k in keys}}
+    return jsonify(out)
+
+
+@hd_bp.route("/settings/preset", methods=["POST"])
+@require_role("physician", "admin")
+def settings_preset_apply():
+    """body {preset: safe|bridge|legacy_off, action: apply|revert}"""
+    import os
+    import psycopg2
+    body = request.get_json(silent=True) or {}
+    p = PRESET_2026_11_29.get(body.get("preset") or "")
+    if not p:
+        return jsonify({"error": "unknown preset"}), 400
+    revert = (body.get("action") == "revert")
+    changes = {}
+    for k in p.get("keys", []):
+        changes[k] = "off" if revert else "on"
+    for k in p.get("keys_off", []):
+        changes[k] = "on" if revert else "off"
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        return jsonify({"error": "no db"}), 503
+    conn = psycopg2.connect(db_url, connect_timeout=5)
+    try:
+        with conn.cursor() as cur:
+            for k, v in changes.items():
+                cur.execute("""INSERT INTO hd_settings (key, value, updated_at) VALUES (%s, %s, NOW())
+                               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()""", (k, v))
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        _SETTING_CACHE.clear()
+    except Exception:
+        pass
+    log_action(user_id=g.get("hd_user_id"), action="settings.preset", resource_type="settings", resource_id=body.get("preset"),
+               new_values={"revert": revert, "changes": changes}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "changes": changes})
