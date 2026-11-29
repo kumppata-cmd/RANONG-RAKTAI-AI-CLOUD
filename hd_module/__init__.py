@@ -917,10 +917,23 @@ def _start_daily_reminder_scheduler(app):
                     except Exception as _sge:
                         logger.warning("settings guard tick: %s", _sge)
                 lab_tick += 1
+                try:  # 29 พ.ย. 2569: 📨 งบข้อความผู้ป่วย — ห่อ LINE_PUSH_FN ใน worker ที่รัน scheduler ด้วย (idempotent)
+                    from .msg_budget import ensure_wrapped as _mb_wrap
+                    _mb_wrap(app)
+                except Exception:
+                    pass
                 # 🌅 06:30: Pre-HD Check-in — ลิงก์ถาม 3 ข้อถึงคนไข้ที่มีคิวฟอกวันนี้ (WOW 21 พ.ย. 2026)
                 if now.hour == 6 and now.minute >= 30 and last_checkin_date != now.date():
                     last_checkin_date = now.date()
-                    if _claim_once(app, "prehd_checkin", now.date()):
+                    _single = False
+                    try:  # 29 พ.ย. 2569: เมื่อรวมกับข้อความ 18:00 แล้ว ไม่ส่งลิงก์เช็กอินซ้ำตอนเช้า
+                        from .blueprint import get_setting_value as _gsv_ci
+                        _single = str(_gsv_ci("prehd_single_message", "off") or "off").lower() in ("on", "true", "1", "yes")
+                    except Exception:
+                        _single = False
+                    if _single:
+                        logger.info("prehd_checkin: skipped (prehd_single_message on — link sent with 18:00 reminder)")
+                    elif _claim_once(app, "prehd_checkin", now.date()):
                         with app.app_context():
                             import os as _os_ci
                             _dbu_ci = _os_ci.environ.get("HD_DATABASE_URL", "") or _os_ci.environ.get("DATABASE_URL", "")
@@ -971,7 +984,14 @@ def _start_daily_reminder_scheduler(app):
                             registry = app.config.get("MASTER_REGISTRY")
                             if db_url and push_fn:
                                 from .pre_hd_reminder import send_pre_hd_reminders
-                                result = ops.run_guarded("pre_hd_reminder", send_pre_hd_reminders, push_fn, db_url, registry, timeout=300)
+                                _append = None
+                                try:  # 29 พ.ย. 2569: ⚙️ prehd_single_message → แนบลิงก์เช็กอินพรุ่งนี้ (06:30 จะไม่ส่งซ้ำ)
+                                    from .blueprint import get_setting_value as _gsv_pm
+                                    if str(_gsv_pm("prehd_single_message", "off") or "off").lower() in ("on", "true", "1", "yes"):
+                                        from .patient_engage import prehd_append_text as _append
+                                except Exception:
+                                    _append = None
+                                result = ops.run_guarded("pre_hd_reminder", send_pre_hd_reminders, push_fn, db_url, registry, timeout=300, append_fn=_append)
                                 logger.info("Daily pre-HD reminder: %s", result)
                             # ว้าว รอบ 2 #3: tomorrow's bed plan → nurse group
                             from .blueprint import push_tomorrow_schedule

@@ -505,3 +505,18 @@ def push_family_summaries(app_config, db_url, session_id):
     except Exception as e:
         logger.warning("push_family_summaries: %s", e)
         return {"error": str(e)[:80]}
+
+
+def checkin_link_for_day(hn, day):
+    """29 พ.ย. 2569: ลิงก์เช็กอินสำหรับวันที่กำหนด (ใช้แนบท้ายข้อความเตือน 18:00 — token ใช้ได้เมื่อถึงวันนั้น)"""
+    day_str = day.strftime("%Y%m%d") if hasattr(day, "strftime") else str(day).replace("-", "")[:8]
+    return f"{_base_url()}/hd/checkin/{make_token('checkin', str(hn), day_str)}"
+
+
+def prehd_append_text(p, tomorrow):
+    """ข้อความต่อท้ายเตือนฟอก 18:00 เมื่อเปิด ⚙️ prehd_single_message"""
+    hn = p.get("hn") if isinstance(p, dict) else getattr(p, "hn", "")
+    if not hn:
+        return ""
+    return ("📝 พรุ่งนี้เช้าก่อนออกจากบ้าน กดตอบ 3 ข้อ (อาการ/น้ำหนัก/ยา) ที่ลิงก์นี้ — ใช้เวลา 30 วินาที:\n"
+            + checkin_link_for_day(hn, tomorrow) + "?openExternalBrowser=1\n(ลิงก์เปิดได้ตั้งแต่เที่ยงคืน)")

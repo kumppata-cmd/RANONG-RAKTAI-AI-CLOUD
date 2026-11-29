@@ -83,7 +83,7 @@ def format_reminder_message(patient, tomorrow_date):
     )
 
 
-def send_pre_hd_reminders(push_fn, db_url, master_registry=None):
+def send_pre_hd_reminders(push_fn, db_url, master_registry=None, append_fn=None):
     """Send LINE reminders to all patients scheduled tomorrow.
 
     Args:
@@ -121,6 +121,14 @@ def send_pre_hd_reminders(push_fn, db_url, master_registry=None):
             continue
 
         msg = format_reminder_message(p, tomorrow)
+        # 29 พ.ย. 2569 (แพ็ก 4.1c): ⚙️ prehd_single_message → แนบลิงก์เช็กอินของพรุ่งนี้ในข้อความเดียว (06:30 ไม่ส่งซ้ำ)
+        if append_fn:
+            try:
+                extra = append_fn(p, tomorrow)
+                if extra:
+                    msg = msg + "\n\n" + extra
+            except Exception as _ae:  # noqa: BLE001
+                logger.info("pre_hd append skipped: %s", _ae)
         try:
             push_fn(line_id, msg)
             sent += 1

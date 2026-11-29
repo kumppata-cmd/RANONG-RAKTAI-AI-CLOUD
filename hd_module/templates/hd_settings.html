@@ -252,6 +252,41 @@
   </div>
 </div>
 
+<!-- 29 พ.ย. 2569 (แพ็ก 4.1c): 📨 งบข้อความผู้ป่วย · 🗓 เวรแพทย์รับ 1:1 · รวมเตือนฟอก -->
+<div class="card setting-card">
+  <div class="card-header"><span>📨 งบข้อความอัตโนมัติถึงผู้ป่วยต่อวัน</span><button class="btn btn-primary save-btn" onclick="saveSetting('patient_msg_budget')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_patient_msg_budget"><option value="off">ปิด — ส่งทุกข้อความตามเดิม</option><option value="on">เปิด — ผู้ป่วย/ญาติ 1 คน ได้ข้อความอัตโนมัติไม่เกินงบต่อวัน (ข้อความด่วน 🚨/วิกฤต/ยกเลิกนัด ไม่ถูกกัน)</option></select>
+    <div class="setting-desc">นับทุกข้อความที่ HD ส่งถึงผู้ป่วย (เตือนฟอก · เช็กอิน · ผลเลือด · สรุป · ลิงก์) เกินงบ = ไม่ส่งและบันทึกว่าอะไรถูกกัน · เจ้าหน้าที่/กลุ่มไม่ถูกจำกัด · เก็บเฉพาะ hash ไม่เก็บ LINE id · ดูวันนี้ที่ <code>/hd/api/v1/patients/push-budget/today</code></div>
+    <div class="setting-status" id="status_patient_msg_budget"></div>
+  </div>
+  <div class="form-group"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">
+    <div><div style="font-size:.74rem;color:var(--fg-muted)">งบต่อวัน (ข้อความ)</div><div style="display:flex;gap:4px"><input type="number" class="form-control" id="setting_patient_msg_budget_max" placeholder="3" min="1" max="10"><button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('patient_msg_budget_max')">💾</button></div><div class="setting-status" id="status_patient_msg_budget_max"></div></div>
+    <div><div style="font-size:.74rem;color:var(--fg-muted)">LINE id ที่ยกเว้น (คั่นด้วย ,)</div><div style="display:flex;gap:4px"><input type="text" class="form-control" id="setting_patient_msg_budget_exempt" placeholder="Uxxxx,Uyyyy"><button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('patient_msg_budget_exempt')">💾</button></div><div class="setting-status" id="status_patient_msg_budget_exempt"></div></div>
+  </div></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_prehd_single_message"><option value="off">เตือนฟอก 18:00 และลิงก์เช็กอิน 06:30 แยกกัน (เดิม)</option><option value="on">รวมเป็นฉบับเดียว 18:00: เตือนฟอกพรุ่งนี้ + ลิงก์ตอบ 3 ข้อ (ใช้ได้ตั้งแต่เที่ยงคืน) · 06:30 ไม่ส่งซ้ำ</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center"><div class="setting-desc">ลดข้อความผู้ป่วยวันฟอกลง 1 ฉบับ</div><button class="btn btn-primary" style="padding:4px 10px" onclick="saveSetting('prehd_single_message')">💾</button></div>
+    <div class="setting-status" id="status_prehd_single_message"></div>
+  </div>
+</div>
+
+<div class="card setting-card">
+  <div class="card-header"><span>🗓 เวรแพทย์รับข้อความ 1:1 (ข้อเสนอ Autopilot · หมอเงา · ยืนยันใบแล็บ/ใบยา · Black Box)</span><button class="btn btn-primary save-btn" onclick="saveSetting('physician_roster_on')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_physician_roster_on"><option value="off">ปิด — ส่งถึง physician_line_id ค่าเดียว (เดิม)</option><option value="on">เปิด — ส่งถึงแพทย์เวรของวันนั้นตามตารางด้านล่าง (ไม่มีเวรวันนั้น → physician_line_id เดิม)</option></select>
+    <div class="setting-desc">มีผลกับทุกจุดที่ส่ง "แพทย์ 1:1" ทันที (20 จุด) · <b>ไม่</b>เปลี่ยน alert_recipients (แจ้งเตือนวิกฤตยังถึงทุกคน) · ดู LINE id ของแต่ละคนด้วยคำสั่ง <code>myid</code> ในแชท OA</div>
+    <div class="setting-status" id="status_physician_roster_on"></div>
+  </div>
+  <div class="form-group">
+    <div style="font-size:.74rem;color:var(--fg-muted)">ตารางเวร — เช่น <code>mon=Uaaa, tue=Ubbb, wed=Uaaa, thu=Ubbb, fri=Uaaa, sat=Ubbb, default=Uaaa</code> หรือชื่อวันไทย <code>จ=… อ=… พ=… พฤ=… ศ=… ส=… อา=…</code> · วันที่เจาะจง <code>2026-12-05=Ubbb</code> ชนะทุกอย่าง</div>
+    <textarea class="form-control" id="setting_physician_roster" rows="3" placeholder="mon=U..., tue=U..., default=U..."></textarea>
+    <div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-primary" style="padding:4px 10px" onclick="saveSetting('physician_roster')">💾 บันทึกตาราง</button><button class="btn btn-secondary" style="padding:4px 10px" onclick="rosterPreview()">👁 ดูว่าสัปดาห์นี้ใครรับ</button></div>
+    <div class="setting-status" id="status_physician_roster"></div>
+    <div id="rosterPreviewOut" style="font-size:.8rem;margin-top:6px;white-space:pre-wrap"></div>
+  </div>
+</div>
+
 <!-- 29 พ.ย. 2569 (แพ็ก 4.1b): 🌉 สะพาน Autopilot → รายการยา -->
 <div class="card setting-card">
   <div class="card-header"><span>🌉 อนุมัติ Autopilot แล้วอัปเดต "รายการยาปัจจุบัน" ให้ด้วย</span><button class="btn btn-primary save-btn" onclick="saveSetting('ap_sync_orders')">💾 บันทึก</button></div>
@@ -656,6 +691,14 @@
 {% endblock %}
 
 {% block extra_js %}
+<script>
+async function rosterPreview(){
+  const out = document.getElementById('rosterPreviewOut'); out.textContent = '⏳';
+  try{ const r = await hdFetch('/hd/api/v1/physician-roster/preview'); const d = await r.json();
+    out.textContent = (d.enabled ? 'สวิตช์เปิด' : 'สวิตช์ปิด (ยังใช้ physician_line_id เดิม)') + ' · วันนี้รับ: ' + (d.today || ('ไม่มีในตาราง → ' + (d.fallback||'-'))) + '\n' + d.week.map(w => w.day + ' ' + w.date + ' → ' + (w.line_id || '-')).join('\n') + (d.errors && d.errors.length ? '\n⚠️ อ่านไม่ออก: ' + d.errors.join(' | ') : '');
+  }catch(e){ out.textContent = 'ดูไม่ได้: ' + e.message; }
+}
+</script>
 <script>
 async function loadBackupStatus(){
   const el = document.getElementById('backupStatus'); if(!el) return;

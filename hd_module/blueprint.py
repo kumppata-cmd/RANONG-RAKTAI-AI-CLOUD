@@ -12614,6 +12614,9 @@ def update_settings():
         "bruit_check",                                               # 28 พ.ย. 2569: 🩺 ฟังเสียงเส้นฟอก
         "shadow_clone", "shadow_clone_min_cases", "shadow_clone_gate", "shadow_clone_physician",   # 29 พ.ย. 2569: 🪞 เงาสอง
         "ap_sync_orders",                                            # 29 พ.ย. 2569: 🌉 Autopilot → รายการยา
+        "patient_msg_budget", "patient_msg_budget_max", "patient_msg_budget_exempt",   # 29 พ.ย. 2569: 📨 งบข้อความผู้ป่วย
+        "physician_roster_on", "physician_roster",                  # 29 พ.ย. 2569: 🗓 เวรแพทย์รับ 1:1
+        "prehd_single_message",                                      # 29 พ.ย. 2569: รวมเตือนฟอก 18:00 + เช็กอิน 06:30
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
@@ -12661,7 +12664,23 @@ def update_settings():
 
 
 def get_setting_value(key, default=""):
-    """Helper: get a setting from DB, fallback to ENV, then default."""
+    """Helper: get a setting from DB, fallback to ENV, then default.
+    29 พ.ย. 2569 (แพ็ก 4.1c): key == "physician_line_id" + ⚙️ physician_roster_on → คืน LINE id ของแพทย์เวรวันนี้
+    (physician_roster) แทน — ทุกจุดที่ส่ง 1:1 ถึงแพทย์ได้ผลทันทีโดยไม่แก้ทีละจุด · ปิดสวิตช์/ไม่มีเวรวันนี้ = ค่าเดิม"""
+    if key == "physician_line_id":
+        try:
+            if str(_get_setting_raw("physician_roster_on", "off") or "off").strip().lower() in ("on", "true", "1", "yes"):
+                from . import physician_roster as _pr
+                who = _pr.on_duty(_get_setting_raw("physician_roster", ""))
+                if who:
+                    return who
+        except Exception:
+            pass
+    return _get_setting_raw(key, default)
+
+
+def _get_setting_raw(key, default=""):
+    """ค่าดิบจาก DB → ENV → default (ไม่ผ่านตารางเวร)"""
     import os
     env_map = {
         "alert_recipients": "HD_ALERT_RECIPIENTS",
@@ -18477,3 +18496,40 @@ def clone_patient(hn):
 @hd_web.route("/clone")
 def clone_page():
     return render_template("hd_clone.html")
+
+
+# ── 📨 งบข้อความผู้ป่วย + 🗓 เวรแพทย์ (29 พ.ย. 2569, แพ็ก 4.1c) ───────────────────────
+
+@hd_bp.before_app_request
+def _hd_msg_budget_wrap():
+    """ห่อ LINE_PUSH_FN แบบ idempotent ในทุก worker (server ตั้งค่า fn หลัง register_hd_module จึงห่อตอน request แรก)"""
+    try:
+        from flask import current_app as _ca
+        from . import msg_budget as _mb
+        _mb.ensure_wrapped(_ca)
+    except Exception:
+        pass
+
+
+@hd_bp.route("/patients/push-budget/today", methods=["GET"])
+@require_role("physician", "admin", "nurse")
+def push_budget_today():
+    from . import msg_budget as _mb
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        return jsonify(_mb.today_summary(conn))
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/physician-roster/preview", methods=["GET"])
+@require_role("physician", "admin")
+def physician_roster_preview():
+    from . import physician_roster as _pr
+    raw = _get_setting_raw("physician_roster", "")
+    d = _pr.describe(raw)
+    d["enabled"] = str(_get_setting_raw("physician_roster_on", "off") or "off").lower() in ("on", "true", "1", "yes")
+    d["fallback"] = _get_setting_raw("physician_line_id", "")
+    return jsonify(d)
