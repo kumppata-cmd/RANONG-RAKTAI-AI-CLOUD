@@ -427,7 +427,7 @@ def run_cycle(conn, push_fn=None, physician_ids=None, base_url="", since_days=3,
 
 # ───────────────────────── 4) อ่าน / กระดาน / ทบทวน ─────────────────────────
 
-def list_cases(conn, status=None, kind=None, days=60, limit=200):
+def list_cases(conn, status=None, kind=None, days=60, limit=200, hn=None):
     sql = """SELECT c.id, c.ref, c.kind, c.severity, c.hn, m.patient_name, c.session_id, c.event_at, c.title, c.status, c.reviewed_by, c.reviewed_at,
                     c.line_sent, (c.summary->'replay'->>'lead_min') AS lead_min, jsonb_array_length(COALESCE(c.summary->'counterfactuals','[]'::jsonb)) AS n_cf
              FROM hd_mm_cases c LEFT JOIN hd_patient_mapping m ON m.id = c.patient_id WHERE c.event_at >= NOW() - (%s || ' days')::interval"""
@@ -438,6 +438,9 @@ def list_cases(conn, status=None, kind=None, days=60, limit=200):
     if kind:
         sql += " AND c.kind = %s"
         params.append(kind)
+    if hn:
+        sql += " AND c.hn = %s"
+        params.append(hn)
     sql += " ORDER BY c.event_at DESC LIMIT %s"
     params.append(limit)
     with conn.cursor() as cur:

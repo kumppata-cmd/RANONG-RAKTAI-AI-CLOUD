@@ -18577,7 +18577,7 @@ def mm_cases():
     try:
         _mm.ensure_tables(conn)
         return jsonify({"enabled": _mm.is_enabled(), "cases": _mm.list_cases(conn, status=request.args.get("status") or None, kind=request.args.get("kind") or None,
-                                                                              days=int(request.args.get("days", 60) or 60)), "board": _mm.board(conn)})
+                                                                              days=int(request.args.get("days", 60) or 60), hn=request.args.get("hn") or None), "board": _mm.board(conn)})
     finally:
         conn.close()
 

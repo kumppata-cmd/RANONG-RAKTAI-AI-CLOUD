@@ -58,13 +58,15 @@
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let DATA = null, KIND = '', STATUS = '';
+const HN = new URLSearchParams(location.search).get('hn') || '';
 const fmt = iso => iso ? new Date(iso).toLocaleString('th-TH',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '-';
 
 async function mmLoad(){
   try{
-    const r = await hdFetch('/hd/api/v1/mm/cases?days=90');
+    const r = await hdFetch('/hd/api/v1/mm/cases?days=' + (HN ? 365 : 90) + (HN ? '&hn=' + encodeURIComponent(HN) : ''));
     DATA = await r.json();
-    document.getElementById('mmSwitch').innerHTML = DATA.enabled ? '<span class="tag reviewed">สวิตช์เปิด — จับทุก 5 นาทีหลังปิดรอบ</span>' : '<span class="tag">สวิตช์ปิด — กดสแกนเองได้ หรือเปิดที่ <a href="/hd/settings">⚙️ auto_mm</a></span>';
+    if(HN) document.getElementById('mmSwitch').innerHTML += ` <span class="tag">กรองเฉพาะ HN ${esc(HN)} · <a href="/hd/mm">ดูทั้งหมด</a></span>`;
+    document.getElementById('mmSwitch').innerHTML += DATA.enabled ? '<span class="tag reviewed">สวิตช์เปิด — จับทุก 5 นาทีหลังปิดรอบ</span>' : '<span class="tag">สวิตช์ปิด — กดสแกนเองได้ หรือเปิดที่ <a href="/hd/settings">⚙️ auto_mm</a></span>';
     renderBoard(); renderList();
   }catch(e){ document.getElementById('mmList').innerHTML = '<div class="mm-empty">โหลดไม่ได้: '+esc(e.message)+'</div>'; }
 }
