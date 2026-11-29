@@ -1,0 +1,155 @@
+{% extends "hd_base.html" %}
+{% block title %}🎬 M&M เคส #{{ case_id }}{% endblock %}
+{% block nav_mm %}active{% endblock %}
+{% block page_title %}🎬 รายงาน M&M อัตโนมัติ — เคส #{{ case_id }}{% endblock %}
+{% block content %}
+<style>
+  .c-head{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+  .c-title{font-size:1.15rem;font-weight:800}
+  .c-sub{font-size:.8rem;color:var(--fg-muted)}
+  .sec{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:12px 14px;margin-top:10px}
+  .sec h3{margin:0 0 8px;font-size:.95rem}
+  .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;font-size:.84rem}
+  .kv b{display:block;font-size:1.05rem}
+  .cf{border-left:4px solid #1e3a8a;padding:8px 10px;margin:6px 0;background:var(--bg);border-radius:6px;font-size:.88rem}
+  .cf .what{font-weight:700}.cf .basis{font-size:.72rem;color:var(--fg-muted)}
+  .tl{font-size:.82rem;max-height:360px;overflow:auto;border-top:1px dashed var(--border)}
+  .tl div{padding:3px 0;border-bottom:1px solid var(--border);display:flex;gap:8px}
+  .tl .t{font-family:monospace;color:var(--fg-muted);width:48px;flex:none}
+  .tl .k{width:22px;flex:none;text-align:center}
+  .tl .alert{color:#b91c1c}.tl .uf{color:#0e7490}.tl .vital.low{color:#b91c1c;font-weight:700}
+  .chartbox{position:relative;height:190px}
+  .pill{font-size:.72rem;border-radius:999px;padding:1px 8px;border:1px solid var(--border);margin-left:4px}
+  .pill.hi{border-color:#b91c1c;color:#b91c1c}.pill.ok{border-color:#1a7f37;color:#1a7f37}
+  textarea.form-control{min-height:70px}
+  .note{font-size:.76rem;color:var(--fg-muted)}
+</style>
+<div class="sec" id="head"><div class="c-sub">⏳ กำลังโหลดเคส…</div></div>
+<div class="sec" id="replaySec" style="display:none">
+  <h3>🔮 IDH Replay — ย้อนรันคะแนน Kidney Twin บนข้อมูลจริงของรอบนี้ <span id="replayPill"></span></h3>
+  <div class="kv" id="replayKv"></div>
+  <div style="margin-top:8px"><div class="note">ความดันซิสโตลิก (mmHg) — จุดแดง = เกณฑ์ IDH (SBP &lt; 90 หรือตก ≥ 30 จากค่าแรก)</div><div class="chartbox"><canvas id="chSbp"></canvas></div></div>
+  <div style="margin-top:8px"><div class="note">คะแนนเสี่ยง Kidney Twin (0–100) — เส้นประ = เกณฑ์เตือน</div><div class="chartbox"><canvas id="chScore"></canvas></div></div>
+  <div class="note" id="replayFactors" style="margin-top:6px"></div>
+</div>
+<div class="sec" id="cfSec" style="display:none"><h3>🧭 "ถ้า…" — ทางเลือกที่ระบบประมาณได้จากข้อมูลของผู้ป่วยเอง (ไม่ใช่คำสั่ง)</h3><div id="cfList"></div></div>
+<div class="sec" id="factsSec" style="display:none"><h3>📋 ข้อเท็จจริงของรอบ (Black Box)</h3><ul id="facts" style="margin:0;padding-left:18px;font-size:.86rem"></ul><div id="missing" class="note"></div><div id="hyp" style="font-size:.84rem;margin-top:6px"></div></div>
+<div class="sec" id="tlSec" style="display:none"><h3>⏱ ไทม์ไลน์ <span class="note">(เฉพาะเหตุการณ์สำคัญ · เวลาไทย)</span></h3><div class="tl" id="tl"></div></div>
+<div class="sec" id="ctxSec" style="display:none"><h3>🔭 สัญญาณ 30 วันก่อนเกิดเหตุ</h3><div id="ctx" style="font-size:.84rem"></div></div>
+<div class="sec" id="reviewSec" style="display:none">
+  <h3>✍️ บันทึกของแพทย์ (เก็บถาวร · ไม่ระบุชื่อบุคคลในทีม)</h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+    <div><div class="note">สาเหตุราก (root cause)</div><textarea class="form-control" id="rootCause"></textarea></div>
+    <div><div class="note">บทเรียน / สิ่งที่จะเปลี่ยน</div><textarea class="form-control" id="lesson"></textarea></div>
+  </div>
+  <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+    <button class="btn btn-secondary" onclick="saveReview('agenda')">📌 เพิ่มเป็นวาระ M&amp;M เดือนนี้</button>
+    <button class="btn btn-primary" onclick="saveReview('reviewed')">✅ ทบทวนแล้ว</button>
+    <button class="btn btn-secondary" onclick="saveReview('dismissed')">ไม่เข้าเกณฑ์</button>
+    <button class="btn btn-secondary" onclick="rebuild()">🔁 ประกอบรายงานใหม่</button>
+    <span id="reviewOut" class="note" style="align-self:center"></span>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+const CID = {{ case_id }};
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = iso => iso ? new Date(iso).toLocaleString('th-TH',{day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-';
+let C = null, charts = [];
+
+async function load(){
+  const r = await hdFetch('/hd/api/v1/mm/cases/'+CID);
+  C = await r.json();
+  if(C.error){ document.getElementById('head').innerHTML = '<div class="c-sub">'+esc(C.error)+'</div>'; return; }
+  const S = C.summary || {};
+  document.getElementById('head').innerHTML = `<div class="c-head"><div style="font-size:1.8rem">${C.icon}</div><div style="flex:1">
+    <div class="c-title">${esc(C.kind_th)} — ${esc(C.name||'')} <span class="c-sub">HN ${esc(C.hn)}</span> <span class="pill ${C.severity==='high'?'hi':''}">${C.severity==='high'?'รุนแรง':'ปานกลาง'}</span> <span class="pill">${esc(C.status)}</span></div>
+    <div class="c-sub">${esc(C.title)} · เหตุการณ์ ${fmt(C.event_at)} · ตรวจพบอัตโนมัติ ${fmt(C.detected_at)}${C.session_id?` · <a href="/hd/blackbox/${C.session_id}">📼 Black Box</a> · <a href="/hd/session/${C.session_id}">รอบฟอก</a>`:''} · <a href="/hd/patient/${esc(C.hn)}">หน้าผู้ป่วย</a> · <a href="/hd/patient/${esc(C.hn)}/time-machine">⏳ Time Machine</a></div>
+  </div></div>`;
+  renderReplay(S.replay, S.twin_live, S.fingerprint);
+  renderCf(S.counterfactuals);
+  renderFacts(S.blackbox);
+  renderTl(S.blackbox);
+  renderCtx(S.context);
+  document.getElementById('reviewSec').style.display = '';
+  document.getElementById('rootCause').value = C.root_cause || '';
+  document.getElementById('lesson').value = C.lesson || '';
+}
+
+function renderReplay(rp, tw, fp){
+  if(!rp || !(rp.points||[]).length) return;
+  document.getElementById('replaySec').style.display = '';
+  const lead = rp.lead_min;
+  document.getElementById('replayPill').innerHTML = lead!=null ? `<span class="pill ok">เตือนได้ก่อน ${lead} นาที</span>` : (rp.idh_min!=null ? '<span class="pill hi">ทายไม่ได้จากปัจจัยที่มี</span>' : '');
+  const kv = [
+    ['นาทีที่เกิด IDH', rp.idh_min!=null ? rp.idh_min : '-'],
+    ['นาทีแรกที่คะแนน ≥ '+rp.high_threshold, rp.first_high_min!=null ? rp.first_high_min : 'ไม่ถึง'],
+    ['SBP แรก → ต่ำสุด', (rp.first_sbp||'-')+' → '+(rp.min_sbp||'-')],
+    ['Twin จริงตอนนั้น', tw ? (tw.alerted_min!=null ? `เตือนนาที ${tw.alerted_min} (คะแนน ${tw.alert_score})` : `ไม่ได้เตือน (สูงสุด ${tw.peak_score||0})`) : 'ไม่ได้เปิดใช้'],
+    ['ซองปลอดภัย UF', fp && fp.enough ? `${fp.safe_uf_ml} mL (จุดหัก ${fp.uf_break_ml||'-'})` : 'ข้อมูลยังไม่พอ'],
+    ['UF เกินซองที่นาที', rp.envelope_breach_min!=null ? rp.envelope_breach_min : '-'],
+  ];
+  document.getElementById('replayKv').innerHTML = kv.map(([k,v])=>`<div>${esc(k)}<b>${esc(v)}</b></div>`).join('');
+  document.getElementById('replayFactors').textContent = (rp.factors_at_high||[]).length ? 'ปัจจัย ณ จุดเตือน: ' + rp.factors_at_high.join(' · ') : '';
+  const xs = rp.points.map(p=>p.min);
+  const mk = (id, data, color, yMin, yMax, thr, marks) => {
+    const ds = [{label:'', data, borderColor:color, backgroundColor:color, borderWidth:2, pointRadius: p => marks && marks(p.dataIndex) ? 5 : 2, pointBackgroundColor: p => marks && marks(p.dataIndex) ? '#b91c1c' : color, tension:.2}];
+    if(thr!=null) ds.push({label:'เกณฑ์', data: xs.map(()=>thr), borderColor:'#9ca3af', borderDash:[5,5], borderWidth:1, pointRadius:0});
+    charts.push(new Chart(document.getElementById(id), {type:'line', data:{labels: xs, datasets: ds},
+      options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:{callbacks:{title: i => 'นาทีที่ '+i[0].label}}},
+               scales:{x:{title:{display:true,text:'นาทีของรอบ'}, grid:{display:false}}, y:{min:yMin, max:yMax, grid:{color:'rgba(128,128,128,.15)'}}}}}));
+  };
+  mk('chSbp', rp.points.map(p=>p.sbp), '#1e3a8a', 60, null, 90, i => rp.points[i].sbp < 90 || (rp.first_sbp && rp.first_sbp - rp.points[i].sbp >= 30));
+  mk('chScore', rp.points.map(p=>p.score), '#b45309', 0, 100, rp.high_threshold, i => rp.first_high_min!=null && rp.points[i].min === rp.first_high_min);
+}
+function renderCf(cfs){
+  if(!cfs || !cfs.length) return;
+  document.getElementById('cfSec').style.display = '';
+  document.getElementById('cfList').innerHTML = cfs.map(c=>`<div class="cf"><div class="what">ถ้า… ${esc(c.what)}</div><div>${esc(c.text)}</div><div class="basis">ที่มา: ${esc(c.basis)} · การประมาณจากข้อมูลในระบบ ไม่ใช่คำแนะนำการรักษา</div></div>`).join('');
+}
+function renderFacts(bb){
+  if(!bb) return;
+  document.getElementById('factsSec').style.display = '';
+  document.getElementById('facts').innerHTML = (bb.facts||[]).map(f=>'<li>'+esc(f)+'</li>').join('');
+  document.getElementById('missing').textContent = (bb.missing||[]).length ? 'ข้อมูลที่ขาด: ' + bb.missing.join(' · ') : '';
+  document.getElementById('hyp').innerHTML = (bb.hypotheses||[]).length ? '<b>สมมติฐานจากกติกา Black Box:</b><br>' + bb.hypotheses.map(esc).join('<br>') : '';
+}
+function renderTl(bb){
+  if(!bb || !(bb.events||[]).length) return;
+  document.getElementById('tlSec').style.display = '';
+  const ico = {start:'▶', vital:'💓', uf:'💧', alert:'🚨', ack:'✅', med:'💊', order:'📝', machine:'🔧', machine_obs:'🔧', incident:'⚠️', end:'⏹', release:'🛏', line:'📱'};
+  document.getElementById('tl').innerHTML = bb.events.map(e => {
+    const low = e.kind==='vital' && e.data && e.data.sbp!=null && e.data.sbp < 90;
+    return `<div class="${e.kind}${low?' low':''}"><span class="t">${esc(e.t)}</span><span class="k">${ico[e.kind]||'•'}</span><span>${esc(e.text)}</span></div>`;
+  }).join('');
+}
+function renderCtx(ctx){
+  if(!ctx) return;
+  document.getElementById('ctxSec').style.display = '';
+  let h = '';
+  if((ctx.shadow||[]).length) h += '<b>🕵️ หมอเงา:</b><br>' + ctx.shadow.map(s=>`• ${esc((s.at||'').slice(0,10))} [${esc(s.severity)}] ${esc(s.text)} (${esc(s.status)})`).join('<br>') + '<br>';
+  if((ctx.proposals||[]).length) h += '<b>🤖 ข้อเสนอ Autopilot:</b><br>' + ctx.proposals.map(p=>`• ${esc((p.created||'').slice(0,10))} ${esc(p.kind)} ${esc(p.action)} ${esc(p.proposed||'')} → <b>${esc(p.status)}</b>${p.note?' ('+esc(p.note)+')':''}`).join('<br>') + '<br>';
+  if((ctx.clone||[]).length) h += '<b>🪞 เงาสอง:</b><br>' + ctx.clone.map(c=>`• ${esc(c.domain)} คาด ${esc(c.predicted)} → จริง ${esc(c.actual||'รอ')} ${c.matched===false?'❌':(c.matched?'✅':'')}`).join('<br>') + '<br>';
+  if((ctx.labs||[]).length) h += '<b>🔬 แล็บล่าสุด:</b> ' + ctx.labs.map(l=>`${esc((l.date||'').slice(0,10))}: Hb ${l.hb??'-'} K ${l.k??'-'} Alb ${l.albumin??'-'} P ${l.phos??'-'}`).join(' · ') + '<br>';
+  if((ctx.meds||[]).length) h += '<b>💊 ยาปัจจุบัน:</b> ' + ctx.meds.map(m=>esc(m.drug)+(m.dose?' '+esc(m.dose):'')).join(', ');
+  document.getElementById('ctx').innerHTML = h || '<span class="note">ไม่มีสัญญาณบันทึกไว้ใน 30 วันก่อน</span>';
+}
+async function saveReview(status){
+  const out = document.getElementById('reviewOut'); out.textContent = '⏳';
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/cases/'+CID+'/review', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({status, root_cause: document.getElementById('rootCause').value, lesson: document.getElementById('lesson').value})});
+    const j = await r.json(); out.textContent = j.ok ? '✅ บันทึกแล้ว' : 'ไม่สำเร็จ';
+    if(j.ok) load();
+  }catch(e){ out.textContent = 'ไม่สำเร็จ: '+e.message; }
+}
+async function rebuild(){
+  const out = document.getElementById('reviewOut'); out.textContent = '⏳ ประกอบใหม่…';
+  try{ await hdFetch('/hd/api/v1/mm/cases/'+CID+'/rebuild', {method:'POST'}); charts.forEach(c=>c.destroy()); charts=[]; await load(); out.textContent='✅'; }
+  catch(e){ out.textContent = 'ไม่สำเร็จ: '+e.message; }
+}
+load();
+</script>
+{% endblock %}

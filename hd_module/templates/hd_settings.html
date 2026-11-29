@@ -252,6 +252,21 @@
   </div>
 </div>
 
+<!-- 29 พ.ย. 2569: 🎬 Auto-M&M (ฟีเจอร์ประกวด ขั้น 1) -->
+<div class="card setting-card">
+  <div class="card-header"><span>🎬 Auto-M&M — ทบทวนเหตุการณ์ที่เขียนรายงานเอง</span><button class="btn btn-primary save-btn" onclick="saveSetting('auto_mm')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_auto_mm"><option value="off">ปิด — สแกนเองได้ที่หน้า /hd/mm</option><option value="on">เปิด — ทุก 5 นาที: จับ IDH/วิกฤต/หยุดก่อนกำหนด/เส้นฟอก/Hb ตก/K สูง/ขาดฟอก จากรอบที่เพิ่งปิด → ประกอบรายงาน M&amp;M อัตโนมัติ</option></select>
+    <div class="setting-desc">รายงาน = Black Box ไทม์ไลน์ + IDH Replay (Kidney Twin ควรเตือนก่อนกี่นาที) + ซองปลอดภัย Fingerprint + "ถ้า…" 3 แบบ + สัญญาณหมอเงา/Autopilot/เงาสอง 30 วัน · <b>วิเคราะห์ย้อนหลังเท่านั้น ไม่สั่งอะไร ไม่ระบุชื่อบุคคล</b> · วัตถุดิบดีที่สุดเมื่อเปิด idh_twin + blackbox</div>
+    <div class="setting-status" id="status_auto_mm"></div>
+  </div>
+  <div class="form-group">
+    <select class="form-control" id="setting_auto_mm_line"><option value="off">ไม่ส่ง LINE</option><option value="on">ส่งสรุป 2 บรรทัด + ลิงก์ ถึงแพทย์ 1:1 เมื่อมีเคสใหม่ (เคสละครั้ง · ไม่ส่งกลุ่ม/ผู้ป่วย)</option></select>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ผู้รับ = alert_recipients / physician_line_id (ตามเวรแพทย์ถ้าเปิด)</div><button class="btn btn-primary" style="padding:4px 10px" onclick="saveSetting('auto_mm_line')">💾</button></div>
+    <div class="setting-status" id="status_auto_mm_line"></div>
+  </div>
+</div>
+
 <!-- 29 พ.ย. 2569 (แพ็ก 4.2): 🔗 hook LINE OA ↔ HD A–E -->
 <div class="card setting-card">
   <div class="card-header"><span>🔗 เชื่อม LINE OA ↔ HD ให้ครบสองทาง (hook A–E · อนุมัติ 29 พ.ย.)</span></div>

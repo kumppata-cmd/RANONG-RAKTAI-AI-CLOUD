@@ -12619,6 +12619,7 @@ def update_settings():
         "prehd_single_message",                                      # 29 พ.ย. 2569: รวมเตือนฟอก 18:00 + เช็กอิน 06:30
         "lab_sync_on_event", "hb_from_hd", "line_med_change_to_hd", "legacy_digest_0800", "legacy_backup_0800",
         "portal_link_for_patients",                                  # 29 พ.ย. 2569: 🔗 hook LINE↔HD A–E
+        "auto_mm", "auto_mm_line",                                   # 29 พ.ย. 2569: 🎬 Auto-M&M
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
@@ -18535,3 +18536,117 @@ def physician_roster_preview():
     d["enabled"] = str(_get_setting_raw("physician_roster_on", "off") or "off").lower() in ("on", "true", "1", "yes")
     d["fallback"] = _get_setting_raw("physician_line_id", "")
     return jsonify(d)
+
+
+# ── 🎬 Auto-M&M (29 พ.ย. 2569, ฟีเจอร์ประกวด — ขั้น 1) ─────────────────────────────
+
+def run_auto_mm(trigger="manual", since_days=3, force_line=None):
+    from flask import current_app
+    from . import auto_mm as _mm
+    conn = _w3_db()
+    if conn is None:
+        return {"error": "no database"}
+    try:
+        line_on = (str(get_setting_value(_mm.LINE_KEY, "off") or "off").lower() in ("on", "true", "1", "yes")) if force_line is None else bool(force_line)
+        res = _mm.run_cycle(conn, push_fn=current_app.config.get("LINE_PUSH_FN"), physician_ids=_w3_physician_ids(), base_url=_w3_base_url(),
+                            since_days=since_days, line_enabled=line_on)
+    finally:
+        conn.close()
+    try:
+        log_action(user_id=None, action="auto_mm.run", resource_type="auto_mm", new_values={"trigger": trigger, "built": res.get("built"), "line_sent": res.get("line_sent")}, ip_address="")
+    except Exception:
+        pass
+    return res
+
+
+def auto_mm_scheduled():
+    from . import auto_mm as _mm
+    if not _mm.is_enabled():
+        return {"skipped": "off"}
+    return run_auto_mm(trigger="scheduled", since_days=2)
+
+
+@hd_bp.route("/mm/cases", methods=["GET"])
+@require_role("physician", "admin", "nurse", "auditor")
+def mm_cases():
+    from . import auto_mm as _mm
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"cases": []})
+    try:
+        _mm.ensure_tables(conn)
+        return jsonify({"enabled": _mm.is_enabled(), "cases": _mm.list_cases(conn, status=request.args.get("status") or None, kind=request.args.get("kind") or None,
+                                                                              days=int(request.args.get("days", 60) or 60)), "board": _mm.board(conn)})
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/mm/cases/<int:cid>", methods=["GET"])
+@require_role("physician", "admin", "nurse", "auditor")
+def mm_case(cid):
+    from . import auto_mm as _mm
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        c = _mm.get_case(conn, cid)
+        if not c:
+            return jsonify({"error": "not found"}), 404
+        if not c.get("summary") and request.args.get("build", "1") != "0":
+            try:
+                _mm.build_case(conn, cid)
+                c = _mm.get_case(conn, cid)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("mm build on view: %s", e)
+        return jsonify(c)
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/mm/cases/<int:cid>/rebuild", methods=["POST"])
+@require_role("physician", "admin")
+def mm_case_rebuild(cid):
+    from . import auto_mm as _mm
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        d = _mm.build_case(conn, cid)
+        return jsonify({"ok": d is not None})
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/mm/cases/<int:cid>/review", methods=["POST"])
+@require_role("physician", "admin")
+def mm_case_review(cid):
+    from . import auto_mm as _mm
+    body = request.get_json(silent=True) or {}
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        ok = _mm.review(conn, cid, body.get("status") or "reviewed", body.get("root_cause"), body.get("lesson"), g.get("hd_username") or str(g.get("hd_user_id") or ""))
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="auto_mm.review", resource_type="auto_mm", resource_id=cid,
+               new_values={"status": body.get("status"), "has_lesson": bool(body.get("lesson"))}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": ok})
+
+
+@hd_bp.route("/mm/scan", methods=["POST"])
+@require_role("physician", "admin")
+def mm_scan():
+    """กดสแกนเอง (ทำได้แม้สวิตช์ปิด · ไม่ส่ง LINE เว้นแต่ body.line=true)"""
+    body = request.get_json(silent=True) or {}
+    return jsonify(run_auto_mm(trigger="manual", since_days=min(60, int(body.get("days", 7) or 7)), force_line=bool(body.get("line", False))))
+
+
+@hd_web.route("/mm")
+def mm_page():
+    return render_template("hd_mm.html")
+
+
+@hd_web.route("/mm/<int:cid>")
+def mm_case_page(cid):
+    return render_template("hd_mm_case.html", case_id=cid)

@@ -922,6 +922,16 @@ def _start_daily_reminder_scheduler(app):
                     except Exception as _sge:
                         logger.warning("settings guard tick: %s", _sge)
                 lab_tick += 1
+                try:  # 29 พ.ย. 2569: 🎬 Auto-M&M — ทุก 5 นาที (เมื่อเปิดสวิตช์) จับเหตุการณ์จากรอบที่เพิ่งปิด → ประกอบรายงาน → LINE แพทย์
+                    from .auto_mm import is_enabled as _mm_on
+                    if _mm_on():
+                        with app.app_context():
+                            from .blueprint import auto_mm_scheduled
+                            _mm_r = ops.run_guarded("auto_mm", auto_mm_scheduled, timeout=240) or {}
+                            if _mm_r.get("built"):
+                                logger.info("Auto-M&M: built %s line %s", _mm_r.get("built"), _mm_r.get("line_sent"))
+                except Exception as _mm_e:  # noqa: BLE001
+                    logger.warning("auto_mm tick: %s", _mm_e)
                 try:  # 29 พ.ย. 2569: 📨 งบข้อความผู้ป่วย — ห่อ LINE_PUSH_FN ใน worker ที่รัน scheduler ด้วย (idempotent)
                     from .msg_budget import ensure_wrapped as _mb_wrap
                     _mb_wrap(app)

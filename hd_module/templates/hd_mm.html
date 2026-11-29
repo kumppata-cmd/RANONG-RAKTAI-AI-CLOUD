@@ -1,0 +1,99 @@
+{% extends "hd_base.html" %}
+{% block title %}🎬 Auto-M&M{% endblock %}
+{% block nav_mm %}active{% endblock %}
+{% block page_title %}🎬 Auto-M&M — ทบทวนเหตุการณ์ที่เขียนรายงานเอง{% endblock %}
+{% block content %}
+<style>
+  .mm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-bottom:12px}
+  .mm-tile{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--card)}
+  .mm-big{font-size:1.6rem;font-weight:800}
+  .mm-sub{font-size:.76rem;color:var(--fg-muted)}
+  .mm-row{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+  .mm-row:hover{border-color:#1e3a8a}
+  .mm-ico{font-size:1.4rem;width:30px;text-align:center}
+  .mm-title{font-weight:700}
+  .mm-meta{font-size:.76rem;color:var(--fg-muted);margin-top:2px}
+  .tag{font-size:.7rem;border-radius:999px;padding:1px 8px;border:1px solid var(--border);margin-left:4px}
+  .tag.high{border-color:#b91c1c;color:#b91c1c}.tag.new{border-color:#1e3a8a;color:#1e3a8a}.tag.reviewed{border-color:#1a7f37;color:#1a7f37}.tag.agenda{border-color:#b45309;color:#b45309}
+  .mm-filters{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+  .mm-filters button{padding:5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--card);cursor:pointer;font-size:.82rem}
+  .mm-filters button.active{background:#1e3a8a;color:#fff;border-color:#1e3a8a}
+  .mm-empty{color:var(--fg-muted);padding:10px 0;font-size:.88rem}
+</style>
+<div class="card" style="margin-bottom:12px">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <div style="flex:1;min-width:260px;font-size:.86rem;color:var(--fg-muted)">
+      ทุกเหตุการณ์ไม่พึงประสงค์ที่ระบบจับได้เอง (IDH · แจ้งเตือนวิกฤต · หยุดก่อนกำหนด · เส้นฟอก · Hb ตก · K สูง · ขาดฟอก) → รายงาน M&M 1 หน้าที่ประกอบเองจาก Black Box + Kidney Twin Replay + IDH Fingerprint + หมอเงา + เงาสอง
+      · <b>วิเคราะห์ย้อนหลังเท่านั้น ไม่สั่งอะไร ไม่ระบุชื่อบุคคล</b> <span id="mmSwitch"></span>
+    </div>
+    <button class="btn btn-secondary" onclick="mmScan()">🔍 สแกน 7 วันย้อนหลัง</button>
+    <button class="btn btn-secondary" onclick="mmLoad()">🔄</button>
+  </div>
+  <div id="mmScanOut" style="font-size:.8rem;margin-top:6px"></div>
+</div>
+<div id="mmBoard" class="mm-grid"></div>
+<div class="mm-filters" id="mmFilters">
+  <button class="active" data-k="">ทั้งหมด</button>
+  <button data-k="idh">🩸 IDH</button><button data-k="critical_alert">🚨 วิกฤต</button><button data-k="early_stop">⏹ หยุดก่อน</button>
+  <button data-k="access">🩹 เส้นฟอก</button><button data-k="hb_drop">📉 Hb ตก</button><button data-k="k_high">⚡ K สูง</button><button data-k="missed">🚫 ขาดฟอก</button>
+  <span style="flex:1"></span>
+  <button data-s="" class="active sbtn">ทุกสถานะ</button><button data-s="ready" class="sbtn">รอทบทวน</button><button data-s="agenda" class="sbtn">วาระ M&amp;M</button><button data-s="reviewed" class="sbtn">ทบทวนแล้ว</button>
+</div>
+<div id="mmList"><div class="mm-empty">⏳ กำลังโหลด…</div></div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let DATA = null, KIND = '', STATUS = '';
+const fmt = iso => iso ? new Date(iso).toLocaleString('th-TH',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '-';
+
+async function mmLoad(){
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/cases?days=90');
+    DATA = await r.json();
+    document.getElementById('mmSwitch').innerHTML = DATA.enabled ? '<span class="tag reviewed">สวิตช์เปิด — จับทุก 5 นาทีหลังปิดรอบ</span>' : '<span class="tag">สวิตช์ปิด — กดสแกนเองได้ หรือเปิดที่ <a href="/hd/settings">⚙️ auto_mm</a></span>';
+    renderBoard(); renderList();
+  }catch(e){ document.getElementById('mmList').innerHTML = '<div class="mm-empty">โหลดไม่ได้: '+esc(e.message)+'</div>'; }
+}
+function renderBoard(){
+  const b = DATA.board || [];
+  const el = document.getElementById('mmBoard');
+  if(!b.length){ el.innerHTML = '<div class="mm-tile"><div class="mm-sub">ยังไม่มีเหตุการณ์ในระบบ — กด "สแกน 7 วันย้อนหลัง"</div></div>'; return; }
+  el.innerHTML = b.slice(0,3).map(m => `<div class="mm-tile">
+    <div style="font-weight:700">${esc(m.month)}</div>
+    <div class="mm-big">${m.total} <span style="font-size:.8rem;font-weight:400">เหตุการณ์</span></div>
+    <div class="mm-sub">${m.kinds.map(k=>k.icon+' '+k.n).join(' · ')}</div>
+    <div class="mm-sub">IDH ${m.idh} · Twin ทายได้ก่อน ${m.idh_predicted}/${m.idh}${m.lead_avg!=null?' · เฉลี่ยล่วงหน้า '+m.lead_avg+' นาที':''}</div>
+    <div class="mm-sub">ทบทวนแล้ว ${m.reviewed} · บทเรียน ${m.lessons}</div>
+  </div>`).join('');
+}
+function renderList(){
+  const L = (DATA.cases||[]).filter(c => (!KIND || c.kind===KIND) && (!STATUS || c.status===STATUS));
+  const el = document.getElementById('mmList');
+  if(!L.length){ el.innerHTML = '<div class="mm-empty">ไม่มีเคสตามตัวกรอง</div>'; return; }
+  el.innerHTML = L.map(c => `<div class="mm-row" onclick="location.href='/hd/mm/${c.id}'">
+    <div class="mm-ico">${c.icon}</div>
+    <div style="flex:1">
+      <div class="mm-title">${esc(c.kind_th)} — ${esc(c.name||'')} <span class="mm-sub">HN ${esc(c.hn)}</span>
+        <span class="tag ${c.severity==='high'?'high':''}">${c.severity==='high'?'รุนแรง':'ปานกลาง'}</span>
+        <span class="tag ${esc(c.status)}">${({new:'ใหม่',ready:'รอทบทวน',agenda:'วาระ M&M',reviewed:'ทบทวนแล้ว',dismissed:'ไม่เข้าเกณฑ์'})[c.status]||c.status}</span></div>
+      <div class="mm-meta">${esc(c.title)} · ${fmt(c.event_at)}${c.lead_min!=null?' · 🔮 Twin ควรเตือนก่อน '+c.lead_min+' นาที':''}${c.n_cf?' · "ถ้า…" '+c.n_cf+' ข้อ':''}${c.line_sent?' · 📨 ส่งแพทย์แล้ว':''}</div>
+    </div><div style="color:var(--fg-muted)">›</div></div>`).join('');
+}
+document.querySelectorAll('#mmFilters button').forEach(b => b.addEventListener('click', () => {
+  if(b.classList.contains('sbtn')){ STATUS = b.dataset.s; document.querySelectorAll('#mmFilters .sbtn').forEach(x=>x.classList.toggle('active', x===b)); }
+  else { KIND = b.dataset.k; document.querySelectorAll('#mmFilters button:not(.sbtn)').forEach(x=>x.classList.toggle('active', x===b)); }
+  renderList();
+}));
+async function mmScan(){
+  const out = document.getElementById('mmScanOut'); out.textContent = '⏳ กำลังสแกนและประกอบรายงาน…';
+  try{
+    const r = await hdFetch('/hd/api/v1/mm/scan', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({days:7})});
+    const j = await r.json();
+    out.textContent = j.error ? ('ไม่สำเร็จ: '+j.error) : `พบใหม่ ${j.detected?.new ?? 0} เคส · ประกอบรายงาน ${(j.built||[]).length} เคส`;
+    await mmLoad();
+  }catch(e){ out.textContent = 'ไม่สำเร็จ: '+e.message; }
+}
+mmLoad();
+</script>
+{% endblock %}

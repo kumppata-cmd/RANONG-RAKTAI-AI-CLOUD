@@ -34,7 +34,9 @@ class SingleTableSelectsUseRealColumns(unittest.TestCase):
             if table not in tables or table in views or "JOIN" in cols_txt or "(" in cols_txt:
                 continue
             for c in cols_txt.replace("\n", " ").split(","):
-                c = c.strip().strip("\"'")
+                c = c.strip()
+                if c.startswith(("'", '"')):          # string literal, not a column
+                    continue
                 if not re.fullmatch(r"(\w+\.)?\w+", c):
                     continue
                 name = c.split(".")[-1].lower()
