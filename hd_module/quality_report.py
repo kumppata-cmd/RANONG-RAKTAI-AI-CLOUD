@@ -259,6 +259,11 @@ def collect_month(conn, year, month):
         D["equipment"] = {"total": r[0][0], "expired": r[0][1], "expiring_soon": r[0][2]} if r else {}
     s = D["sessions"]
     D["idh_rate"] = round(D["idh_sessions"] / s["completed"] * 100, 1) if s.get("completed") else None
+    try:  # 29 พ.ย. 2569: ผลลัพธ์ผู้ป่วยในเดือน (เสียชีวิต/ย้าย/ปลูกถ่าย) จาก hd_patient_outcomes
+        from .patient_outcomes import month_counts
+        D["outcomes"] = month_counts(conn, year, month)
+    except Exception:
+        D["outcomes"] = {}
     return D
 
 
@@ -274,6 +279,7 @@ def line_text(D, base_url=""):
          f"🧪 Kt/V ≥1.2: {_pct(k['adequate'], k['checked'])} ({k['adequate']}/{k['checked']})" + (f" · เฉลี่ย {k['mean_ktv']}" if k.get('mean_ktv') else ""),
          f"📉 IDH {D['idh_sessions']} รอบ ({D['idh_rate'] if D['idh_rate'] is not None else '—'}%)",
          f"🚨 Alert {al.get('total', 0)} (วิกฤต {al.get('critical', 0)}) · มีคำสั่งแพทย์ {al.get('with_order', 0)} · ค้าง {al.get('pending', 0)}",
+         f"⚫ เสียชีวิต {D.get('outcomes', {}).get('death', 0)} · ย้าย {D.get('outcomes', {}).get('transfer', 0)} · ปลูกถ่าย {D.get('outcomes', {}).get('transplant', 0)}",
          f"💧 ตรวจน้ำ RO {D['water_daily'].get('checks', 0)} ครั้ง (ไม่ผ่าน {D['water_daily'].get('fail', 0)}) · แล็บน้ำ {D['water_lab'].get('tests', 0)}",
          f"⚠️ อุบัติการณ์ {D['incidents'].get('total', 0)} (เปิดอยู่ {D['incidents'].get('open', 0)})",
          f"🤖 ESA Autopilot เสนอ {D['esa_autopilot'].get('proposed', 0)} อนุมัติ {D['esa_autopilot'].get('approved', 0)} · DW เสนอ {D['dw_autopilot'].get('proposed', 0)}"]
@@ -338,6 +344,8 @@ def pdf_bytes(D, clinic_name="คลินิกระนอง รักษ์�
                    ["ESA ที่ให้", f"{D['esa'].get('given', 0)}/{D['esa'].get('sessions', 0)} รอบ", f"เหล็ก IV {D['iron_doses']} ครั้ง"],
                    ["Alert / คำสั่งแพทย์", f"{al.get('total', 0)} (วิกฤต {al.get('critical', 0)})", f"มีคำสั่ง {al.get('with_order', 0)} · ค้าง {al.get('pending', 0)}"],
                    ["ตรวจน้ำ RO ประจำวัน", f"{D['water_daily'].get('checks', 0)} ครั้ง", f"ผ่าน {D['water_daily'].get('pass', 0)} · ไม่ผ่าน {D['water_daily'].get('fail', 0)}"],
+                   ["ผลลัพธ์ผู้ป่วย (เสียชีวิต / ย้าย / ปลูกถ่าย)", f"{D.get('outcomes', {}).get('death', 0)} / {D.get('outcomes', {}).get('transfer', 0)} / {D.get('outcomes', {}).get('transplant', 0)}",
+                    f"หยุดรักษา {D.get('outcomes', {}).get('withdraw', 0)} · ขาดการติดต่อ {D.get('outcomes', {}).get('lost', 0)}"],
                    ["ผลแล็บน้ำ (เพาะเชื้อ/endotoxin)", f"{D['water_lab'].get('tests', 0)} รายการ", f"ผ่าน {D['water_lab'].get('pass', 0)}"],
                    ["อุบัติการณ์", f"{D['incidents'].get('total', 0)}", f"ยังเปิด {D['incidents'].get('open', 0)}"],
                    ["Dialyzer reuse", f"{D['dialyzer'].get('active', 0)} ชิ้นใช้งาน", f"เฉลี่ย {D['dialyzer'].get('avg_reuse', 0)} ครั้ง"],

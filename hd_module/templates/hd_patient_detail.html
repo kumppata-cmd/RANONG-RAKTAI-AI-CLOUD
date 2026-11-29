@@ -265,6 +265,15 @@ document.addEventListener('DOMContentLoaded', loadUfCoachCard);
       if(p.serology){ const sp=[]; if(p.serology.hbsag==='positive') sp.push('HBsAg POSITIVE'); if(p.serology.antihcv==='positive') sp.push('Anti-HCV POSITIVE');
         if(sp.length){ const el=document.createElement('div'); el.style.cssText='margin-top:6px;display:inline-block;color:#c0392b;font-weight:900;font-size:1rem;border:2px solid #c0392b;border-radius:8px;padding:3px 10px;background:#fdecea'; el.textContent='🩸 '+sp.join(' · ')+' — แยกโซน/เครื่องตามมาตรการ IC'; document.getElementById('pSub').after(el); }
         else if(p.serology.hbsag==='negative'){ document.getElementById('pSub').textContent += ' | HBsAg −' + (p.serology.antihcv==='negative'?' · Anti-HCV −':''); } }
+      /* 29 พ.ย. 2569: ⚫ ป้ายผลลัพธ์เมื่อผู้ป่วยถูกระงับ (เสียชีวิต/ย้าย/…) — กันสั่งยา/นัดโดยไม่รู้ */
+      if(p.is_active === false){
+        const o = p.outcome; const el = document.createElement('div');
+        const dead = o && o.outcome === 'death';
+        el.style.cssText = 'margin-top:6px;display:inline-block;font-weight:800;font-size:.95rem;border-radius:8px;padding:4px 12px;' + (dead ? 'color:#fff;background:#111827' : 'color:#92400e;background:#fef3c7;border:1px solid #f59e0b');
+        const d = o && o.event_date ? new Date(o.event_date).toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'2-digit'}) : '';
+        el.textContent = o ? ((dead ? '⚫ เสียชีวิต ' : '📦 ' + o.outcome_th + ' ') + d + (o.cause_th ? ' · ' + o.cause_th : '') + (o.place_th ? ' · ' + o.place_th : '')) : '📦 ระงับแล้ว (ยังไม่ระบุเหตุผล — เติมได้ที่หน้ารายชื่อ → ที่ระงับ)';
+        document.getElementById('pSub').after(el);
+      }
       document.getElementById('pHn').textContent = p.hn||'-';
       document.getElementById('pVa').innerHTML = p.vascular_access ? '<span class="access-badge">'+p.vascular_access+'</span>' : '-';
       document.getElementById('pSched').textContent = p.schedule_days||'-';

@@ -47,10 +47,43 @@
 <div class="qi-grid" id="qiGrid">
   <p style="text-align:center;color:var(--fg-muted);padding:40px;">กำลังโหลด...</p>
 </div>
+
+<!-- 29 พ.ย. 2569: ⚫ ผลลัพธ์ผู้ป่วยรายปี (เสียชีวิต/ย้าย/ปลูกถ่าย) จาก hd_patient_outcomes -->
+<div class="qi-card" id="outcomes" style="margin-top:18px">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <b>⚫ ผลลัพธ์ผู้ป่วยรายปี — อัตราตาย / สาเหตุ / สถานที่</b>
+    <span style="flex:1"></span>
+    <select class="form-control" id="ocYear" style="width:auto" onchange="loadOutcomes()"></select>
+    <a class="btn" id="ocCsv" href="#" target="_blank">⬇ CSV</a>
+  </div>
+  <div id="ocTiles" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px"></div>
+  <div id="ocMonths" style="display:flex;gap:4px;align-items:flex-end;height:70px;margin-top:10px"></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;font-size:.84rem"><div id="ocCause"></div><div id="ocPlace"></div></div>
+  <div id="ocRows" style="margin-top:10px;font-size:.8rem"></div>
+  <div id="ocMethod" style="font-size:.72rem;color:var(--fg-muted);margin-top:6px"></div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
 <script>
+/* ⚫ ผลลัพธ์ผู้ป่วยรายปี */
+async function loadOutcomes(){
+  const y = document.getElementById('ocYear').value; if(!y) return;
+  document.getElementById('ocCsv').href = '/hd/api/v1/patients/outcomes/yearly?year='+y+'&format=csv';
+  try{
+    const r = await hdFetch('/hd/api/v1/patients/outcomes/yearly?year='+y); const d = await r.json();
+    const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const tile = (l,v,s) => `<div style="border:1px solid var(--border);border-radius:10px;padding:8px 10px"><div style="font-size:.72rem;color:var(--fg-muted)">${l}</div><div style="font-size:1.3rem;font-weight:800">${v==null?'—':v}</div>${s?`<div style="font-size:.7rem;color:var(--fg-muted)">${s}</div>`:''}</div>`;
+    document.getElementById('ocTiles').innerHTML = tile('เสียชีวิต', d.deaths) + tile('อัตราตาย /100 patient-years', d.mortality_per_100py, `PY ≈ ${d.patient_years}`) + tile('อัตราตายดิบ', d.crude_mortality_pct==null?null:d.crude_mortality_pct+'%', `จาก ${d.patients_treated} คนที่ฟอกในปี`) + tile('อายุเฉลี่ยผู้เสียชีวิต', d.age_avg) + (d.by_outcome||[]).filter(x=>x.key!=='death').map(x=>tile(x.label, x.n)).join('');
+    const mx = Math.max(1, ...d.deaths_by_month); const mn = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+    document.getElementById('ocMonths').innerHTML = d.deaths_by_month.map((n,i)=>`<div style="flex:1;text-align:center;font-size:.62rem;color:var(--fg-muted)"><div style="height:${Math.round(50*n/mx)}px;background:#111827;border-radius:3px 3px 0 0;margin:0 2px" title="${n}"></div>${mn[i]}${n?'<br><b>'+n+'</b>':''}</div>`).join('');
+    document.getElementById('ocCause').innerHTML = '<b>สาเหตุ</b><br>' + ((d.by_cause||[]).map(x=>`${esc(x.label)} <b>${x.n}</b>`).join('<br>') || '—');
+    document.getElementById('ocPlace').innerHTML = '<b>สถานที่</b><br>' + ((d.by_place||[]).map(x=>`${esc(x.label)} <b>${x.n}</b>`).join('<br>') || '—');
+    document.getElementById('ocRows').innerHTML = (d.rows||[]).length ? '<table style="width:100%;border-collapse:collapse"><tr style="color:var(--fg-muted)"><th align="left">วันที่</th><th align="left">HN</th><th align="left">ผลลัพธ์</th><th align="left">สาเหตุ</th><th align="left">สถานที่</th></tr>' + d.rows.map(r=>`<tr style="border-top:1px solid var(--border)"><td>${esc(r.event_date)}</td><td>${esc(r.hn)}</td><td>${esc(r.outcome)}</td><td>${esc(r.cause||'')}${r.cause_detail?' — '+esc(r.cause_detail):''}${r.icd10?' ('+esc(r.icd10)+')':''}</td><td>${esc(r.place||'')}</td></tr>`).join('') + '</table>' : '<span style="color:var(--fg-muted)">ยังไม่มีการบันทึกผลลัพธ์ในปีนี้ — บันทึกได้จากหน้ารายชื่อผู้ป่วย → ระงับ / ที่ระงับ</span>';
+    document.getElementById('ocMethod').textContent = 'วิธีคำนวณ: ' + d.method;
+  }catch(e){ document.getElementById('ocRows').textContent = 'โหลดไม่ได้: ' + e.message; }
+}
+(function(){ const y = new Date().getFullYear(); const sel = document.getElementById('ocYear'); for(let i=0;i<4;i++){ const o=document.createElement('option'); o.value=y-i; o.textContent=(y-i)+' ('+(y-i+543)+')'; sel.appendChild(o);} setTimeout(loadOutcomes, 300); })();
 /* Set default month/year */
 const now = new Date();
 document.getElementById('qiMonth').value = now.getMonth()+1;

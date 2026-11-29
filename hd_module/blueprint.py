@@ -8697,21 +8697,88 @@ def list_patients():
 @hd_bp.route("/patients/<hn>/deactivate", methods=["POST"])
 @require_role("physician", "admin")
 def deactivate_patient(hn):
-    """Soft-delete: is_active = FALSE. ข้อมูลยังอยู่ กู้คืนได้."""
+    """Soft-delete: is_active = FALSE. ข้อมูลยังอยู่ กู้คืนได้.
+    29 พ.ย. 2569 (อนุมัติ): ต้องระบุผลลัพธ์ + วันที่ (เสียชีวิต → หมวดสาเหตุ/สถานที่) → hd_patient_outcomes เพื่อสถิติรายปี"""
     import os, psycopg2
+    from . import patient_outcomes as _po
+    body = request.get_json(silent=True) or {}
+    clean, err = _po.validate(body)
+    if err:
+        return jsonify({"error": err, "need_outcome": True, "outcomes": _po.OUTCOMES, "causes": _po.CAUSES, "places": _po.PLACES}), 400
     db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
     conn = psycopg2.connect(db_url, connect_timeout=5)
-    with conn.cursor() as cur:
-        cur.execute("UPDATE hd_patient_mapping SET is_active = FALSE WHERE hn = %s RETURNING id, patient_name", (hn,))
-        r = cur.fetchone()
-        if not r:
-            conn.close()
-            return jsonify({"error": "ไม่พบ HN"}), 404
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE hd_patient_mapping SET is_active = FALSE WHERE hn = %s RETURNING id, patient_name", (hn,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "ไม่พบ HN"}), 404
+        oid = _po.record(conn, r[0], hn, clean, g.get("hd_username") or str(g.get("hd_user_id") or ""))
         conn.commit()
-    conn.close()
+    finally:
+        conn.close()
     log_action(user_id=g.get("hd_user_id"), action="patient.deactivate", resource_type="patient", resource_id=hn,
-               new_values={"name": r[1]}, ip_address=request.remote_addr)
-    return jsonify({"ok": True, "hn": hn, "name": r[1], "message": f"ระงับ {r[1]} (HN {hn}) แล้ว"})
+               new_values={"name": r[1], "outcome": clean["outcome"], "event_date": clean["event_date"].isoformat(),
+                           "cause": clean["cause_category"], "place": clean["place"], "outcome_id": oid}, ip_address=request.remote_addr)
+    return jsonify({"ok": True, "hn": hn, "name": r[1], "outcome_id": oid,
+                    "message": f"ระงับ {r[1]} (HN {hn}) — {_po.OUTCOMES[clean['outcome']]} {clean['event_date'].isoformat()}"})
+
+
+@hd_bp.route("/patients/<hn>/outcome", methods=["POST"])
+@require_role("physician", "admin")
+def set_patient_outcome(hn):
+    """เติม/แก้ผลลัพธ์ให้ผู้ป่วยที่ระงับไว้แล้ว (เช่น ระงับก่อน 29 พ.ย. โดยไม่มีเหตุผล) — ไม่เปลี่ยน is_active"""
+    import os, psycopg2
+    from . import patient_outcomes as _po
+    clean, err = _po.validate(request.get_json(silent=True) or {})
+    if err:
+        return jsonify({"error": err}), 400
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    conn = psycopg2.connect(db_url, connect_timeout=5)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, patient_name, is_active FROM hd_patient_mapping WHERE hn = %s", (hn,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "ไม่พบ HN"}), 404
+            if r[2]:
+                cur.execute("UPDATE hd_patient_mapping SET is_active = FALSE WHERE id = %s", (r[0],))
+        oid = _po.record(conn, r[0], hn, clean, g.get("hd_username") or str(g.get("hd_user_id") or ""))
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="patient.outcome", resource_type="patient", resource_id=hn,
+               new_values={"outcome": clean["outcome"], "event_date": clean["event_date"].isoformat(), "cause": clean["cause_category"]}, ip_address=request.remote_addr)
+    return jsonify({"ok": True, "outcome_id": oid})
+
+
+@hd_bp.route("/patients/outcomes/options", methods=["GET"])
+@require_role("physician", "admin", "nurse")
+def patient_outcome_options():
+    from . import patient_outcomes as _po
+    return jsonify({"outcomes": _po.OUTCOMES, "causes": _po.CAUSES, "places": _po.PLACES})
+
+
+@hd_bp.route("/patients/outcomes/yearly", methods=["GET"])
+@require_role("physician", "admin", "nurse", "auditor")
+def patient_outcomes_yearly():
+    from . import patient_outcomes as _po
+    try:
+        year = int(request.args.get("year") or (datetime.now(timezone.utc) + timedelta(hours=7)).year)
+    except ValueError:
+        return jsonify({"error": "year"}), 400
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        st = _po.yearly_stats(conn, year)
+    finally:
+        conn.close()
+    if request.args.get("format") == "csv":
+        from flask import Response
+        return Response(_po.csv_export(st), mimetype="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f"attachment; filename=outcomes-{year}.csv"})
+    return jsonify(st)
 
 
 @hd_bp.route("/patients/<hn>/reactivate", methods=["POST"])
@@ -8727,6 +8794,11 @@ def reactivate_patient(hn):
         if not r:
             conn.close()
             return jsonify({"error": "ไม่พบ HN"}), 404
+        try:  # 29 พ.ย. 2569: กู้คืน = ยกเลิกผลลัพธ์ที่บันทึกไว้ (เก็บประวัติเป็น reverted)
+            from . import patient_outcomes as _po
+            _po.revert(conn, r[0])
+        except Exception as _poe:  # noqa: BLE001
+            logger.info("outcome revert: %s", _poe)
         conn.commit()
     conn.close()
     log_action(user_id=g.get("hd_user_id"), action="patient.reactivate", resource_type="patient", resource_id=hn,
@@ -8799,14 +8871,13 @@ def list_inactive_patients():
     import os, psycopg2
     db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
     conn = psycopg2.connect(db_url, connect_timeout=5)
-    with conn.cursor() as cur:
-        cur.execute("""SELECT hn, patient_name, hospital_hn, vascular_access, schedule_days
-                       FROM hd_patient_mapping WHERE is_active = FALSE ORDER BY patient_name""")
-        rows = cur.fetchall()
-    conn.close()
-    return jsonify({"patients": [{"hn": r[0], "patient_name": r[1], "hospital_hn": r[2],
-                                   "vascular_access": r[3], "schedule_days": r[4]} for r in rows],
-                    "total": len(rows)})
+    from . import patient_outcomes as _po
+    try:
+        items = _po.inactive_list(conn)   # 29 พ.ย. 2569: พร้อมผลลัพธ์ (เสียชีวิต/ย้าย/…) และรายการที่ยังไม่ระบุเหตุผล
+    finally:
+        conn.close()
+    return jsonify({"patients": items, "total": len(items), "missing_outcome": sum(1 for x in items if not x.get("outcome")),
+                    "outcomes": _po.OUTCOMES, "causes": _po.CAUSES, "places": _po.PLACES})
 
 
 @hd_bp.route("/patients/simple-list", methods=["GET"])
@@ -10097,7 +10168,14 @@ def get_patient(hn):
             va_loc = None
             sero = None
             dshift = None
+            outcome_cur = None
             if row:
+                if not row[14]:
+                    try:
+                        from . import patient_outcomes as _po
+                        outcome_cur = _po.current(conn, row[0])
+                    except Exception:
+                        outcome_cur = None
                 try:
                     cur.execute("SELECT va_location, default_shift FROM hd_patient_mapping WHERE hn = %s", (hn,))
                     vr = cur.fetchone()
@@ -10127,6 +10205,7 @@ def get_patient(hn):
             "bfr": row[16] if row[16] else None,
             "serology": sero,
             "default_shift": dshift,
+            "outcome": outcome_cur,   # 29 พ.ย. 2569: ⚫ ผลลัพธ์ (เสียชีวิต/ย้าย/…) ถ้าถูกระงับ — ป้ายบนหัวหน้าผู้ป่วย
         })
     except Exception as e:
         logger.error("get_patient error: %s", e)
