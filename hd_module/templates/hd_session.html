@@ -171,20 +171,16 @@
     <div class="grid-2">
       <div class="vital-input">
         <label>🔧 Dialyzer Type</label>
+        <!-- 30 พ.ย. 2569: รายชื่อตัวกรองตามที่คลินิกใช้จริง (แพทย์กำหนด) + "อื่นๆ" พิมพ์ชื่อเองได้ · ชื่อเก่าที่เคยบันทึกยังแสดงได้ (เพิ่มเป็นตัวเลือกอัตโนมัติ) -->
         <select class="form-control" id="dialyzerType" style="padding:10px;" onchange="onDialyzerChange()">
           <option value="">-- เลือก --</option>
-          <option value="HF21">HF21</option>
-          <option value="HF80">HF80</option>
-          <option value="F60">F60</option>
-          <option value="F80">F80</option>
-          <option value="F100">F100</option>
-          <option value="FX80">FX80</option>
-          <option value="FX100">FX100</option>
-          <option value="DIA2">DIA2</option>
-          <option value="B20+">B20+</option>
-          <option value="HDF1">HDF1</option>
-          <option value="other">อื่นๆ</option>
+          <option value="SADL-210">SADL-210</option>
+          <option value="HF-100">HF-100</option>
+          <option value="ELISIO-210">ELISIO-210</option>
+          <option value="FDY-210">FDY-210</option>
+          <option value="__other__">อื่นๆ (พิมพ์ชื่อ)</option>
         </select>
+        <input type="text" class="form-control" id="dialyzerOther" placeholder="พิมพ์ชื่อตัวกรอง เช่น FX-80" style="display:none;margin-top:6px;padding:10px;" maxlength="40" oninput="onDialyzerChange()">
       </div>
       <div class="vital-input">
         <label>🔄 Reuse ครั้งที่</label>
@@ -1090,8 +1086,17 @@ function _nextReuse(d){
   const max = d.dialyzer_max || 20, last = d.dialyzer_reuse || 0;
   return last >= max ? {n:1, note:`ตัวกรองเดิมใช้ครบ ${max} ครั้งแล้ว → เริ่มตัวใหม่ (ครั้งที่ 1)`} : {n:last+1, note:`นับต่อจากรอบก่อน (ครั้งที่ ${last} → ${last+1})`};
 }
+/* 30 พ.ย. 2569: ค่าตัวกรองที่จะบันทึก = ชื่อที่พิมพ์เองเมื่อเลือก "อื่นๆ" ไม่งั้นใช้ค่าที่เลือก */
+function dzValue(){
+  const sel = document.getElementById('dialyzerType'), oth = document.getElementById('dialyzerOther');
+  if(!sel) return null;
+  if(sel.value === '__other__') return (oth && oth.value.trim()) ? oth.value.trim().toUpperCase() : null;
+  return sel.value || null;
+}
 function onDialyzerChange(){
-  const t = document.getElementById('dialyzerType').value, hint = document.getElementById('reuseHint');
+  const sel = document.getElementById('dialyzerType'), oth = document.getElementById('dialyzerOther');
+  if(oth){ oth.style.display = sel.value === '__other__' ? '' : 'none'; if(sel.value === '__other__' && document.activeElement !== oth && !oth.value) oth.focus(); }
+  const t = dzValue(), hint = document.getElementById('reuseHint');
   if(!t){ hint.textContent = ''; return; }
   if(_lastDz && _lastDz.dialyzer_type === t){ const r = _nextReuse(_lastDz); document.getElementById('dialyzerReuse').value = r.n; hint.textContent = r.note; }
   else { document.getElementById('dialyzerReuse').value = 1; hint.textContent = 'ตัวกรองใหม่ — เริ่มนับครั้งที่ 1'; }
@@ -1313,7 +1318,7 @@ function startSession(){
     uf_goal: calcUfGoal,
     plan_hours: _planHours,           /* ชั่วโมงที่เลือกใน UF Planner (เก็บเป็น [แผนฟอก X ชม.]) */
     /* Dialyzer + Heparin + VA */
-    dialyzer_type: document.getElementById('dialyzerType').value || null,
+    dialyzer_type: dzValue(),
     dialyzer_reuse: parseInt(document.getElementById('dialyzerReuse').value) || 0,
     dialyzer_max: parseInt(document.getElementById('dialyzerMax').value) || 20,
     vascular_access: document.getElementById('vaSelect').value || null,
@@ -1786,7 +1791,7 @@ function _preEditPayload(){
     pre_sbp: parseInt(v('preSbp')) || null, pre_dbp: parseInt(v('preDbp')) || null, pre_hr: parseInt(v('preHr')) || null,
     pre_temp: parseFloat(v('preTemp')) || null, pre_spo2: parseInt(v('preSpo2')) || null,
     pre_symptoms: Array.from(document.querySelectorAll('input[name="pre_symptom"]:checked')).map(el=>el.value),
-    dialyzer_type: v('dialyzerType') || null, dialyzer_reuse: parseInt(v('dialyzerReuse')) || null,
+    dialyzer_type: dzValue(), dialyzer_reuse: parseInt(v('dialyzerReuse')) || null,
     vascular_access: v('vaSelect') || null, va_location: v('vaLocation') || null,
     hep_drug: v('hepProtocol') || null, hep_bolus: parseInt(v('hepBolus')) || null, hep_maintenance: parseInt(v('hepMaintenance')) || null,
   };
