@@ -58,11 +58,23 @@ def set_refresh_token_getter(fn):
     _drive_service = None
 
 
+def _default_token_getter():
+    """30 พ.ย. 2569: อ่านโทเคนจาก hd_settings เองเมื่อยังไม่มีใคร wire getter ให้ —
+    เดิม getter ถูกตั้งเฉพาะตอน export 22:30 / เปิดหน้าตั้งค่า ทำให้ worker ที่รัน backup 23:00 หรือสำเนาเอกสารจาก LINE
+    ไม่รู้จักโทเคน → ตกไปใช้ service account → 403 storageQuotaExceeded "เป็นบางคืน" (แล้วแต่ worker ไหนได้งาน)"""
+    try:
+        from hd_module.blueprint import get_setting_value as _gsv
+        return _gsv("drive_refresh_token", "") or ""
+    except Exception:
+        return ""
+
+
 def _oauth_refresh_token() -> str:
     tok = os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()
-    if not tok and _refresh_token_getter:
+    if not tok:
+        getter = _refresh_token_getter or _default_token_getter
         try:
-            tok = (_refresh_token_getter() or "").strip()
+            tok = (getter() or "").strip()
         except Exception:
             tok = ""
     return tok
@@ -70,6 +82,12 @@ def _oauth_refresh_token() -> str:
 
 def oauth_configured() -> bool:
     return bool(OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET)
+
+
+def _is_token_dead(e) -> bool:
+    """RefreshError จาก google-auth เมื่อ refresh token หมดอายุ (consent screen แบบ Testing = 7 วัน) หรือถูกเพิกถอน"""
+    t = f"{type(e).__name__} {e}"
+    return "invalid_grant" in t or "RefreshError" in t
 
 
 def reset_service():
@@ -87,7 +105,11 @@ def _get_drive_service():
     """
     global _drive_service, _drive_mode
     if _drive_service is not None:
-        return _drive_service
+        # service account ถูก cache ไว้ก่อนหมอกดเชื่อมบัญชี (หรือก่อนโทเคนอ่านได้) → สร้างใหม่เป็น OAuth
+        if _drive_mode == "service_account" and oauth_configured() and _oauth_refresh_token():
+            reset_service()
+        else:
+            return _drive_service
     try:
         import google.auth
         from googleapiclient.discovery import build
@@ -285,6 +307,10 @@ def upload_path(file_content: bytes, rel_path: str, mime_type: str = "applicatio
         logger.warning("Drive upload_path failed: %s %s", type(e).__name__, reason)
         if reason == "storageQuotaExceeded":
             return {"error": "storageQuotaExceeded — service account ไม่มีโควตา Drive; ต้องเชื่อมบัญชี Google ของหมอ (OAuth) ใน ⚙️ ตั้งค่า"}
+        if _is_token_dead(e):
+            reset_service()   # ครั้งหน้าสร้างใหม่หลังหมอกดเชื่อมอีกครั้ง
+            return {"error": "โทเคน Google ของหมอหมดอายุ/ถูกเพิกถอน (invalid_grant) — กด 'เชื่อม Google Drive' ใหม่ใน ⚙️ ตั้งค่า "
+                             "· ถ้าเกิดทุก ~7 วัน ให้ตั้ง OAuth consent screen ใน Google Cloud เป็น In production"}
         return {"error": f"{type(e).__name__} {reason}".strip()}
 
 
