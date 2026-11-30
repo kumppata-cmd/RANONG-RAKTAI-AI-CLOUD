@@ -2117,6 +2117,16 @@ def esa_decide(pid):
                     bridge = _ob.sync_esa(conn, patient_id, action, (override_dose or proposed) if action != "hold" else None, current, who, esa_drug=_ed)
             except Exception as _obe:  # noqa: BLE001
                 logger.info("order bridge esa: %s", _obe)
+        elif decision == "approve" and applied == "iron":
+            # 30 พ.ย. 2569 (ปรับปรุง): "ให้เหล็ก IV ก่อน" → สร้าง/แก้แถวเหล็ก IV ในรายการยาแบบรอยืนยัน ผ่านสะพานเดิมทาง Lab→Order
+            # (เดิมส่งแค่ข้อความ พยาบาลต้องลงเอง) · สวิตช์ ap_sync_orders ปิด = เหมือนเดิม
+            try:
+                from . import order_bridge as _ob
+                if _ob.is_enabled():
+                    _txt = (override_dose or "").strip() or "Iron sucrose 100 mg IV ทุกรอบฟอก (ตาม protocol)"
+                    bridge = _ob.sync_lab_ap(conn, patient_id, "iron_iv", _txt, who)
+            except Exception as _obe:  # noqa: BLE001
+                logger.info("order bridge iron: %s", _obe)
         conn.commit()
     finally:
         conn.close()
@@ -2127,7 +2137,16 @@ def esa_decide(pid):
         try:
             cur_txt = (f"ให้เหล็ก IV ก่อน (ESA คงเดิม): HN {hn}" if applied == "iron" else
                        f"ESA ปรับแล้ว: HN {hn} → {'งด ESA ชั่วคราว' if applied == 'hold' else applied}") + (f" ({note})" if note else "")
-            push_nurse_group(f"💊 {cur_txt}\nโดย {who} — ใช้ขนาดใหม่ตั้งแต่รอบถัดไป", fallback_recipients=False)
+            # 30 พ.ย. 2569: ท้ายข้อความให้ตรงบริบท (เหล็ก ≠ "ขนาดใหม่") + บอกว่าเข้ารายการยาแล้วหรือไม่
+            if applied == "iron":
+                tail = "ให้เหล็ก IV ตั้งแต่รอบถัดไป · ESA ขนาดเดิม"
+            elif applied == "hold":
+                tail = "งด ESA ตั้งแต่รอบถัดไป"
+            else:
+                tail = "ใช้ขนาดใหม่ตั้งแต่รอบถัดไป"
+            if bridge and bridge.get("ids"):
+                tail += " · เข้ารายการยาแล้ว (รอยืนยัน)"
+            push_nurse_group(f"💊 {cur_txt}\nโดย {who} — {tail}", fallback_recipients=False)
         except Exception as e:
             logger.warning("esa nurse push: %s", e)
     return jsonify({"ok": True, "decision": decision, "applied": applied, "orders": bridge})
@@ -2818,6 +2837,49 @@ def lab_ap_run_now():
     except Exception as e:  # noqa: BLE001
         logger.error("lab autopilot run: %s", e)
         return jsonify({"error": str(e)}), 500
+
+
+@hd_bp.route("/esa/plan", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def esa_plan_json():
+    """🖨 30 พ.ย. 2569: รายการที่แพทย์อนุมัติในวัน (ESA/เหล็ก · Lab→Order · DW) — ?date=YYYY-MM-DD (ค่าเริ่มต้นวันนี้ไทย)."""
+    import os, psycopg2
+    from . import plan_sheet
+    try:
+        day = date.fromisoformat(request.args.get("date") or "") if request.args.get("date") else _thai_today()
+    except ValueError:
+        return jsonify({"error": "date ไม่ถูกต้อง"}), 400
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    conn = psycopg2.connect(db_url, connect_timeout=5)
+    try:
+        return jsonify(plan_sheet.collect(conn, day))
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/esa/plan.pdf", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def esa_plan_pdf():
+    """🖨 30 พ.ย. 2569: ใบสรุปแผนการรักษาประจำวัน (PDF แนวนอน) — ?date=&shift=all|morning|afternoon|evening."""
+    import os, psycopg2
+    from flask import Response
+    from . import plan_sheet
+    try:
+        day = date.fromisoformat(request.args.get("date") or "") if request.args.get("date") else _thai_today()
+    except ValueError:
+        return jsonify({"error": "date ไม่ถูกต้อง"}), 400
+    shift = request.args.get("shift") or "all"
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    conn = psycopg2.connect(db_url, connect_timeout=5)
+    try:
+        P = plan_sheet.collect(conn, day)
+    finally:
+        conn.close()
+    pdf = plan_sheet.pdf_bytes(P, shift=shift)
+    log_action(user_id=g.get("hd_user_id"), action="esa.plan_pdf", resource_type="esa", resource_id=0,
+               new_values={"date": day.isoformat(), "shift": shift, "n": len(P["items"])}, ip_address=request.remote_addr or "")
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": _content_disposition(f"HD-Plan-{day.isoformat()}-{shift}.pdf")})
 
 
 @hd_bp.route("/esa/run", methods=["POST"])

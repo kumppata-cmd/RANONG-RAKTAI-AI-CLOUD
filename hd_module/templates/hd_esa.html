@@ -46,6 +46,12 @@
   <button class="btn btn-primary" id="btnRun" onclick="runNow()">🔄 รัน ESA Autopilot ตอนนี้</button>
   <span id="runStatus" style="font-size:.8rem;color:var(--fg-muted)"></span>
   <span style="flex:1"></span>
+  <!-- 🖨 30 พ.ย. 2569: ใบสรุปแผนที่แพทย์อนุมัติประจำวัน (ESA/เหล็ก · Lab→Order · DW) -->
+  <span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">
+    <input type="date" id="planDate" class="form-control" style="padding:6px 8px;font-size:.85rem;width:auto">
+    <select id="planShift" class="form-control" style="padding:6px 8px;font-size:.85rem;width:auto"><option value="all">ทุกกะ</option><option value="morning">เช้า</option><option value="afternoon">บ่าย</option><option value="evening">ค่ำ</option></select>
+    <button class="btn btn-secondary" onclick="openPlanPdf()" title="พิมพ์รายการที่อนุมัติในวันนั้น พร้อมช่องติ๊ก 'ให้แล้ว'">🖨 พิมพ์แผนวันนี้ <span id="planCnt" style="font-size:.75rem;color:var(--fg-muted)"></span></button>
+  </span>
   <a class="btn btn-secondary" href="/hd/settings" style="text-decoration:none;">⚙️ ตั้งค่า Protocol</a>
   <a class="btn btn-secondary" href="/hd/dashboard" style="text-decoration:none;">← Dashboard</a>
 </div>
@@ -72,6 +78,19 @@ const ST_TH = {pending:'รออนุมัติ', approved:'อนุมั�
 let tab = 'pending';
 const ROLE = (function(){ try { let p=((getHdToken()||'').split('.')[1]||'').replace(/-/g,'+').replace(/_/g,'/'); p+='='.repeat((4-p.length%4)%4); return JSON.parse(atob(p)).role || ''; } catch(e){ return ''; } })();
 
+/* 🖨 30 พ.ย. 2569: แผนประจำวัน */
+function _thaiTodayIso(){ const d=new Date(Date.now()+7*3600*1000); return d.toISOString().slice(0,10); }
+async function refreshPlanCount(){
+  try{ const dt=document.getElementById('planDate').value||_thaiTodayIso();
+    const r=await hdFetch('/hd/api/v1/esa/plan?date='+encodeURIComponent(dt)); if(!r.ok) return; const d=await r.json();
+    document.getElementById('planCnt').textContent = d.counts&&d.counts.total ? '('+d.counts.total+')' : '';
+  }catch(e){}
+}
+function openPlanPdf(){
+  const dt=document.getElementById('planDate').value||_thaiTodayIso(), sh=document.getElementById('planShift').value||'all';
+  window.open('/hd/api/v1/esa/plan.pdf?date='+encodeURIComponent(dt)+'&shift='+encodeURIComponent(sh)+'&token='+encodeURIComponent(getHdToken()||''),'_blank');
+}
+document.addEventListener('DOMContentLoaded', ()=>{ const pd=document.getElementById('planDate'); if(pd){ pd.value=_thaiTodayIso(); pd.addEventListener('change', refreshPlanCount); } refreshPlanCount(); });
 function setTab(t){ tab = t; document.querySelectorAll('.esa-tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===t));
   const isDw = t.startsWith('dw'), isLab = t.startsWith('lab'); document.getElementById('dwNote').style.display = isDw ? '' : 'none';
   document.getElementById('labNote').style.display = isLab ? '' : 'none';
