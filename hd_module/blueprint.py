@@ -18213,6 +18213,25 @@ def bruit_reset_baseline(hn):
     return jsonify({"ok": True, "cleared": n})
 
 
+@hd_bp.route("/patients/hn/<hn>/bruit/hide", methods=["POST"])
+@require_role("physician", "admin")
+def bruit_hide(hn):
+    """30 พ.ย. 2569: เอาชื่อออกจากกระดานเสียงเส้นฟอก (ซ่อน ไม่ลบ · อัดครั้งใหม่จะกลับมาแสดง)."""
+    from . import bruit_check as _bc
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            n = _bc.hide_from_board(cur, hn)
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="bruit.hide", resource_type="patient", resource_id=hn,
+               new_values={"hidden": n}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "hidden": n})
+
+
 @hd_web.route("/bruit")
 def bruit_board_page():
     return render_template("hd_bruit_board.html")

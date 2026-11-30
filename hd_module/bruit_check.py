@@ -38,6 +38,8 @@ TABLE_SQL = """CREATE TABLE IF NOT EXISTS hd_bruit_records (
     is_baseline BOOLEAN DEFAULT FALSE, score INTEGER, level VARCHAR(10), signals JSONB, baseline_n INTEGER,
     notified BOOLEAN DEFAULT FALSE, source VARCHAR(10) DEFAULT 'patient', note VARCHAR(300),
     created_at TIMESTAMPTZ DEFAULT NOW())"""
+# 30 พ.ย. 2569: เอาชื่อออกจากกระดาน = ซ่อนรายการเดิม (ไม่ลบ · อัดครั้งใหม่จะกลับมาแสดงเอง)
+HIDE_SQL = "ALTER TABLE hd_bruit_records ADD COLUMN IF NOT EXISTS hidden BOOLEAN DEFAULT FALSE"
 
 FEATURE_KEYS = ("duration_s", "rms", "centroid_hz", "peak_hz", "flatness", "pulse_bpm", "pulsatility", "clipping_pct",
                 "band_lo", "band_mid", "band_hi", "band_vhi")
@@ -227,17 +229,26 @@ def history(cur, hn, limit=30):
 def board(cur, days=60):
     """Staff overview: latest record per patient (good quality)."""
     cur.execute(TABLE_SQL)
+    cur.execute(HIDE_SQL)
     cur.execute("""SELECT DISTINCT ON (b.hn) b.hn, p.patient_name, b.created_at, b.level, b.score, b.is_baseline, b.baseline_n, b.signals,
                           (SELECT COUNT(*) FROM hd_bruit_records x WHERE x.hn = b.hn AND x.quality = 'good'),
                           (SELECT COUNT(*) FROM hd_bruit_records x WHERE x.hn = b.hn AND x.quality = 'good' AND x.is_baseline)
                    FROM hd_bruit_records b LEFT JOIN hd_patient_mapping p ON p.hn = b.hn
-                   WHERE b.quality = 'good' AND b.created_at >= NOW() - (%s || ' days')::interval
+                   WHERE b.quality = 'good' AND COALESCE(b.hidden, FALSE) = FALSE AND b.created_at >= NOW() - (%s || ' days')::interval
                    ORDER BY b.hn, b.id DESC""", (str(days),))
     rows = [{"hn": r[0], "name": r[1], "at": r[2].isoformat() if r[2] else None, "level": r[3] or "baseline", "score": r[4],
              "is_baseline": r[5], "baseline_n": r[9], "signals": r[7] or [], "n_good": r[8]} for r in cur.fetchall()]
     order = {"alert": 0, "watch": 1, "ok": 2, "baseline": 3}
     rows.sort(key=lambda x: (order.get(x["level"], 9), x["hn"]))
     return rows
+
+
+def hide_from_board(cur, hn):
+    """Staff: เอาชื่อออกจากกระดาน — ซ่อนรายการที่มีอยู่ทั้งหมดของ HN นี้ (ประวัติยังอยู่ · อัดครั้งใหม่จะกลับมาแสดง)."""
+    cur.execute(TABLE_SQL)
+    cur.execute(HIDE_SQL)
+    cur.execute("UPDATE hd_bruit_records SET hidden = TRUE WHERE hn = %s AND COALESCE(hidden, FALSE) = FALSE", (hn,))
+    return cur.rowcount
 
 
 def reset_baseline(cur, hn):
