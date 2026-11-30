@@ -67,6 +67,26 @@ def find_pending_duplicate(cur, patient_id, drug, dose, frequency):
     return None
 
 
+def find_active_same(cur, patient_id, drug, dose, frequency):
+    """30 พ.ย. 2569: ยาปัจจุบันที่ใช้อยู่ (is_active) ของผู้ป่วยนี้ 'ยาเดียวกัน+ขนาด+ความถี่เดียวกัน' มีแล้วไหม → id หรือ None
+    ใช้ตอนอ่านซ้ำใบยาเก่าจาก LINE (med_rescue) — ใบเก่ามักซ้ำกับยาที่ยืนยันไปแล้ว ไม่ควรร่างซ้ำให้แพทย์ตรวจอีก"""
+    cur.execute("""SELECT id, drug_name, dose, frequency FROM hd_medication_orders
+                   WHERE patient_id = %s AND is_active = TRUE ORDER BY id""", (patient_id,))
+    # ชื่อยาเทียบทั้งความแรง (_norm) — ต่างความแรง = ปรับยา ต้องร่างให้แพทย์เห็น (ต่างจาก find_pending_duplicate ที่ใช้ _drugkey)
+    # ขนาด/ครั้ง: ใบยาเขียน "1 mg"/"1 tab"/"1 เม็ด" ปนกัน → เทียบตัวเลขเมื่อมีทั้งคู่ ไม่มีตัวเลขค่อยเทียบข้อความ
+    def _dnum(x):
+        m = re.findall(r"\d+(?:\.\d+)?", x or "")
+        return m[0] if m else None
+    k, fk = _norm(drug), _freqkey(frequency)
+    for rid, dn, ds, fq in cur.fetchall():
+        if _norm(dn) != k or _freqkey(fq) != fk:
+            continue
+        n1, n2 = _dnum(dose), _dnum(ds)
+        if (n1 is not None and n2 is not None and float(n1) == float(n2)) or (n1 is None and n2 is None and _dosekey(dose) == _dosekey(ds)):
+            return rid
+    return None
+
+
 def dedup_pending_drafts(cur, patient_id=None, who="system"):
     """รวมร่างที่ซ้ำกัน (ยา+ขนาด+ความถี่เดียวกัน) ของผู้ป่วย: เก็บตัวเก่าสุด ที่เหลือปิดเป็น 'merged' พร้อมหมายเหตุ · คืนจำนวนที่ปิด"""
     params = [ST_AI]

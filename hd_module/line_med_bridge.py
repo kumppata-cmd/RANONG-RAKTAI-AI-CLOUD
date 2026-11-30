@@ -76,8 +76,9 @@ def _summary_text(hn, name, pages, n_drafts, n_flag, n_off, base_url, read_ids, 
     return "\n".join(lines)[:4800]
 
 
-def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base_url="", who="line", data=None):
-    """ทางเข้าจาก server.py · คืน dict สรุป (ไม่ raise). `data` = bytes ของไฟล์ (ใช้เมื่อรันใน thread แยกหลังไฟล์ถูกลบ)"""
+def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base_url="", who="line", data=None, skip_active_same=False):
+    """ทางเข้าจาก server.py · คืน dict สรุป (ไม่ raise). `data` = bytes ของไฟล์ (ใช้เมื่อรันใน thread แยกหลังไฟล์ถูกลบ)
+    skip_active_same (30 พ.ย. 2569, med_rescue): รายการที่ตรงกับยาปัจจุบันที่ยืนยันแล้ว → ไม่ร่างซ้ำ (นับใน same_active)"""
     out = {"doc_id": (doc_id or "")[:8], "status": "skipped"}
     try:
         if not is_enabled():
@@ -90,7 +91,7 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
         import psycopg2
         from . import med_sheet_reader as msr
         from .lab_sheet_reader import match_patient
-        from .medications import med_warnings, ST_AI, find_pending_duplicate
+        from .medications import med_warnings, ST_AI, find_pending_duplicate, find_active_same
         from .patient_engage import ai_model
         db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
         if not db_url:
@@ -106,6 +107,18 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                 cur.execute("ALTER TABLE hd_med_sheet_reads ADD COLUMN IF NOT EXISTS source_doc VARCHAR(40)")
                 cur.execute("SELECT read_id FROM hd_med_sheet_reads WHERE source_doc = %s LIMIT 1", (src_tag,))
                 if cur.fetchone():
+                    out["status"] = "already_read"
+                    return out
+                # 30 พ.ย. 2569: ใบที่ HD อ่าน+ร่างแล้วค่อย "เก็บเข้าแฟ้ม" (hd_med_doc_seen ≥ 0) → ไม่อ่านซ้ำ/ไม่ร่างซ้ำ
+                try:
+                    cur.execute("SAVEPOINT lmb_seen")
+                    cur.execute("SELECT 1 FROM hd_med_doc_seen WHERE doc_id = %s AND COALESCE(n_items, 0) >= 0", (doc_id or src_tag,))
+                    seen_ok = bool(cur.fetchone())
+                    cur.execute("RELEASE SAVEPOINT lmb_seen")
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT lmb_seen")
+                    seen_ok = False
+                if seen_ok:
                     out["status"] = "already_read"
                     return out
             conn.commit()
@@ -178,6 +191,9 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                         if find_pending_duplicate(cur, pid, d["drug"], d.get("dose"), d.get("frequency")):
                             n_dup += 1
                             continue
+                        if skip_active_same and find_active_same(cur, pid, d["drug"], d.get("dose"), d.get("frequency")):
+                            out["same_active"] = out.get("same_active", 0) + 1
+                            continue
                         ins_drafts.append(d)
                         warns = []
                         try:
@@ -240,3 +256,22 @@ def _remember(cur, res, who, src_tag):
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (read_id) DO NOTHING""",
                 (res["read_id"], ((res.get("patient") or {}).get("hn") or "")[:20], (hdr.get("hn_norm") or hdr.get("hn") or "")[:30], (res.get("form") or "")[:12],
                  len(res.get("items") or []), json.dumps(res, ensure_ascii=False, default=str), (who or "line")[:80], src_tag))
+
+
+def page_text(res, hn=""):
+    """ข้อความแทน OCR ให้ระบบเอกสารเดิมใช้ตอน HD 'เก็บใบยาเข้าแฟ้ม' (30 พ.ย. 2569) — จัดประเภท = ใบยา (rx), หา HN, index ค้นหา"""
+    h = (res or {}).get("header") or {}
+    lines = ["ใบสั่งยา / รายการยา (อ่านด้วย Med Sheet Reader จากหน้า HD)"]
+    if hn:
+        lines.append(f"HN {hn}")
+    if h.get("hn_norm") or h.get("hn"):
+        lines.append(f"HN รพ. {h.get('hn_norm') or h.get('hn')}")
+    if h.get("name"):
+        lines.append(f"ชื่อ {h['name']}")
+    if h.get("date"):
+        lines.append(f"วันที่ {h['date']}")
+    for it in (res or {}).get("items") or []:
+        d = f"{it['per_dose']:g} {it.get('unit') or ''}" if it.get("per_dose") is not None else (it.get("dose") or "")
+        lines.append(f"• {it.get('drug') or it.get('drug_raw') or ''} {d} {it.get('frequency') or ''}".strip())
+    lines.append("รายการยา ขนาดยา วิธีใช้")
+    return "\n".join(lines)

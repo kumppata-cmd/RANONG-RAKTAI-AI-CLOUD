@@ -3834,8 +3834,22 @@ def run_med_photo_sync():
     try:
         def _push(msg):
             return push_nurse_group(msg)
-        return sync_med_photos(conn, current_app.config.get("STORAGE_OBJ"),
-                               current_app.config.get("DOC_INDEX"), push_fn=_push)
+        st = sync_med_photos(conn, current_app.config.get("STORAGE_OBJ"),
+                             current_app.config.get("DOC_INDEX"), push_fn=_push)
+        # 30 พ.ย. 2569 (อนุมัติ ก): ใบยาที่รอบรูปยาข้าม (เก่ากว่า 3 วัน / PDF / ก่อนเปิดขั้น 3) → อ่านซ้ำด้วย Med Sheet Reader เมื่อเปิด med_sheet_ai
+        try:
+            from .med_rescue import rescue_unread_rx
+            rs = rescue_unread_rx(conn, current_app.config.get("STORAGE_OBJ"), current_app.config.get("DOC_INDEX"),
+                                  max_docs=2, push_fn=_push, base_url=_w3_base_url())   # 2 ใบ/รอบ (อ่าน 2 รอบ ≤3 หน้า) ให้จบใน timeout 300 วิ ของ run_guarded
+            if rs.get("read") or rs.get("no_values") or rs.get("waiting") or rs.get("superseded"):
+                st["rescue"] = rs
+        except Exception as _re:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.info("med rescue: %s", type(_re).__name__)
+        return st
     finally:
         conn.close()
 
@@ -10074,6 +10088,71 @@ def lab_sheet_file():
                ip_address=request.remote_addr or "")
     return jsonify({"ok": True, "doc_id": out.get("doc_id"), "doc8": (out.get("doc_id") or "")[:8],
                     "existing": bool(out.get("existing")), "folder": out.get("folder", ""), "linked": linked})
+
+
+@hd_bp.route("/med-sheet/file", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def med_sheet_file():
+    """💊📁 (30 พ.ย. 2569, อนุมัติ ค): ใบยาที่อ่านจากหน้า 'อ่านใบยา (AI)' แล้วสร้างร่าง → ส่งรูป/PDF ใบนั้นมาเก็บเป็นเอกสาร rx
+    ในระบบเดียวกับ LINE OA (แฟ้มผู้ป่วย / LIFF / ค้นหา) — ปิดช่อง HD→LINE ของใบยา (ใบแล็บมีอยู่แล้ว)
+    form: file, hn, read_id?, n_drafts? · ไฟล์ซ้ำ → ชี้เอกสารเดิม · ทำเครื่องหมาย hd_med_doc_seen/hd_med_rescue กันรอบรูปยา/อ่านซ้ำมาร่างซ้ำ"""
+    import os
+    from flask import current_app
+    from . import line_med_bridge as _lmb
+    fn = current_app.config.get("HD_FILE_LAB_SHEET_FN")
+    if not fn:
+        return jsonify({"error": "ระบบเอกสารไม่พร้อม (ไม่มี HD_FILE_LAB_SHEET_FN)"}), 503
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "ไม่พบไฟล์"}), 400
+    data = f.read()
+    if not data or len(data) > 12 * 1024 * 1024:
+        return jsonify({"error": "ไฟล์ว่างหรือใหญ่เกิน 12 MB"}), 400
+    hn = (request.form.get("hn") or "").strip()
+    if not hn:
+        return jsonify({"error": "ต้องระบุ HN"}), 400
+    read_id = (request.form.get("read_id") or "").strip()
+    n_drafts = _safe_int(request.form.get("n_drafts")) or 0
+    ext = os.path.splitext(f.filename or "")[1].lower() or (".pdf" if data[:5] == b"%PDF-" else ".jpg")
+    res = _med_recall(read_id) if read_id else None
+    text = _lmb.page_text(res, hn) if res else f"ใบสั่งยา / รายการยา (จากหน้าอ่านใบยา HD)\nHN {hn}\nรายการยา ขนาดยา วิธีใช้"
+    try:
+        out = fn(data, ext, str(g.get("hd_user_id") or ""), hn, None, category="rx", text=text)
+    except TypeError:
+        return jsonify({"error": "ระบบเอกสารรุ่นนี้ยังไม่รับใบยา (ต้อง deploy server.py ใหม่)"}), 503
+    except Exception as e:
+        logger.warning("med-sheet file: %s", type(e).__name__)
+        return jsonify({"error": "เก็บเอกสารไม่สำเร็จ"}), 500
+    if out.get("error"):
+        return jsonify(out), 500
+    doc_id = out.get("doc_id") or ""
+    marked = False
+    if doc_id:
+        db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+        try:
+            import psycopg2
+            from .medications import MED_SEEN_SQL
+            from .med_rescue import RESCUE_SQL
+            conn = psycopg2.connect(db_url, connect_timeout=5)
+            with conn.cursor() as cur:
+                cur.execute(MED_SEEN_SQL)
+                cur.execute("INSERT INTO hd_med_doc_seen (doc_id, hn, n_items) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (doc_id, hn, n_drafts))
+                cur.execute(RESCUE_SQL)
+                cur.execute("""INSERT INTO hd_med_rescue (doc_id, hn, status, tries, note) VALUES (%s,%s,'read_ok',0,'อ่านที่หน้า HD แล้วเก็บเข้าแฟ้ม')
+                               ON CONFLICT (doc_id) DO UPDATE SET status='read_ok', note='อ่านที่หน้า HD แล้วเก็บเข้าแฟ้ม', tried_at=NOW()""", (doc_id, hn))
+                if read_id:
+                    cur.execute("ALTER TABLE hd_med_sheet_reads ADD COLUMN IF NOT EXISTS source_doc VARCHAR(40)")
+                    cur.execute("UPDATE hd_med_sheet_reads SET source_doc = %s WHERE read_id = %s AND COALESCE(source_doc,'') = ''",
+                                (f"line:{doc_id[:8]}", read_id))
+            conn.commit()
+            conn.close()
+            marked = True
+        except Exception as e:
+            logger.info("med-sheet file mark: %s", type(e).__name__)
+    log_action(user_id=g.get("hd_user_id"), action="med_sheet.file", resource_type="document", resource_id=None,
+               new_values={"doc8": doc_id[:8], "existing": out.get("existing"), "hn": hn, "read_id": read_id, "marked": marked},
+               ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "doc_id": doc_id, "doc8": doc_id[:8], "existing": bool(out.get("existing")), "folder": out.get("folder", "")})
 
 
 @hd_bp.route("/doc-classify/read", methods=["POST"])
@@ -18393,8 +18472,9 @@ def med_sheet_line_hook(filepath, doc_id, patient_hn_folder, line_user_id):
 
 
 # ── 🔎 28 พ.ย. 2569: ตามรอยเอกสาร LINE → HD (ทำไมค่าไม่โผล่ในหน้า Lab/ยา) ──────────────────
-def _trace_doc(d, storage, cur):
-    """คืน dict อธิบายเส้นทางของเอกสาร 1 ใบ: ประเภท → แฟ้ม/HN → ผลอ่าน → แถวใน HD → สถานะยืนยัน + ข้อแนะนำ"""
+def _trace_doc(d, storage, cur, ctx=None):
+    """คืน dict อธิบายเส้นทางของเอกสาร 1 ใบ: ประเภท → แฟ้ม/HN → ผลอ่าน → แถวใน HD → สถานะยืนยัน + ข้อแนะนำ
+    ctx (30 พ.ย. 2569): {"newest_rx": {hn: (doc_id, date)}} จาก med_rescue.newest_rx_by_hn — บอกว่าใบยานี้มีใบใหม่กว่าไหม"""
     from .lab_sync import _doc_hn
     doc_id = d.get("document_id") or ""
     cat = d.get("category") or ""
@@ -18477,8 +18557,6 @@ def _trace_doc(d, storage, cur):
             t["verdict"] = "ลิงก์สำเร็จ — แสดงในหน้า Lab แล้ว"
         return t
     if cat in ("rx", "medication"):
-        cur.execute("SELECT COUNT(*), SUM(CASE WHEN verify_status='ai_draft' THEN 1 ELSE 0 END), SUM(CASE WHEN verify_status IN ('confirmed','merged') THEN 1 ELSE 0 END) FROM hd_medication_orders WHERE patient_id = %s AND (source_doc LIKE %s OR source_doc = %s)", (pid, f"%{doc_id[:8]}%", doc_id))
-        c = cur.fetchone() or (0, 0, 0)
         rd = []
         try:
             cur.execute("SAVEPOINT tr_rd")
@@ -18487,6 +18565,13 @@ def _trace_doc(d, storage, cur):
             cur.execute("RELEASE SAVEPOINT tr_rd")
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT tr_rd")
+        # ร่างจากใบนี้: รอบรูปยา (source_doc = doc_id) · ขั้น 3/HD (source_doc = sheet:<read_id> ของผลอ่านที่ผูกกับ doc นี้)
+        src_keys = [f"sheet:{x[0]}" for x in rd if x and x[0]]
+        cur.execute("""SELECT COUNT(*), SUM(CASE WHEN verify_status='ai_draft' THEN 1 ELSE 0 END),
+                              SUM(CASE WHEN verify_status IN ('confirmed','merged') THEN 1 ELSE 0 END)
+                       FROM hd_medication_orders WHERE patient_id = %s AND (source_doc LIKE %s OR source_doc = %s OR source_doc = ANY(%s::text[]))""",
+                    (pid, f"%{doc_id[:8]}%", doc_id, src_keys))
+        c = cur.fetchone() or (0, 0, 0)
         seen = None
         try:
             cur.execute("SAVEPOINT tr_sn")
@@ -18495,6 +18580,14 @@ def _trace_doc(d, storage, cur):
             cur.execute("RELEASE SAVEPOINT tr_sn")
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT tr_sn")
+        rs = None
+        try:
+            cur.execute("SAVEPOINT tr_mr")
+            cur.execute("SELECT status, tries, note, tried_at FROM hd_med_rescue WHERE doc_id = %s", (doc_id,))
+            rs = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT tr_mr")
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT tr_mr")
         if rd:
             steps.append({"ok": True, "text": f"Med Sheet Reader (ขั้น 3) อ่านแล้ว {len(rd)} หน้า · รายการ {sum(x[1] or 0 for x in rd)}"})
         if seen and (seen[0] or 0) < 0:
@@ -18504,10 +18597,55 @@ def _trace_doc(d, storage, cur):
             steps.append({"ok": True, "text": f"ร่างยา {c[0]} รายการ · รอยืนยัน {c[1] or 0} · รับแล้ว {c[2] or 0}"})
             t["verdict"] = "ลิงก์สำเร็จ" + (" — ยังรอยืนยันในกล่องรอหมอ" if (c[1] or 0) else "")
             t["fix"] = "กล่องรอหมอ → ร่างยา → รับทั้งใบ" if (c[1] or 0) else ""
+            return t
+        # ── ยังไม่มีร่าง: บอกเหตุผลจริง (30 พ.ย. 2569, อนุมัติ ข) ──
+        from .med_rescue import STATUS_TH as _MR_TH
+        newest = ((ctx or {}).get("newest_rx") or {}).get(hn)
+        if newest and newest[0] and newest[0] != doc_id and not (rs and rs[0] == "read_ok"):
+            steps.append({"ok": False, "text": f"มีใบยาใหม่กว่าของผู้ป่วยคนนี้ ({newest[0][:8]} · {str(newest[1])[:10]}) — ระบบอ่านซ้ำเฉพาะใบล่าสุด"})
+            t["verdict"] = "ไม่อ่านซ้ำ (มีใบใหม่กว่า)"
+            t["fix"] = "ถ้าต้องการรายการจากใบนี้: หน้า 'อ่านใบยา (AI)' → อ่าน → กดสร้างร่าง"
+            return t
+        if rd:
+            steps.append({"ok": False, "text": "อ่านได้แต่ไม่ได้สร้างร่าง — รายการตรงกับยาที่มีอยู่/ร่างค้าง หรือยังไม่รู้ว่าใบของใคร"})
+            t["verdict"] = "อ่านแล้ว — ไม่มีร่างใหม่"
+            t["fix"] = "ดูผลอ่านที่หน้า 'อ่านใบยา (AI)' (ผลเก็บ 7 วัน) แล้วกดสร้างร่างถ้าต้องการ"
+            return t
+        if rs:
+            steps.append({"ok": rs[0] == "read_ok", "text": "ระบบอ่านซ้ำอัตโนมัติ: " + (_MR_TH.get(rs[0], rs[0]) + (f" (ลองแล้ว {rs[1]} ครั้ง)" if rs[0] == "ai_fail" else ""))
+                          + (f" — {rs[2]}" if rs[2] else "")})
+            if rs[0] == "read_ok":
+                t["verdict"] = "อ่านซ้ำแล้ว — ไม่มีร่างใหม่ (รายการซ้ำกับยาเดิม/ร่างค้าง)"
+                t["fix"] = ""
+            elif rs[0] == "off":
+                t["verdict"] = "รอเปิดสวิตช์ med_sheet_ai"
+                t["fix"] = "⚙️ ตั้งค่า → อ่านใบยา (AI) ขั้น 3 = เปิด แล้วกด 'ซิงก์ตอนนี้' หรือรอรอบ 15 นาที"
+            elif rs[0] in ("ai_fail",):
+                t["verdict"] = "อ่านซ้ำยังไม่สำเร็จ — จะลองอีก"
+                t["fix"] = "รอรอบถัดไป หรืออ่านที่หน้า 'อ่านใบยา (AI)' แล้วกดสร้างร่าง"
+            elif rs[0] == "no_values":
+                t["verdict"] = "AI อ่านซ้ำแล้วไม่พบรายการยา"
+                t["fix"] = "ถ่ายใหม่ให้ชัดแล้วส่งอีกครั้ง หรือเพิ่มยาที่แท็บ 💊 ยา"
+            elif rs[0] == "hn_conflict":
+                t["verdict"] = "ชื่อ/HN บนใบไม่ตรงกับแฟ้ม"
+                t["fix"] = "กล่องรอหมอ → แฟ้มเอกสาร → ↪️ ย้ายเข้า HN ที่ถูก แล้วระบบจะอ่านซ้ำให้"
+            else:
+                t["verdict"] = _MR_TH.get(rs[0], rs[0])
+                t["fix"] = "อ่านที่หน้า 'อ่านใบยา (AI)' แล้วกดสร้างร่าง"
+            return t
+        from datetime import timedelta as _td
+        old = False
+        try:
+            from .lab_sync import _thai_today as _tt
+            old = bool(when[:10]) and when[:10] < (_tt() - _td(days=3)).isoformat()
+        except Exception:
+            old = False
+        if old:
+            steps.append({"ok": False, "text": "เก่ากว่า 3 วัน — รอบ 'รูปยาจาก LINE' ไม่อ่านใบเก่า · รอระบบอ่านซ้ำอัตโนมัติ (รอบละ ≤2 ใบ ทุก 15 นาที เมื่อเปิด med_sheet_ai)"})
         else:
-            steps.append({"ok": False, "text": "ยังไม่มีร่างยาจากใบนี้"})
-            t["verdict"] = "ยังไม่ได้อ่าน/ไม่ได้ร่าง"
-            t["fix"] = "เปิด ⚙️ med_sheet_ai (ขั้น 3) แล้วส่งใหม่ หรืออ่านที่หน้า 'อ่านใบยา (AI)' แล้วกดสร้างร่าง"
+            steps.append({"ok": False, "text": "ยังไม่มีร่างยาจากใบนี้ — รอรอบ 'รูปยาจาก LINE'/อ่านซ้ำอัตโนมัติ (ทุก 15 นาที)"})
+        t["verdict"] = "ยังไม่ได้อ่าน → ระบบจะอ่านซ้ำด้วย AI ให้เอง"
+        t["fix"] = "เปิด ⚙️ med_sheet_ai แล้วรอ/กด 'ซิงก์ตอนนี้' · หรืออ่านที่หน้า 'อ่านใบยา (AI)' แล้วกดสร้างร่าง"
         return t
     if cat == "dialysis":
         steps.append({"ok": False, "text": "ใบฟอกเลือดจาก LINE ถูกเก็บเป็นเอกสารเท่านั้น — ยังไม่มีตัวอ่านค่าเข้า session/worksheet ของ HD"})
@@ -18547,12 +18685,18 @@ def documents_trace():
     out = []
     if conn is None:
         return jsonify({"items": [], "error": "no db"})
+    ctx = {}
+    try:
+        from .med_rescue import newest_rx_by_hn
+        ctx["newest_rx"] = newest_rx_by_hn(di)
+    except Exception:
+        ctx["newest_rx"] = {}
     try:
         with conn.cursor() as cur:
             for d in docs[:30]:
                 try:
                     cur.execute("SAVEPOINT tr")
-                    out.append(_trace_doc(d, storage, cur))
+                    out.append(_trace_doc(d, storage, cur, ctx))
                     cur.execute("RELEASE SAVEPOINT tr")
                 except Exception as e:
                     try:

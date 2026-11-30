@@ -17863,10 +17863,11 @@ def _lab_confirm_command(doc8: str, user_hash: str) -> str:
 
 
 def _hd_file_lab_sheet(data: bytes, ext: str, hd_user: str, clinic_hn: str, res: dict | None,
-                       approved_by: str = "") -> dict:
+                       approved_by: str = "", category: str = "lab", text: str | None = None) -> dict:
     """📄 ขั้นที่ 4 (26 พ.ย. 2569, แพทย์อนุมัติ): ใบแล็บที่อ่านจากปุ่ม 📄 ใน HD → เก็บเป็นเอกสาร
     เข้าท่อเดียวกับ LINE OA (แฟ้มผู้ป่วย / LIFF / ค้นหา / _lab_results JSON) — "เอกสาร + ค่า + สถานะ" ชุดเดียว
-    คืน {"doc_id", "existing"} · ถ้าไฟล์เดียวกัน (sha256) มีอยู่แล้วจากทางใดก็ตาม → ชี้ไปเอกสารเดิม ไม่เก็บซ้ำ"""
+    คืน {"doc_id", "existing"} · ถ้าไฟล์เดียวกัน (sha256) มีอยู่แล้วจากทางใดก็ตาม → ชี้ไปเอกสารเดิม ไม่เก็บซ้ำ
+    30 พ.ย. 2569 (อนุมัติ ค): category="rx" + text = ใบยาจากหน้า 'อ่านใบยา (AI)' ของ HD เก็บเป็นเอกสาร rx ทางเดียวกัน (ไม่มี _lab_results)"""
     ext = (ext or "").lower()
     if ext == ".jpeg":
         ext = ".jpg"
@@ -17890,8 +17891,7 @@ def _hd_file_lab_sheet(data: bytes, ext: str, hd_user: str, clinic_hn: str, res:
             folder = _p.folder_name if _p else ""
     except Exception:
         folder = ""
-    text = None
-    if res:
+    if res and category == "lab":
         from hd_module import line_lab_bridge as _llb
         if approved_by:
             res = dict(res, approved_by=approved_by)
@@ -17904,7 +17904,8 @@ def _hd_file_lab_sheet(data: bytes, ext: str, hd_user: str, clinic_hn: str, res:
         batch_patient_folder=folder,
     )
     try:
-        audit_logger.log("lab_sheet_filed_from_hd", owner_hash, {"doc_id": doc_id[:8], "has_values": bool(res)})
+        audit_logger.log("med_sheet_filed_from_hd" if category == "rx" else "lab_sheet_filed_from_hd", owner_hash,
+                         {"doc_id": doc_id[:8], "has_values": bool(res) or bool(text)})
     except Exception:
         pass
     return {"doc_id": doc_id, "existing": False, "folder": folder}

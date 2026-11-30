@@ -20,7 +20,7 @@
     <span id="trState" style="font-size:.8rem;color:var(--fg-muted)"></span>
   </div>
   <div style="font-size:.8rem;color:var(--fg-muted);margin-top:6px">
-    เส้นทางปกติ: LINE รับ → จัดประเภท/แฟ้ม (ต้องรู้ HN) → อ่านค่า (แล็บ: OCR/Lab Sheet Reader · ยา: Med Sheet Reader) → คัดลอกเข้า HD (ทุก 5 นาที) → <b>รอยืนยันในกล่องรอหมอ</b> → แสดงเป็นค่าทางการ · ใบฟอกเลือด: เก็บเป็นเอกสารอย่างเดียว (ยังไม่อ่านค่า)
+    เส้นทางปกติ: LINE รับ → จัดประเภท/แฟ้ม (ต้องรู้ HN) → อ่านค่า (แล็บ: OCR/Lab Sheet Reader · ยา: Med Sheet Reader) → คัดลอกเข้า HD (ทุก 5 นาที) → <b>รอยืนยันในกล่องรอหมอ</b> · ใบที่อ่านไม่ได้/ค้าง (แล็บและยา) ระบบอ่านซ้ำให้เอง (แล็บ 4 ใบ · ยา 2 ใบ ต่อรอบ) เฉพาะใบยาล่าสุดต่อคน → แสดงเป็นค่าทางการ · ใบฟอกเลือด: เก็บเป็นเอกสารอย่างเดียว (ยังไม่อ่านค่า)
   </div>
 </div>
 <div id="trList">⏳</div>
@@ -53,11 +53,12 @@ async function trRepair(){
 async function trSync(){
   const st = document.getElementById('trState'); st.textContent = '⏳ กำลังซิงก์…';
   const r = await hdFetch('/hd/api/v1/documents/sync-now',{method:'POST'}); const d = await r.json();
-  const L = d.lab||{}, R = L.rescue||{};
+  const L = d.lab||{}, R = L.rescue||{}, M = (d.med_photo||{}).rescue||{};
   st.textContent = 'แล็บ: เพิ่ม '+(L.inserted||0)+' · ไม่รู้ HN '+(L.no_hn||0)+' · ไม่มีค่า '+(L.no_json||0)
     + (L.restored_wrong_rejects?' · คืนสถานะที่ปิดผิด '+L.restored_wrong_rejects:'')
     + (R.candidates!=null?' | อ่านซ้ำ: ค้าง '+R.candidates+' · อ่านได้ '+(R.read||0)+' · ไม่พบค่า '+(R.no_values||0)+' · ล้ม '+(R.ai_fail||0)+(R.waiting?' · รอ '+R.waiting+(R.waiting===R.candidates?' (ปิดสวิตช์ lab_sheet_ai)':''):''):'')
-    + ' | รูปยา: ร่าง '+((d.med_photo||{}).drafted||0);
+    + ' | รูปยา: ร่าง '+((d.med_photo||{}).drafted||0)
+    + (M.candidates!=null?' | ใบยาค้าง: '+M.candidates+' · อ่านได้ '+(M.read||0)+' (ร่าง '+(M.drafts||0)+')'+(M.superseded?' · มีใบใหม่กว่า '+M.superseded:'')+' · ไม่พบรายการ '+(M.no_values||0)+(M.waiting?' · รอ '+M.waiting+((!M.read&&!M.ai_fail&&!M.no_values)?' (ปิดสวิตช์ med_sheet_ai?)':''):''):'');
   trLoad();
 }
 const _q=new URLSearchParams(location.search); if(_q.get('hn')) document.getElementById('trHn').value=_q.get('hn');

@@ -89,7 +89,7 @@ async function msRun(inp){
     try{ const r = await hdFetch('/hd/api/v1/med-sheet/read', {method:'POST', body: fd}); status = r.status; d = await r.json().catch(()=>({})); }catch(e){ status = 0; }
     if(status===429){ st.textContent='AI คิวเต็ม รอ 10 วิ…'; await new Promise(r=>setTimeout(r,10000)); i--; continue; }
     if(status!==200){ out.insertAdjacentHTML('afterbegin', `<div class="ms-card"><b>${esc(f.name)}</b> <span class="ms-pill bad">⚠️ ${esc(d.error||('HTTP '+status))}</span></div>`); continue; }
-    (d.pages||[]).forEach(p=>{ out.insertAdjacentHTML('afterbegin', renderPage(p, f.name)); msSave(p, f.name); });
+    (d.pages||[]).forEach(p=>{ msFiles[p.read_id] = f; out.insertAdjacentHTML('afterbegin', renderPage(p, f.name)); msSave(p, f.name); });
   }
   bar.style.width = '100%'; st.textContent = `✅ อ่านเสร็จ ${files.length} ไฟล์ — เลื่อนดูผลด้านล่าง แล้วกด "📝 สร้างร่างให้ผู้ป่วย"`; inp.value='';
   setTimeout(()=>{ prog.style.display='none'; bar.style.width='0%'; }, 6000);
@@ -104,8 +104,23 @@ async function msDrafts(rid){
     const r = await hdFetch('/hd/api/v1/med-sheet/drafts', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     const d = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(d.error||r.status);
-    st.innerHTML = `✅ สร้างร่าง ${d.drafts} รายการให้ HN ${esc(d.hn)}${d.allergy?' · '+esc(d.allergy):''} — <a href="/hd/pending-inbox">ไปยืนยันในกล่องรอยืนยัน →</a>`;
+    st.innerHTML = `✅ สร้างร่าง ${d.drafts} รายการให้ HN ${esc(d.hn)}${d.allergy?' · '+esc(d.allergy):''} — <a href="/hd/pending-inbox">ไปยืนยันในกล่องรอยืนยัน →</a> <span id="fl_${rid}"></span>`;
+    msFile(rid, hn, d.drafts);
   }catch(e){ st.textContent = '❌ '+(e.message||e); }
+}
+/* 💊📁 30 พ.ย. 2569 (อนุมัติ ค): สร้างร่างแล้ว → เก็บรูป/PDF ใบนี้เป็นเอกสาร rx ในระบบเดียวกับ LINE OA (แฟ้มผู้ป่วย/LIFF/ค้นหา)
+   เหมือนใบแล็บ · ไม่สำเร็จ = ร่างยังอยู่ แค่แจ้ง · ไฟล์มีเฉพาะที่อ่านในหน้านี้ (ผลที่กู้จากรายการ 24 ชม. ไม่มีไฟล์) */
+const msFiles = {};
+async function msFile(rid, hn, nDrafts){
+  const f = msFiles[rid], el = document.getElementById('fl_'+rid); if(!f){ if(el) el.textContent = '(ไม่ได้เก็บใบเข้าแฟ้ม — ไฟล์ไม่อยู่ในหน้านี้แล้ว)'; return; }
+  const fd = new FormData(); fd.append('file', f); fd.append('hn', hn); fd.append('read_id', rid); fd.append('n_drafts', String(nDrafts||0));
+  if(el) el.textContent = '⏳ เก็บใบเข้าแฟ้ม…';
+  try{
+    const r = await hdFetch('/hd/api/v1/med-sheet/file', {method:'POST', body: fd}); const d = await r.json().catch(()=>({}));
+    if(!r.ok || d.error) throw new Error(d.error||r.status);
+    delete msFiles[rid];
+    if(el) el.innerHTML = d.existing ? `📎 ใบนี้มีในระบบเอกสารแล้ว (${esc(d.doc8)})` : `📁 เก็บใบเข้าแฟ้มแล้ว (${esc(d.doc8)}${d.folder?' · '+esc(d.folder):''})`;
+  }catch(e){ if(el) el.textContent = '⚠️ เก็บใบเข้าแฟ้มไม่สำเร็จ: '+(e.message||e)+' (ร่างยังอยู่)'; }
 }
 /* ผลล่าสุดค้างไว้ในเครื่องนี้ 24 ชม. (ไม่มีรูป มีแต่ตัวเลข) — ออกจากหน้าแล้วกลับมายังเห็น */
 const MS_KEY = 'hd_med_sheet_recent_v1';
