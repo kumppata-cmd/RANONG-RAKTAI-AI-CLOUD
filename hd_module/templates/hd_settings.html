@@ -272,6 +272,13 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="setting-desc">ผู้รับ = alert_recipients / physician_line_id (ตามเวรแพทย์ถ้าเปิด)</div><button class="btn btn-primary" style="padding:4px 10px" onclick="saveSetting('auto_mm_line')">💾</button></div>
     <div class="setting-status" id="status_auto_mm_line"></div>
   </div>
+  <div class="form-group">
+    <label>เกณฑ์ IDH ของ Auto-M&M — SBP ต่ำสุดต้องต่ำกว่า (mmHg)</label>
+    <input class="form-control" type="number" id="setting_mm_idh_nadir_min" min="80" max="120" step="5" placeholder="100">
+    <div class="setting-desc">30 พ.ย. 2569: ความดันตก ≥30 จากค่าแรกแต่ต่ำสุดยัง ≥ ค่านี้ และไม่มีอาการ/การแทรกแซงที่บันทึก → จัดเป็น "ความดันลดมาก" ระดับต่ำ (อยู่บนกระดาน ไม่ส่ง LINE) ไม่นับ IDH · ค่าเริ่มต้น 100 · ถ้า Twin ตัดสินว่า IDH จะนับเป็น IDH เสมอ</div>
+    <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" style="padding:4px 10px" onclick="saveSetting('mm_idh_nadir_min')">💾</button></div>
+    <div class="setting-status" id="status_mm_idh_nadir_min"></div>
+  </div>
 </div>
 
 <!-- 29 พ.ย. 2569 (แพ็ก 4.2): 🔗 hook LINE OA ↔ HD A–E -->

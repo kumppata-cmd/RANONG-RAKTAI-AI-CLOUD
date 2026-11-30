@@ -90,7 +90,7 @@ function renderList(){
     <div class="mm-ico">${c.icon}</div>
     <div style="flex:1">
       <div class="mm-title">${esc(c.kind_th)} — ${esc(c.name||'')} <span class="mm-sub">HN ${esc(c.hn)}</span>
-        <span class="tag ${c.severity==='high'?'high':''}">${c.severity==='high'?'รุนแรง':'ปานกลาง'}</span>
+        <span class="tag ${c.severity==='high'?'high':''}" ${c.severity==='low'?'style="opacity:.7"':''}>${c.severity==='high'?'รุนแรง':(c.severity==='low'?'ต่ำ':'ปานกลาง')}</span>
         <span class="tag ${esc(c.status)}">${({new:'ใหม่',ready:'รอทบทวน',agenda:'วาระ M&M',reviewed:'ทบทวนแล้ว',dismissed:'ไม่เข้าเกณฑ์'})[c.status]||c.status}</span></div>
       <div class="mm-meta">${esc(c.title)} · ${fmt(c.event_at)}${c.lead_min!=null?' · 🔮 Twin ควรเตือนก่อน '+c.lead_min+' นาที':''}${c.n_cf?' · "ถ้า…" '+c.n_cf+' ข้อ':''}${c.line_sent?' · 📨 ส่งแพทย์แล้ว':''}</div>
     </div><div style="color:var(--fg-muted)">›</div></div>`).join('');

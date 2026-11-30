@@ -32,6 +32,8 @@
   <div style="margin-top:8px"><div class="note">คะแนนเสี่ยง Kidney Twin (0–100) — เส้นประ = เกณฑ์เตือน</div><div class="chartbox"><canvas id="chScore"></canvas></div></div>
   <div class="note" id="replayFactors" style="margin-top:6px"></div>
 </div>
+<!-- 30 พ.ย. 2569: การดูแลรอบเหตุการณ์ — หัวใจของ M&M -->
+<div class="sec" id="ivSec" style="display:none"><h3>🩺 การดูแลรอบเหตุการณ์ <span class="note" id="ivCenter"></span></h3><div id="ivList" style="font-size:.86rem"></div></div>
 <div class="sec" id="cfSec" style="display:none"><h3>🧭 "ถ้า…" — ทางเลือกที่ระบบประมาณได้จากข้อมูลของผู้ป่วยเอง (ไม่ใช่คำสั่ง)</h3><div id="cfList"></div></div>
 <div class="sec" id="factsSec" style="display:none"><h3>📋 ข้อเท็จจริงของรอบ (Black Box)</h3><ul id="facts" style="margin:0;padding-left:18px;font-size:.86rem"></ul><div id="missing" class="note"></div><div id="hyp" style="font-size:.84rem;margin-top:6px"></div></div>
 <div class="sec" id="tlSec" style="display:none"><h3>⏱ ไทม์ไลน์ <span class="note">(เฉพาะเหตุการณ์สำคัญ · เวลาไทย)</span></h3><div class="tl" id="tl"></div></div>
@@ -66,11 +68,12 @@ async function load(){
   if(C.error){ document.getElementById('head').innerHTML = '<div class="c-sub">'+esc(C.error)+'</div>'; return; }
   const S = C.summary || {};
   document.getElementById('head').innerHTML = `<div class="c-head"><div style="font-size:1.8rem">${C.icon}</div><div style="flex:1">
-    <div class="c-title">${esc(C.kind_th)} — ${esc(C.name||'')} <span class="c-sub">HN ${esc(C.hn)}</span> <span class="pill ${C.severity==='high'?'hi':''}">${C.severity==='high'?'รุนแรง':'ปานกลาง'}</span> <span class="pill">${esc(C.status)}</span></div>
+    <div class="c-title">${esc(C.kind_th)} — ${esc(C.name||'')} <span class="c-sub">HN ${esc(C.hn)}</span> <span class="pill ${C.severity==='high'?'hi':''}">${C.severity==='high'?'รุนแรง':(C.severity==='low'?'ต่ำ':'ปานกลาง')}</span> <span class="pill">${esc(C.status)}</span></div>
     <div class="c-sub">${esc(C.title)} · เหตุการณ์ ${fmt(C.event_at)} · ตรวจพบอัตโนมัติ ${fmt(C.detected_at)}${C.session_id?` · <a href="/hd/blackbox/${C.session_id}">📼 Black Box</a> · <a href="/hd/session/${C.session_id}">รอบฟอก</a>`:''} · <a href="/hd/patient/${esc(C.hn)}">หน้าผู้ป่วย</a> · <a href="/hd/patient/${esc(C.hn)}/time-machine">⏳ Time Machine</a></div>
   </div></div>`;
   renderReplay(S.replay, S.twin_live, S.fingerprint);
   renderCf(S.counterfactuals);
+  renderInterventions(S);
   renderFacts(S.blackbox);
   renderTl(S.blackbox);
   renderCtx(S.context);
@@ -94,16 +97,35 @@ function renderReplay(rp, tw, fp){
   ];
   document.getElementById('replayKv').innerHTML = kv.map(([k,v])=>`<div>${esc(k)}<b>${esc(v)}</b></div>`).join('');
   document.getElementById('replayFactors').textContent = (rp.factors_at_high||[]).length ? 'ปัจจัย ณ จุดเตือน: ' + rp.factors_at_high.join(' · ') : '';
-  const xs = rp.points.map(p=>p.min);
-  const mk = (id, data, color, yMin, yMax, thr, marks) => {
-    const ds = [{label:'', data, borderColor:color, backgroundColor:color, borderWidth:2, pointRadius: p => marks && marks(p.dataIndex) ? 5 : 2, pointBackgroundColor: p => marks && marks(p.dataIndex) ? '#b91c1c' : color, tension:.2}];
-    if(thr!=null) ds.push({label:'เกณฑ์', data: xs.map(()=>thr), borderColor:'#9ca3af', borderDash:[5,5], borderWidth:1, pointRadius:0});
-    charts.push(new Chart(document.getElementById(id), {type:'line', data:{labels: xs, datasets: ds},
-      options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:{callbacks:{title: i => 'นาทีที่ '+i[0].label}}},
-               scales:{x:{title:{display:true,text:'นาทีของรอบ'}, grid:{display:false}}, y:{min:yMin, max:yMax, grid:{color:'rgba(128,128,128,.15)'}}}}}));
+  /* 30 พ.ย. 2569: ความครอบคลุมของข้อมูล — replay น่าเชื่อถือแค่ไหน */
+  const cov = rp.coverage;
+  if(cov){
+    const bad = cov.pct < 60 || cov.max_gap_min > 60;
+    document.getElementById('replayPill').innerHTML += ` <span class="pill ${bad?'hi':'ok'}" title="สัดส่วนช่วง 30 นาทีที่มี vital อย่างน้อย 1 ค่า">ข้อมูลครอบคลุม ${cov.pct}% · ช่องว่างสูงสุด ${cov.max_gap_min} นาที${bad?' — ผลย้อนรันน่าเชื่อถือต่ำ':''}</span>`;
+  }
+  /* 30 พ.ย. 2569: แกน X เป็นเวลาจริง (เดิมเป็นลำดับจุด ช่องว่าง 74 นาทีกว้างเท่า 1 นาที) */
+  const xMax = Math.max(...rp.points.map(p=>p.min), 1);
+  const mk = (id, key, color, yMin, yMax, thr, marks) => {
+    const data = rp.points.map(p=>({x:p.min, y:p[key]}));
+    const ds = [{label:'', data, borderColor:color, backgroundColor:color, borderWidth:2, pointRadius: p => marks && marks(p.dataIndex) ? 5 : 2.5, pointBackgroundColor: p => marks && marks(p.dataIndex) ? '#b91c1c' : color, tension:0, spanGaps:true}];
+    if(thr!=null) ds.push({label:'เกณฑ์', data: [{x:0,y:thr},{x:xMax,y:thr}], borderColor:'#9ca3af', borderDash:[5,5], borderWidth:1, pointRadius:0});
+    charts.push(new Chart(document.getElementById(id), {type:'line', data:{datasets: ds},
+      options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:{callbacks:{title: i => 'นาทีที่ '+i[0].parsed.x}}},
+               scales:{x:{type:'linear', min:0, max:xMax, title:{display:true,text:'นาทีของรอบ'}, grid:{display:false}, ticks:{stepSize:30}}, y:{min:yMin, max:yMax, grid:{color:'rgba(128,128,128,.15)'}}}}}));
   };
-  mk('chSbp', rp.points.map(p=>p.sbp), '#1e3a8a', 60, null, 90, i => rp.points[i].sbp < 90 || (rp.first_sbp && rp.first_sbp - rp.points[i].sbp >= 30));
-  mk('chScore', rp.points.map(p=>p.score), '#b45309', 0, 100, rp.high_threshold, i => rp.first_high_min!=null && rp.points[i].min === rp.first_high_min);
+  mk('chSbp', 'sbp', '#1e3a8a', 60, null, 90, i => rp.points[i].sbp < 90 || (rp.first_sbp && rp.first_sbp - rp.points[i].sbp >= 30));
+  mk('chScore', 'score', '#b45309', 0, 100, rp.high_threshold, i => rp.first_high_min!=null && rp.points[i].min === rp.first_high_min);
+}
+function renderInterventions(S){
+  if(!S || !['idh','bp_fall'].includes(S.kind) || S.interventions === undefined) return;
+  document.getElementById('ivSec').style.display = '';
+  const c = S.interventions_center ? ' (±15 นาทีรอบ ' + fmt(S.interventions_center) + ')' : '';
+  document.getElementById('ivCenter').textContent = c;
+  const iv = S.interventions || [];
+  const ico = {med:'💊', order:'📝', ack:'✅', incident:'⚠️', machine:'🔧', uf:'💧', vital:'💓', line:'📱'};
+  document.getElementById('ivList').innerHTML = iv.length
+    ? iv.map(x=>`<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px dashed var(--border)"><span style="min-width:48px;color:var(--fg-muted)">${esc(x.t||'')}</span><span>${ico[x.kind]||'•'} ${esc(x.text)}</span></div>`).join('')
+    : '<div class="note">ไม่พบบันทึกการแทรกแซง (น้ำเกลือ/หยุด UF/ยกขา/อาการ) ในช่วงนี้ — ถ้ามีการดูแลจริง ควรบันทึกใน flowsheet เพื่อให้ M&M ครบ</div>';
 }
 function renderCf(cfs){
   if(!cfs || !cfs.length) return;
@@ -132,8 +154,15 @@ function renderCtx(ctx){
   let h = '';
   if((ctx.shadow||[]).length) h += '<b>🕵️ หมอเงา:</b><br>' + ctx.shadow.map(s=>`• ${esc((s.at||'').slice(0,10))} [${esc(s.severity)}] ${esc(s.text)} (${esc(s.status)})`).join('<br>') + '<br>';
   if((ctx.proposals||[]).length) h += '<b>🤖 ข้อเสนอ Autopilot:</b><br>' + ctx.proposals.map(p=>`• ${esc((p.created||'').slice(0,10))} ${esc(p.kind)} ${esc(p.action)} ${esc(p.proposed||'')} → <b>${esc(p.status)}</b>${p.note?' ('+esc(p.note)+')':''}`).join('<br>') + '<br>';
-  if((ctx.clone||[]).length) h += '<b>🪞 เงาสอง:</b><br>' + ctx.clone.map(c=>`• ${esc(c.domain)} คาด ${esc(c.predicted)} → จริง ${esc(c.actual||'รอ')} ${c.matched===false?'❌':(c.matched?'✅':'')}`).join('<br>') + '<br>';
-  if((ctx.labs||[]).length) h += '<b>🔬 แล็บล่าสุด:</b> ' + ctx.labs.map(l=>`${esc((l.date||'').slice(0,10))}: Hb ${l.hb??'-'} K ${l.k??'-'} Alb ${l.albumin??'-'} P ${l.phos??'-'}`).join(' · ') + '<br>';
+  const DOM = {esa:'ESA', dw:'Dry Weight', iron:'เหล็ก', mbd:'Ca/P/PTH', vitd:'วิตามินดี', lab_ap:'Lab→Order'};
+  const cl = (ctx.clone||[]).filter(c=>c.predicted);
+  if(cl.length) h += '<b>🪞 เงาสอง:</b><br>' + cl.map(c=>`• ${esc(DOM[c.domain]||c.domain||'')}: คาด "${esc(c.predicted)}" → จริง ${c.actual?'"'+esc(c.actual)+'"':'รอผล'} ${c.matched===false?'❌ ต่างจากแบบแผน':(c.matched?'✅ ตรง':'')}`).join('<br>') + '<br>';
+  /* 30 พ.ย. 2569: ค่าล่าสุดที่มีจริงของแต่ละตัว บรรทัดเดียว */
+  const LB = {hb:'Hb', k:'K', albumin:'Alb', phos:'P', ca:'Ca', pth:'PTH', ktv:'Kt/V'};
+  const ll = ctx.labs_latest || {};
+  const lk = Object.keys(LB).filter(k=>ll[k] && ll[k].v!=null);
+  if(lk.length) h += '<b>🔬 แล็บล่าสุด (120 วัน):</b> ' + lk.map(k=>`${LB[k]} <b>${ll[k].v}</b> <span style="color:var(--fg-muted)">(${esc(String(ll[k].date||'').slice(8,10))}/${esc(String(ll[k].date||'').slice(5,7))})</span>`).join(' · ') + '<br>';
+  else if((ctx.labs||[]).length) h += '<b>🔬 แล็บล่าสุด:</b> ' + ctx.labs.map(l=>`${esc((l.date||'').slice(0,10))}: Hb ${l.hb??'-'} K ${l.k??'-'} Alb ${l.albumin??'-'} P ${l.phos??'-'}`).join(' · ') + '<br>';
   if((ctx.meds||[]).length) h += '<b>💊 ยาปัจจุบัน:</b> ' + ctx.meds.map(m=>esc(m.drug)+(m.dose?' '+esc(m.dose):'')).join(', ');
   document.getElementById('ctx').innerHTML = h || '<span class="note">ไม่มีสัญญาณบันทึกไว้ใน 30 วันก่อน</span>';
 }

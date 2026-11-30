@@ -22,8 +22,62 @@ IDH_SBP, IDH_DROP = 90, 30
 TWIN_HIGH_DEFAULT = 60
 
 KIND_TH = {"idh": "ความดันตกระหว่างฟอก (IDH)", "critical_alert": "แจ้งเตือนวิกฤตระหว่างรอบ", "early_stop": "หยุดฟอกก่อนกำหนด",
-           "access": "ปัญหาเส้นฟอก/เข็ม", "hb_drop": "Hb ตก ≥ 2 g/dL", "k_high": "โพแทสเซียมสูงวิกฤต", "missed": "ขาดฟอกต่อเนื่อง"}
-KIND_ICON = {"idh": "🩸", "critical_alert": "🚨", "early_stop": "⏹", "access": "🩹", "hb_drop": "📉", "k_high": "⚡", "missed": "🚫"}
+           "access": "ปัญหาเส้นฟอก/เข็ม", "hb_drop": "Hb ตก ≥ 2 g/dL", "k_high": "โพแทสเซียมสูงวิกฤต", "missed": "ขาดฟอกต่อเนื่อง",
+           "bp_fall": "ความดันลดมาก (ไม่ถึงเกณฑ์ IDH)"}
+KIND_ICON = {"idh": "🩸", "critical_alert": "🚨", "early_stop": "⏹", "access": "🩹", "hb_drop": "📉", "k_high": "⚡", "missed": "🚫", "bp_fall": "📉"}
+# 30 พ.ย. 2569 (ปรับปรุง): SBP ตก ≥30 แต่ต่ำสุดยัง ≥ เกณฑ์นี้ และไม่มีอาการ/การแทรกแซง → "ความดันลดมาก" ระดับต่ำ ไม่นับ IDH (ลดเคสหลอก)
+IDH_NADIR_MIN_DEFAULT = 100
+INTERVENTION_WORDS = ("nss", "saline", "bolus", "โหลด", "น้ำเกลือ", "ยกขา", "trendelenburg", "นอนราบ", "หยุด uf", "หยุดดึง", "ลด uf", "ลดดึง", "uf 0",
+                      "หยุดน้ำ", "ลดน้ำ", "หน้ามืด", "วิงเวียน", "เป็นลม", "ตะคริว", "คลื่นไส้", "อาเจียน", "เหงื่อ", "หมดสติ", "ออกซิเจน", "o2 ")
+
+
+def dedup_vitals(rows, within_min=2):
+    """รวมค่าที่บันทึกซ้ำภายใน ≤ within_min นาที (คีย์มือ + Magic Camera) ให้เหลือค่าแรก — rows เรียงเวลา, ตัวแรกของ tuple = ts"""
+    out = []
+    for r in rows:
+        ts = r[0]
+        if out and ts and out[-1][0] and abs((ts.replace(tzinfo=None) - out[-1][0].replace(tzinfo=None)).total_seconds()) <= within_min * 60:
+            continue
+        out.append(r)
+    return out
+
+
+def coverage(vital_ts, started, ended, window_min=30):
+    """สัดส่วนช่วงเวลา (ทุก window_min นาที) ที่มี vital อย่างน้อย 1 ค่า + ช่องว่างยาวสุด → {"pct", "max_gap_min", "windows", "covered"}"""
+    if not started:
+        return None
+    end = ended or (max((t for t in vital_ts if t), default=None))
+    if not end:
+        return None
+    total = max(1.0, (end.replace(tzinfo=None) - started.replace(tzinfo=None)).total_seconds() / 60.0)
+    n_win = max(1, int(total // window_min) + (1 if total % window_min else 0))
+    hit = set()
+    pts = sorted(t.replace(tzinfo=None) for t in vital_ts if t)
+    for t in pts:
+        m = (t - started.replace(tzinfo=None)).total_seconds() / 60.0
+        if 0 <= m <= total:
+            hit.add(int(m // window_min))
+    gaps = []
+    prev = started.replace(tzinfo=None)
+    for t in pts + [end.replace(tzinfo=None)]:
+        gaps.append((t - prev).total_seconds() / 60.0)
+        prev = t
+    return {"pct": round(100.0 * len(hit) / n_win), "max_gap_min": int(max(gaps) if gaps else total), "windows": n_win, "covered": len(hit)}
+
+
+def _setting_int(cur, key, default):
+    try:
+        cur.execute("SAVEPOINT mm_set")
+        cur.execute("SELECT value FROM hd_settings WHERE key = %s", (key,))
+        r = cur.fetchone()
+        cur.execute("RELEASE SAVEPOINT mm_set")
+        return int(float(r[0])) if r and r[0] not in (None, "") else default
+    except Exception:
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT mm_set")
+        except Exception:
+            pass
+        return default
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS hd_mm_cases (
@@ -112,6 +166,44 @@ def sbp_event(series, pre=None):
     return None, mn, first
 
 
+def _intervention_evidence(cur, sid):
+    """มีหลักฐานอาการ/การแทรกแซงในรอบไหม: symptoms ใน vital/flowsheet · หมายเหตุมีคำสำคัญ · alert ที่มี symptoms · UF rate ถูกลดเหลือ 0"""
+    try:
+        rows = _q(cur, """SELECT COALESCE(symptoms,'') FROM hd_vital_signs WHERE session_id = %s AND COALESCE(symptoms,'') <> ''
+                          UNION ALL SELECT COALESCE(remark,'') FROM hd_flowsheet WHERE session_id = %s AND COALESCE(remark,'') <> ''
+                          UNION ALL SELECT COALESCE(notes,'') FROM hd_uf_records WHERE session_id = %s AND COALESCE(notes,'') <> ''
+                          UNION ALL SELECT COALESCE(message,'') FROM hd_clinical_alerts WHERE session_id = %s""", (sid, sid, sid, sid))
+        for (txt,) in rows:
+            t = (txt or "").lower()
+            if any(w in t for w in INTERVENTION_WORDS):
+                return True
+        z = _q(cur, "SELECT 1 FROM hd_uf_records WHERE session_id = %s AND uf_rate IS NOT NULL AND uf_rate <= 0 LIMIT 1", (sid,))
+        return bool(z)
+    except Exception:
+        return False
+
+
+def interventions_near(events, center_ts, window_min=15):
+    """เหตุการณ์ที่เป็น 'การดูแล' ภายใน ±window นาทีรอบเวลาที่กำหนด จาก blackbox events → [{"t","kind","text"}]"""
+    if not events or not center_ts:
+        return []
+    out = []
+    c = center_ts.replace(tzinfo=None) if hasattr(center_ts, "replace") else None
+    for e in events:
+        try:
+            ts = datetime.fromisoformat(str(e.get("ts")).replace("Z", "")).replace(tzinfo=None)
+        except Exception:
+            continue
+        if c is None or abs((ts - c).total_seconds()) > window_min * 60:
+            continue
+        k = e.get("kind")
+        txt = (e.get("text") or "")
+        low = txt.lower()
+        if k in ("med", "order", "ack", "incident", "machine", "line") or (k in ("uf", "vital") and any(w in low for w in INTERVENTION_WORDS)):
+            out.append({"t": e.get("t"), "kind": k, "text": txt[:160]})
+    return out[:12]
+
+
 def detect(conn, since_days=3, now=None):
     """สแกนรอบ/แล็บ/การขาดฟอกในช่วงที่กำหนด → เพิ่มเคสใหม่ (idempotent ด้วย ref). คืน {"new": n, "refs": [...]}"""
     ensure_tables(conn)
@@ -127,20 +219,29 @@ def detect(conn, since_days=3, now=None):
                 FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id
                 WHERE s.session_date >= %s AND s.status IN ('completed','cancelled') ORDER BY s.id""", (since,)):
             ev_at = ended or started or datetime(sdate.year, sdate.month, sdate.day, 12)
-            vit = _q(cur, """SELECT recorded_at, sbp FROM (SELECT recorded_at, sbp FROM hd_vital_signs WHERE session_id = %s AND sbp IS NOT NULL
+            vit = dedup_vitals(_q(cur, """SELECT recorded_at, sbp FROM (SELECT recorded_at, sbp FROM hd_vital_signs WHERE session_id = %s AND sbp IS NOT NULL
                              UNION ALL SELECT COALESCE(recorded_at, NOW()), sbp FROM hd_flowsheet WHERE session_id = %s AND sbp IS NOT NULL) t
-                             ORDER BY recorded_at""", (sid, sid))
+                             ORDER BY recorded_at""", (sid, sid)))
             series = []
             for ts, sbp in vit:
                 m = ((ts.replace(tzinfo=None) - started.replace(tzinfo=None)).total_seconds() / 60.0) if (started and ts) else 0
                 series.append((round(m), int(sbp)))
             outc = _q(cur, "SELECT outcome FROM hd_idh_twin_state WHERE session_id = %s", (sid,))
             idh_min, mn, first = sbp_event(series)
-            is_idh = (outc and outc[0][0] == "idh") or idh_min is not None
-            if is_idh and status == "completed":
-                sev = "high" if (mn is not None and mn < 80) else "medium"
-                found.append((f"s{sid}:idh", "idh", sev, pid, hn, sid, ev_at,
-                              f"IDH เตียง {bed or '-'} SBP ต่ำสุด {mn if mn is not None else '?'}" + (f" (เริ่ม {first})" if first else "")))
+            twin_idh = bool(outc and outc[0][0] == "idh")
+            if (twin_idh or idh_min is not None) and status == "completed":
+                # 30 พ.ย. 2569: ตก ≥30 แต่ต่ำสุดยัง ≥ nadir_min และไม่มีอาการ/การแทรกแซงที่บันทึก → bp_fall (low) ไม่ใช่ IDH
+                nadir_min = _setting_int(cur, "mm_idh_nadir_min", IDH_NADIR_MIN_DEFAULT)
+                evidence = _intervention_evidence(cur, sid)
+                soft = (not twin_idh) and mn is not None and mn >= nadir_min and mn >= IDH_SBP and not evidence
+                if soft:
+                    found.append((f"s{sid}:idh", "bp_fall", "low", pid, hn, sid, ev_at,
+                                  f"SBP ลด {first} → {mn} เตียง {bed or '-'} (ต่ำสุดยัง ≥{nadir_min} ไม่มีอาการ/การแทรกแซงที่บันทึก)"))
+                else:
+                    sev = "high" if (mn is not None and mn < 80) else "medium"
+                    found.append((f"s{sid}:idh", "idh", sev, pid, hn, sid, ev_at,
+                                  f"IDH เตียง {bed or '-'} SBP ต่ำสุด {mn if mn is not None else '?'}" + (f" (เริ่ม {first})" if first else "") +
+                                  (" · มีอาการ/การแทรกแซง" if evidence else "")))
             crit = _q(cur, "SELECT COUNT(*), MIN(alert_type) FROM hd_clinical_alerts WHERE session_id = %s AND severity::text = 'critical'", (sid,))
             if crit and crit[0][0]:
                 found.append((f"s{sid}:critical_alert", "critical_alert", "high", pid, hn, sid, ev_at,
@@ -180,6 +281,14 @@ def detect(conn, since_days=3, now=None):
                           f"ขาดฟอก {n_cancel} รอบติดกัน (ล่าสุด {last_date.isoformat()})"))
         new = []
         for ref, kind, sev, pid, hn, sid, ev_at, title in found:
+            # 30 พ.ย. 2569: ตรวจก่อน insert — ON CONFLICT ทุก 5 นาทีเผาเลขรัน (เคส #122 → #11166 ในคืนเดียว)
+            cur.execute("SELECT id, kind, status FROM hd_mm_cases WHERE ref = %s", (ref,))
+            ex = cur.fetchone()
+            if ex:
+                # เกณฑ์เปลี่ยน (idh ↔ bp_fall) → ปรับเคสที่ยังไม่ได้ทบทวนให้ตรงเกณฑ์ปัจจุบัน
+                if ex[1] != kind and ex[2] in ("new", "ready") and {ex[1], kind} <= {"idh", "bp_fall"}:
+                    cur.execute("UPDATE hd_mm_cases SET kind = %s, severity = %s, title = %s WHERE id = %s", (kind, sev, title[:200], ex[0]))
+                continue
             cur.execute("""INSERT INTO hd_mm_cases (ref, kind, severity, patient_id, hn, session_id, event_at, title)
                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (ref) DO NOTHING RETURNING id""",
                         (ref, kind, sev, pid, hn, sid, ev_at, title[:200]))
@@ -273,11 +382,22 @@ def _context_30d(cur, pid, event_at):
     for r in _q(cur, "SELECT 'lab:' || domain, action, proposed, status, created_at, decided_at, note FROM hd_lab_proposals WHERE patient_id = %s AND created_at BETWEEN %s AND %s", (pid, since, event_at)):
         props.append({"kind": r[0], "action": r[1], "proposed": r[2], "status": r[3], "created": _iso(r[4]), "decided": _iso(r[5]), "note": r[6]})
     out["proposals"] = props
+    # 30 พ.ย. 2569: เงาสอง — เฉพาะที่มีค่าคาดจริง (เดิมแสดงบรรทัดว่าง "คาด → จริง รอ")
     out["clone"] = [{"domain": r[0], "predicted": r[1], "actual": r[2], "matched": r[3], "confidence": _f(r[4]), "at": _iso(r[5])} for r in
-                    _q(cur, "SELECT domain, predicted, actual, matched, confidence, created_at FROM hd_clone_predictions WHERE patient_id = %s AND created_at BETWEEN %s AND %s ORDER BY created_at DESC LIMIT 10",
+                    _q(cur, """SELECT domain, predicted, actual, matched, confidence, created_at FROM hd_clone_predictions
+                               WHERE patient_id = %s AND created_at BETWEEN %s AND %s AND COALESCE(predicted,'') <> '' ORDER BY created_at DESC LIMIT 10""",
                        (pid, since, event_at))]
     out["labs"] = [{"date": _iso(r[0]), "hb": _f(r[1]), "k": _f(r[2]), "albumin": _f(r[3]), "phos": _f(r[4]), "ca": _f(r[5])} for r in
                    _q(cur, "SELECT lab_date, hb, k, albumin, phos, ca FROM hd_labs WHERE patient_id = %s AND lab_date <= %s ORDER BY lab_date DESC LIMIT 4", (pid, event_at.date()))]
+    # 30 พ.ย. 2569: ค่าล่าสุดที่มีจริงของแต่ละตัว (120 วัน) บรรทัดเดียว — แทนหลายแถวที่เป็นขีด
+    latest = {}
+    for col, key in (("hb", "hb"), ("k", "k"), ("albumin", "albumin"), ("phos", "phos"), ("ca", "ca"), ("pth", "pth"), ("ktv", "ktv")):
+        r = _q(cur, f"""SELECT lab_date, {col} FROM hd_labs WHERE patient_id = %s AND {col} IS NOT NULL AND lab_date <= %s
+                        AND lab_date >= %s AND (verified_status IS DISTINCT FROM 'rejected') ORDER BY lab_date DESC LIMIT 1""",
+               (pid, event_at.date(), event_at.date() - timedelta(days=120)))
+        if r:
+            latest[key] = {"v": _f(r[0][1]), "date": _iso(r[0][0])}
+    out["labs_latest"] = latest
     out["meds"] = [{"drug": r[0], "dose": r[1], "freq": r[2]} for r in
                    _q(cur, "SELECT drug_name, dose, frequency FROM hd_medication_orders WHERE patient_id = %s AND is_active = TRUE AND COALESCE(verify_status,'confirmed') IN ('confirmed','pending') ORDER BY id LIMIT 20", (pid,))]
     return out
@@ -342,10 +462,11 @@ def build_case(conn, case_id):
                     detail["fingerprint"]["plan_check"] = pc
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT mmp")
-            srow = _q(cur, "SELECT started_at FROM hd_sessions WHERE id = %s", (sid,))
+            srow = _q(cur, "SELECT started_at, ended_at FROM hd_sessions WHERE id = %s", (sid,))
             started = srow[0][0] if srow else None
-            vit = [(a, int(b), (int(c) if c is not None else None)) for a, b, c in _q(cur, """SELECT recorded_at, sbp, heart_rate FROM hd_vital_signs WHERE session_id = %s AND sbp IS NOT NULL
-                       UNION ALL SELECT COALESCE(recorded_at, NOW()), sbp, pr FROM hd_flowsheet WHERE session_id = %s AND sbp IS NOT NULL ORDER BY 1""", (sid, sid))]
+            ended = srow[0][1] if srow else None
+            vit = dedup_vitals([(a, int(b), (int(c) if c is not None else None)) for a, b, c in _q(cur, """SELECT recorded_at, sbp, heart_rate FROM hd_vital_signs WHERE session_id = %s AND sbp IS NOT NULL
+                       UNION ALL SELECT COALESCE(recorded_at, NOW()), sbp, pr FROM hd_flowsheet WHERE session_id = %s AND sbp IS NOT NULL ORDER BY 1""", (sid, sid))])
             ufs = _q(cur, """SELECT recorded_at, uf_removed, uf_rate FROM (SELECT recorded_at, uf_removed, uf_rate FROM hd_uf_records WHERE session_id = %s
                              UNION ALL SELECT COALESCE(recorded_at, NOW()), total_uf, ufr FROM hd_flowsheet WHERE session_id = %s AND (total_uf IS NOT NULL OR ufr IS NOT NULL)) t
                              WHERE recorded_at IS NOT NULL ORDER BY recorded_at""", (sid, sid))
@@ -361,6 +482,19 @@ def build_case(conn, case_id):
                 except Exception:
                     high = TWIN_HIGH_DEFAULT
                 detail["replay"] = replay(static, vit, ufs, started, _f(static.get("duration_hours")), fingerprint=fp if fp.get("enough") else None, high=high)
+                # 30 พ.ย. 2569: ความครอบคลุมของข้อมูล vital (replay น่าเชื่อถือแค่ไหน) + การดูแลรอบเหตุการณ์ (±15 นาที)
+                try:
+                    cov = coverage([v[0] for v in vit], started, ended)
+                    if cov:
+                        detail["replay"]["coverage"] = cov
+                    idh_m = detail["replay"].get("idh_min")
+                    center = (started.replace(tzinfo=None) + timedelta(minutes=idh_m)) if (idh_m is not None and started) else None
+                    if center is None and vit:
+                        center = min(vit, key=lambda v: v[1])[0]
+                    detail["interventions"] = interventions_near((detail.get("blackbox") or {}).get("events") or [], center)
+                    detail["interventions_center"] = _iso(center)
+                except Exception as e:  # noqa: BLE001
+                    logger.info("mm coverage/interventions: %s", type(e).__name__)
                 # นาทีที่ UF สะสมเกินซองปลอดภัย
                 safe = fp.get("safe_uf_ml") if fp else None
                 if safe:
@@ -407,8 +541,13 @@ def run_cycle(conn, push_fn=None, physician_ids=None, base_url="", since_days=3,
             continue
         if line_enabled and push_fn and physician_ids:
             with conn.cursor() as cur:
-                cur.execute("SELECT id, kind, title, hn, line_sent FROM hd_mm_cases WHERE id = %s", (cid,))
+                cur.execute("SELECT id, kind, title, hn, line_sent, severity FROM hd_mm_cases WHERE id = %s", (cid,))
                 row = cur.fetchone()
+            if row and not row[4] and row[5] == "low":   # 30 พ.ย. 2569: ระดับต่ำ (bp_fall) อยู่บนกระดาน ไม่ส่ง LINE
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE hd_mm_cases SET line_sent = TRUE WHERE id = %s", (cid,))
+                conn.commit()
+                row = None
             if row and not row[4]:
                 txt = line_text({"id": row[0], "kind": row[1], "title": row[2], "hn": row[3]}, d, base_url)
                 ok = False
@@ -567,10 +706,19 @@ def case_pdf(case):
         bits.append("หมอเงา: " + "; ".join(f"{x.get('text')} ({x.get('status')})" for x in ctx["shadow"][:4]))
     if ctx.get("proposals"):
         bits.append("ข้อเสนอ Autopilot: " + "; ".join(f"{p.get('kind')} {p.get('action')} → {p.get('status')}" for p in ctx["proposals"][:5]))
-    if ctx.get("labs"):
+    if ctx.get("labs_latest"):
+        LB = {"hb": "Hb", "k": "K", "albumin": "Alb", "phos": "P", "ca": "Ca", "pth": "PTH", "ktv": "Kt/V"}
+        bits.append("แล็บล่าสุด: " + " · ".join(f"{LB[k]} {v['v']:g} ({str(v['date'])[8:10]}/{str(v['date'])[5:7]})" for k, v in ctx["labs_latest"].items() if v.get("v") is not None))
+    elif ctx.get("labs"):
         l0 = ctx["labs"][0]
         _v = lambda x: "-" if x is None else x  # noqa: E731
         bits.append(f"แล็บล่าสุด {str(l0.get('date') or '')[:10]}: Hb {_v(l0.get('hb'))} K {_v(l0.get('k'))} Alb {_v(l0.get('albumin'))} P {_v(l0.get('phos'))}")
+    if S.get("interventions") is not None and S.get("kind") in ("idh", "bp_fall"):
+        iv = S.get("interventions") or []
+        bits.append("การดูแลรอบเหตุการณ์ (±15 นาที): " + ("; ".join(f"{x.get('t')} {x.get('text')}" for x in iv[:6]) if iv else "ไม่พบบันทึก — ถ้ามีการดูแลจริง ควรบันทึกใน flowsheet"))
+    cov = ((S.get("replay") or {}).get("coverage") or {})
+    if cov:
+        bits.append(f"ความครอบคลุม vital: {cov.get('pct')}% ของช่วง 30 นาที · ช่องว่างยาวสุด {cov.get('max_gap_min')} นาที")
     if ctx.get("meds"):
         bits.append("ยา: " + ", ".join(f"{m.get('drug')} {m.get('dose') or ''}".strip() for m in ctx["meds"][:10]))
     if bits:

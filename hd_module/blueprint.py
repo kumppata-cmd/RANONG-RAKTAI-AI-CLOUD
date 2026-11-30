@@ -12806,6 +12806,7 @@ def update_settings():
         "portal_link_for_patients",                                  # 29 พ.ย. 2569: 🔗 hook LINE↔HD A–E
         "auto_mm", "auto_mm_line",                                   # 29 พ.ย. 2569: 🎬 Auto-M&M
         "lab_anti_error", "uf_rate_guard", "quality_targets", "rx_timeline",   # 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงจากโปรแกรมอื่น (อนุมัติ 1–4)
+        "mm_idh_nadir_min",                                           # 30 พ.ย. 2569: Auto-M&M — SBP ต่ำสุด ≥ ค่านี้ (ไม่มีอาการ) = ความดันลดมาก ไม่ใช่ IDH
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400

@@ -345,14 +345,33 @@ def analyze(tl, limits=None):
                             "text": f"{_th(v['ts'])} SBP {sbp}" + (f" (ลดจาก {prev})" if drop else "") + " — ไม่มี alert/การรับทราบใกล้เคียง → ตรวจว่ากฎเตือนครอบคลุมหรือไม่ / มีการดูแลที่ไม่ได้บันทึก"})
         prev = sbp
     # R2 อัตรา UF ต้องใช้สูงเกินเพดาน และไม่มีการปรับเป้า/ยืดเวลาหลังจากนั้น
+    # 30 พ.ย. 2569 (ปรับปรุง): รวมเป็นบรรทัดเดียว (เดิมซ้ำทุกครึ่งชั่วโมง) และเทียบเวลาฟอกจริงกับแผนก่อนสรุปว่า "ไม่ยืดเวลา"
+    r2 = []
     for u in ufs:
         kg = u["data"].get("rate_kg")
         if kg and kg > L["bb_uf_rate_high"]:
             later_adj = any(("target=" in (x["data"].get("notes") or "") or "extend=" in (x["data"].get("notes") or ""))
                             for x in ufs if x["ts"] >= u["ts"])
             if not later_adj:
-                hyp.append({"rule": "R2", "n": u["n"], "ts": u["ts"],
-                            "text": f"{_th(u['ts'])} อัตรา UF {kg} mL/kg/ชม. เกินเพดาน {L['bb_uf_rate_high']} และไม่พบการตั้งเป้าใหม่/ยืดเวลาหลังจากนั้น"})
+                r2.append(u)
+    if r2:
+        kgs = [u["data"].get("rate_kg") for u in r2]
+        actual_min = None
+        try:
+            if s.get("started_at") and s.get("ended_at"):
+                actual_min = (_dt(s["ended_at"]) - _dt(s["started_at"])).total_seconds() / 60.0
+        except Exception:
+            actual_min = None
+        planned_min = float(s.get("duration_hours") or 4) * 60.0
+        span = f"{_th(r2[0]['ts'])}" + (f"–{_th(r2[-1]['ts'])} ({len(r2)} ครั้ง)" if len(r2) > 1 else "")
+        if actual_min and actual_min >= planned_min + 30:
+            tail = (f" — แต่รอบนี้ฟอกจริง {actual_min / 60:.1f} ชม. (แผน {planned_min / 60:.1f}) = มีการยืดเวลาแม้ไม่ได้บันทึกเป้าใหม่ "
+                    f"· อัตราเฉลี่ยทั้งรอบ {(_f(s.get('actual_uf')) or 0) / (dw or 1) / (actual_min / 60):.1f} mL/kg/ชม." if dw and _f(s.get("actual_uf")) else
+                    f" — แต่รอบนี้ฟอกจริง {actual_min / 60:.1f} ชม. (แผน {planned_min / 60:.1f}) = มีการยืดเวลาแม้ไม่ได้บันทึกเป้าใหม่")
+        else:
+            tail = " และไม่พบการตั้งเป้าใหม่/ยืดเวลาหลังจากนั้น"
+        hyp.append({"rule": "R2", "n": r2[0]["n"], "ts": r2[0]["ts"],
+                    "text": f"{span} อัตรา UF สูงสุด {max(kgs)} mL/kg/ชม. เกินเพดาน {L['bb_uf_rate_high']}{tail}"})
     # R3 alert รับทราบช้า
     for a in alerts:
         at = a["data"].get("acknowledged_at")
