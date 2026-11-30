@@ -212,23 +212,31 @@ def restore_to_schema(conn, archive_bytes, schema=None, tables=None):
     with tarfile.open(fileobj=_as_fileobj(archive_bytes), mode="r:gz") as tar:
         man = json.loads(tar.extractfile("manifest.json").read().decode("utf-8"))
         ddl = tar.extractfile("schema.sql").read().decode("utf-8")
+        # 30 พ.ย. 2569 (แก้บั๊กทดสอบกู้คืน "0 ตาราง"): เดิม (1) search_path มีแต่ restore schema → ตารางที่ใช้ enum ใน public
+        # (hd_sessions.status::hd_session_status) สร้างไม่ได้ (2) conn.rollback() ทั้งก้อนเมื่อ statement แรกล้ม → CREATE SCHEMA
+        # ถูกย้อนไปด้วย → ทุกตารางถัดไป "no schema has been selected" → restored = {} · ตอนนี้: commit schema ก่อน ·
+        # search_path = restore, public (สร้างใน restore เพราะอยู่หน้า · type/function หาเจอใน public) · SAVEPOINT รายคำสั่ง
         with conn.cursor() as cur:
             cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
-            cur.execute(f'SET search_path TO "{schema}"')
+        conn.commit()
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
             for stmt in ddl.split("\n\n"):
                 if not stmt.strip():
                     continue
                 # strip FK-less; PK stays. Serial columns become plain in restore schema.
                 stmt = stmt.replace(" SERIAL", " INTEGER").replace(" BIGSERIAL", " BIGINT")
+                cur.execute("SAVEPOINT rs_ddl")
                 try:
                     cur.execute(stmt)
+                    cur.execute("RELEASE SAVEPOINT rs_ddl")
                 except Exception as e:
-                    conn.rollback()
-                    cur.execute(f'SET search_path TO "{schema}"')
+                    cur.execute("ROLLBACK TO SAVEPOINT rs_ddl")
                     out["errors"][stmt[:40]] = str(e)[:100]
             for t, info in man["tables"].items():
                 if "rows" not in info or (tables and t not in tables):
                     continue
+                cur.execute("SAVEPOINT rs_tbl")
                 try:
                     m = tar.extractfile(f"data/{t}.csv")
                     cur.execute(f'TRUNCATE "{schema}"."{t}"')
@@ -236,9 +244,9 @@ def restore_to_schema(conn, archive_bytes, schema=None, tables=None):
                                     io.TextIOWrapper(m, encoding="utf-8", newline=""))  # streamed, not one big str
                     cur.execute(f'SELECT COUNT(*) FROM "{schema}"."{t}"')
                     out["restored"][t] = cur.fetchone()[0]
+                    cur.execute("RELEASE SAVEPOINT rs_tbl")
                 except Exception as e:
-                    conn.rollback()
-                    cur.execute(f'SET search_path TO "{schema}"')
+                    cur.execute("ROLLBACK TO SAVEPOINT rs_tbl")
                     out["errors"][t] = str(e)[:120]
             cur.execute("SET search_path TO public")
         conn.commit()

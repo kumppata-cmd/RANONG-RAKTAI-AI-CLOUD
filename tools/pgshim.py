@@ -6,6 +6,7 @@ as `WITH q AS (<stmt>) SELECT row_to_json(q)` when it returns rows (SELECT / ...
 ISO dates/timestamps → date/datetime, numbers → int/float, bools, JSON → dict/list.
 NOT for production. psycopg2 remains the real driver.
 """
+import io
 import json
 import re
 import subprocess
@@ -136,6 +137,30 @@ class Cursor:
             self.rowcount = int(m.group(1)) if m else -1
         return self
 
+    def copy_expert(self, sql, file):
+        """30 พ.ย. 2569: COPY … TO STDOUT → เขียนลง file · COPY … FROM STDIN → อ่านจาก file (รองรับ db_backup)"""
+        import re as _re
+        if _re.search(r"\bTO\s+STDOUT\b", sql, _re.I):
+            lines, err = self.conn._raw(sql)
+            if err:
+                raise Error(err)
+            text = ("\n".join(lines) + "\n") if lines else ""
+            if hasattr(file, "mode") and "b" in getattr(file, "mode", "") or isinstance(file, (io.BufferedIOBase, io.RawIOBase)):
+                file.write(text.encode("utf-8"))
+            else:
+                try:
+                    file.write(text)
+                except TypeError:
+                    file.write(text.encode("utf-8"))
+            self.rowcount = len(lines)
+            return
+        data = file.read()
+        if isinstance(data, bytes):
+            data = data.decode("utf-8")
+        _, err = self.conn._raw(sql, payload=data)
+        if err:
+            raise Error(err)
+
     def fetchall(self):
         return list(self._rows)
 
@@ -182,6 +207,35 @@ class Connection:
         if err and stmt.startswith(("SAVEPOINT", "RELEASE", "ROLLBACK TO")):
             pass
         data = [o for o in out if not o.startswith(("ERROR:", "DETAIL:", "HINT:", "LINE ", "NOTICE:", "WARNING:", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SET", "CREATE", "ALTER", "DROP"))]
+        return data, err
+
+    def _raw(self, stmt, payload=None):
+        """30 พ.ย. 2569: รัน statement แล้วคืนทุกบรรทัด (ไม่กรอง) — ใช้กับ COPY · payload = ข้อมูลสำหรับ COPY FROM STDIN (ปิดด้วย \\.)"""
+        mark = "__M_" + uuid.uuid4().hex + "__"
+        with self._lock:
+            if not self.autocommit and not self._in_tx:
+                self._p.stdin.write("BEGIN;\n")
+                self._in_tx = True
+            self._p.stdin.write(stmt.rstrip().rstrip(";") + ";\n")
+            if payload is not None:
+                self._p.stdin.write(payload if payload.endswith("\n") else payload + "\n")
+                self._p.stdin.write("\\.\n")
+            self._p.stdin.write(f"\\echo {mark} :LAST_ERROR_SQLSTATE :LAST_ERROR_MESSAGE\n\\set LAST_ERROR_SQLSTATE 00000\n\\set LAST_ERROR_MESSAGE ''\n")
+            self._p.stdin.flush()
+            out = []
+            while True:
+                line = self._p.stdout.readline()
+                if not line:
+                    raise OperationalError("psql died")
+                if line.startswith(mark):
+                    rest = line[len(mark):].strip()
+                    code = rest.split(" ", 1)[0]
+                    msg = rest[len(code):].strip()
+                    break
+                out.append(line.rstrip("\n"))
+        errs = [o for o in out if o.startswith("ERROR:")]
+        err = (errs[-1] if errs else "") or ("" if code in ("00000", "") else f"{code} {msg}")
+        data = [o for o in out if not o.startswith(("ERROR:", "DETAIL:", "HINT:", "LINE ", "NOTICE:", "WARNING:", "BEGIN", "COPY "))]
         return data, err
 
     def cursor(self, *a, **k):

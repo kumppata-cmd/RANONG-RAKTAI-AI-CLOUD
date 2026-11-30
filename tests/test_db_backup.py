@@ -1,3 +1,4 @@
+import unittest
 """DB backup archive format, verify(), and restore plumbing — fake cursor, no PostgreSQL."""
 import io
 import json
@@ -93,3 +94,17 @@ class BackupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RestoreSchemaFixTest(unittest.TestCase):
+    """30 พ.ย. 2569: ทดสอบกู้คืนล้ม '0 ตาราง' — enum ใน public หาไม่เจอ + rollback ทั้งก้อนลบ schema ที่เพิ่งสร้าง."""
+    def test_restore_uses_public_in_search_path_and_savepoints(self):
+        import inspect
+        from hd_module import db_backup as dbb
+        src = inspect.getsource(dbb.restore_to_schema)
+        self.assertIn('SET search_path TO "{schema}", public', src)
+        self.assertIn("SAVEPOINT rs_ddl", src)
+        self.assertIn("SAVEPOINT rs_tbl", src)
+        self.assertNotIn("conn.rollback()", src)          # ห้าม rollback ทั้งก้อนระหว่างกู้คืน
+        i_schema, i_commit = src.find("CREATE SCHEMA IF NOT EXISTS"), src.find("conn.commit()")
+        self.assertTrue(0 < i_schema < i_commit)       # commit schema ก่อนเริ่ม DDL
