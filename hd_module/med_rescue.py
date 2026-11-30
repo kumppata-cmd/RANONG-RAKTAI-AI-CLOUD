@@ -9,7 +9,7 @@
 - **อ่านเฉพาะใบล่าสุดของผู้ป่วยแต่ละคน** — ใบเก่ากว่าทำเครื่องหมาย 'superseded' (ร่างยาเก่าจะท่วมกล่องรอหมอ)
 - อ่านด้วย line_med_bridge.handle (Med Sheet Reader 2 รอบ · PDF ได้) · ไม่ส่ง LINE หาผู้ส่งเดิม · สรุปกลุ่มพยาบาล 1 ข้อความ/รอบ
 - ร่างที่ตรงกับยาปัจจุบันที่ยืนยันแล้ว → ไม่สร้างซ้ำ (skip_active_same)
-- รอบละ ≤2 ใบ (scheduler) · AI ล้ม 3 ครั้ง → 'no_values' หยุดลอง · บันทึกใน hd_med_rescue
+- รอบละ ≤2 ใบ (scheduler) · AI ล้ม 5 ครั้ง → 'no_values' หยุดลอง · บันทึกใน hd_med_rescue
 """
 import logging
 import os
@@ -18,7 +18,7 @@ from datetime import timedelta
 logger = logging.getLogger(__name__)
 
 LOOKBACK_DAYS = 120
-MAX_TRIES = 3
+MAX_TRIES = 5
 TERMINAL = ("read_ok", "no_values", "superseded", "hn_conflict", "no_hn", "unsupported")
 
 RESCUE_SQL = """
@@ -188,9 +188,11 @@ def rescue_unread_rx(conn, storage, doc_index, max_docs=4, enabled=None, handle_
             except Exception as e:  # noqa: BLE001
                 res = {"status": f"error:{type(e).__name__}"}
             st = str(res.get("status") or "")
-            if st == "no_api_key" or st == "no_db":
-                logger.warning("med rescue: %s — จะลองใหม่รอบหน้า", st)
-                stats["ai_fail"] += 1
+            if st in ("no_api_key", "no_db", "busy"):
+                # AI ไม่พร้อม/คิวเต็ม (เช่น lab rescue กำลังใช้ VISION_SLOTS อยู่) → ไม่นับเป็นความพยายาม รอรอบหน้าเงียบ ๆ
+                logger.info("med rescue: %s — จะลองใหม่รอบหน้า", st)
+                stats["busy"] = stats.get("busy", 0) + 1
+                stats["waiting"] += 1
                 break
             if st in ("drafted", "already_read"):
                 n = int(res.get("drafts") or 0)
@@ -215,13 +217,16 @@ def rescue_unread_rx(conn, storage, doc_index, max_docs=4, enabled=None, handle_
                 _mark(cur, doc_id, hn, new_st, f"Med Sheet Reader ไม่ตอบ/ไม่พบรายการ ({st})")
                 stats["no_values" if new_st == "no_values" else "ai_fail"] += 1
     conn.commit()
-    if push_fn and (stats["read"] or stats["no_values"]):
+    # แจ้งกลุ่มเฉพาะเมื่อมีร่างใหม่ให้ดู — รอบที่อ่านไม่ได้/คิวเต็ม ไม่รบกวนกลุ่ม (ดูเหตุผลได้ที่หน้าตามรอยเอกสาร)
+    if push_fn and stats["read"] and stats["drafts"]:
         try:
             msg = (f"💊🩹 อ่านซ้ำใบยาค้างจาก LINE — อ่านได้ {stats['read']} ใบ · ร่าง {stats['drafts']} รายการ"
                    + (f" · อ่านไม่ได้ {stats['no_values']}" if stats["no_values"] else "")
-                   + (f" · รออีก {stats['waiting']} ใบรอบถัดไป" if stats["waiting"] else ""))
+                   )
             if lines:
                 msg += "\n" + "\n".join(lines[:6])
+            if stats["waiting"]:
+                msg += f"\n(เหลืออีก {stats['waiting']} ใบ ระบบทยอยอ่าน 2 ใบทุก 15 นาที)"
             msg += "\n👉 กล่องรอหมอ → ร่างยา → ตรวจกับใบจริงก่อนรับ"
             push_fn(msg)
         except Exception as pe:

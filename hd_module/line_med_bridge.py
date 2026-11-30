@@ -127,16 +127,19 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                 out["status"] = "no_pages"
                 return out
             pages = []
+            n_busy = 0
             for i, img in enumerate(pages_img, start=1):
                 try:
                     res = msr.read_sheet(img, api_key, ai_model(), double=True)
-                except RuntimeError:
+                except RuntimeError:   # คิว AI เต็ม (VISION_SLOTS) — ไม่ใช่ภาพอ่านไม่ได้
                     res = None
+                    n_busy += 1
                 if res:
                     res["page"] = i
                     pages.append(res)
             if not pages:
-                out["status"] = "unreadable"
+                # 30 พ.ย. 2569: แยก "คิวเต็ม" ออกจาก "อ่านไม่ได้" ให้ med_rescue ไม่นับเป็นความพยายามที่ล้ม
+                out["status"] = "busy" if n_busy and n_busy == len(pages_img) else "unreadable"
                 if push_fn and line_user_id:
                     push_fn(line_user_id, f"💊📄 ใบยา {src_tag[5:]} — AI อ่านไม่สำเร็จ (ภาพไม่ชัด/คิวเต็ม) ลองส่งใหม่ หรืออ่านที่ {base_url}/hd/med-sheet-test")
                 return out

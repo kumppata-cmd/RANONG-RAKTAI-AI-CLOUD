@@ -155,13 +155,23 @@ class RescueTest(unittest.TestCase):
         self.assertIn("ร่าง 4 รายการ", pushed[0])
         self.assertNotIn("ชื่อ", pushed[0])  # ไม่มีชื่อผู้ป่วยในกลุ่ม
 
-    def test_ai_fail_three_times_then_no_values(self):
+    def test_busy_not_counted_and_no_push(self):
+        cur = FakeCur()
+        pushed = []
+        st = mr.rescue_unread_rx(FakeConn(cur), self.storage, FakeIndex([self.docs[0]]), enabled=True, handle_fn=lambda *a, **k: {"status": "busy"}, push_fn=pushed.append)
+        self.assertNotIn("a" * 12, cur.rescue)       # ไม่นับเป็นความพยายาม
+        self.assertEqual(st["busy"], 1)
+        self.assertEqual(pushed, [])
+        st = mr.rescue_unread_rx(FakeConn(cur), self.storage, FakeIndex([self.docs[0]]), enabled=True, handle_fn=lambda *a, **k: {"status": "unreadable"}, push_fn=pushed.append)
+        self.assertEqual(pushed, [])                  # รอบที่อ่านไม่ได้อย่างเดียว ไม่รบกวนกลุ่ม
+
+    def test_ai_fail_five_times_then_no_values(self):
         cur = FakeCur()
         docs = [self.docs[0]]
-        for i in range(3):
+        for i in range(mr.MAX_TRIES):
             st = mr.rescue_unread_rx(FakeConn(cur), self.storage, FakeIndex(docs), enabled=True, handle_fn=lambda *a, **k: {"status": "unreadable"})
         self.assertEqual(cur.rescue["a" * 12][0], "no_values")
-        self.assertEqual(cur.rescue["a" * 12][1], 3)
+        self.assertEqual(cur.rescue["a" * 12][1], mr.MAX_TRIES)
         self.assertEqual(st["no_values"], 1)
         # รอบถัดไปไม่ลองอีก
         st = mr.rescue_unread_rx(FakeConn(cur), self.storage, FakeIndex(docs), enabled=True, handle_fn=lambda *a, **k: self.fail("terminal แล้ว"))
@@ -178,7 +188,7 @@ class RescueTest(unittest.TestCase):
         cur2 = FakeCur(hns=[str(1001 + i) for i in range(6)])
         st2 = mr.rescue_unread_rx(FakeConn(cur2), storage, FakeIndex(docs), enabled=True, handle_fn=lambda *a, **k: {"status": "no_api_key"})
         self.assertEqual(cur2.rescue, {})      # ไม่ mark เมื่อ AI ล่มทั้งระบบ
-        self.assertEqual(st2["ai_fail"], 1)
+        self.assertEqual(st2["busy"], 1)
 
     def test_hn_conflict_terminal(self):
         cur = FakeCur()
