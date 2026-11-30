@@ -105,6 +105,7 @@ class RestoreSchemaFixTest(unittest.TestCase):
         self.assertIn('SET search_path TO "{schema}", public', src)
         self.assertIn("SAVEPOINT rs_ddl", src)
         self.assertIn("SAVEPOINT rs_tbl", src)
-        self.assertNotIn("conn.rollback()", src)          # ห้าม rollback ทั้งก้อนระหว่างกู้คืน
+        code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
+        self.assertNotIn("conn.rollback()", code)         # ห้าม rollback ทั้งก้อนระหว่างกู้คืน (ตัดบรรทัดคอมเมนต์ออก)
         i_schema, i_commit = src.find("CREATE SCHEMA IF NOT EXISTS"), src.find("conn.commit()")
         self.assertTrue(0 < i_schema < i_commit)       # commit schema ก่อนเริ่ม DDL
