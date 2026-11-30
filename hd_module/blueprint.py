@@ -8248,6 +8248,9 @@ def _uf_watch_limits():
         v = get_setting_value("uf_record_every_min", "")
         if v:
             out["record_every_min"] = int(v)
+        v2 = get_setting_value("uf_goal_allowance_ml", "")   # 30 พ.ย. 2569: เผื่อน้ำล้าง/กินระหว่างฟอก (DW มาก่อนเป้า)
+        if v2:
+            out["goal_allowance_ml"] = float(v2)
     except Exception:
         pass
     return out
@@ -12807,6 +12810,7 @@ def update_settings():
         "auto_mm", "auto_mm_line",                                   # 29 พ.ย. 2569: 🎬 Auto-M&M
         "lab_anti_error", "uf_rate_guard", "quality_targets", "rx_timeline",   # 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงจากโปรแกรมอื่น (อนุมัติ 1–4)
         "mm_idh_nadir_min",                                           # 30 พ.ย. 2569: Auto-M&M — SBP ต่ำสุด ≥ ค่านี้ (ไม่มีอาการ) = ความดันลดมาก ไม่ใช่ IDH
+        "uf_goal_allowance_ml",                                       # 30 พ.ย. 2569: UF Watch — เผื่อน้ำล้าง/กินระหว่างฟอก (ค่าเริ่มต้น 300)
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400

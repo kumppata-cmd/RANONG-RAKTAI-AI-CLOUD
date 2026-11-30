@@ -367,6 +367,13 @@
     <div class="setting-desc">ไม่กั้นการเริ่มรอบ — แค่เตือนพร้อมทางเลือก (ยืดเวลา / จำกัดเป้า) · ใช้เพดานเดียวกับ UF Planner</div>
     <div class="setting-status" id="status_uf_rate_guard"></div>
   </div>
+  <div class="form-group">
+    <label>UF Watch — เผื่อน้ำล้าง/กินระหว่างฟอก (mL) สำหรับกติกา "DW มาก่อนเป้าที่ตั้ง"</label>
+    <input class="form-control" type="number" id="setting_uf_goal_allowance_ml" min="0" max="1000" step="50" placeholder="300">
+    <div class="setting-desc">30 พ.ย. 2569: เป้าที่ควรเป็น = (น้ำหนักก่อนฟอก − DW) + ค่านี้ · ถ้าเป้าที่ตั้งสูงกว่านั้นเกิน 200 mL และอัตราปัจจุบันถึง DW อยู่แล้ว การ์ด UF Progress จะบอก "ไม่ต้องเร่ง · พิจารณาลดเป้า" แทน "ช้ากว่าแผน" · ทำงานตลอด ไม่มีสวิตช์ (เป็นการแก้คำแนะนำที่ขัดกันเอง)</div>
+    <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" style="padding:4px 10px" onclick="saveSetting('uf_goal_allowance_ml')">💾</button></div>
+    <div class="setting-status" id="status_uf_goal_allowance_ml"></div>
+  </div>
 </div>
 <div class="card setting-card">
   <div class="card-header"><span>🎯 Scorecard มาตรฐาน — ในรายงานคุณภาพ</span><button class="btn btn-primary save-btn" onclick="saveSetting('quality_targets')">💾 บันทึก</button></div>

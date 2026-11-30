@@ -17,11 +17,14 @@ Advisory only — the nurse/physician decides what to change on the machine.
 """
 from datetime import datetime, timedelta, timezone
 
-DEFAULTS = {"uf_max": 13.0, "uf_caution": 10.0, "record_every_min": 65, "behind_min_ml": 150, "behind_pct": 10}
+DEFAULTS = {"uf_max": 13.0, "uf_caution": 10.0, "record_every_min": 65, "behind_min_ml": 150, "behind_pct": 10,
+            # 30 พ.ย. 2569: "DW มาก่อนเป้าที่ตั้ง" — เป้าที่ควรเป็น = (น้ำหนักก่อน − DW) + เผื่อน้ำล้าง/กินระหว่างฟอก
+            "goal_allowance_ml": 300, "goal_over_dw_ml": 200}
 FLAG_TH = {"high_rate": "⛔ UF ต้องใช้อัตราเกินเพดาน", "no_record": "⏰ ยังไม่บันทึก UF", "overdue": "⏰ ไม่ได้บันทึก UF เกิน 1 ชม.",
            "behind": "🐢 UF ช้ากว่าแผน",
-           "target_reduced": "🎯 เป้าบนเครื่องต่ำกว่าที่แพทย์สั่ง", "caution": "⚠️ อัตรา UF ที่ต้องใช้สูง", "ok": "✅ UF ตามแผน", "no_goal": ""}
-PRIORITY = {"high_rate": 3, "no_record": 2, "overdue": 2, "behind": 2, "target_reduced": 2, "caution": 1, "ok": 0, "no_goal": 0}
+           "target_reduced": "🎯 เป้าบนเครื่องต่ำกว่าที่แพทย์สั่ง", "caution": "⚠️ อัตรา UF ที่ต้องใช้สูง", "ok": "✅ UF ตามแผน", "no_goal": "",
+           "dw_reached": "✅ อัตราปัจจุบันถึง DW แล้ว — ไม่ต้องเร่ง"}
+PRIORITY = {"high_rate": 3, "no_record": 2, "overdue": 2, "behind": 2, "target_reduced": 2, "caution": 1, "ok": 0, "no_goal": 0, "dw_reached": 1}
 
 
 def _utc(dt):
@@ -136,6 +139,36 @@ def evaluate(goal, removed, started_at, duration_h, dry_weight=None, last_record
                 ptxt += f" (ขาดเป้า {out['projected_short_ml']} mL)"
             out["projection_text"] = ptxt
     except (TypeError, ValueError):
+        pass
+    # 30 พ.ย. 2569 (ปรับปรุง): DW มาก่อนเป้าที่ตั้ง — ถ้าเป้าสูงกว่าที่ต้องถึง DW และอัตราปัจจุบันถึง DW อยู่แล้ว
+    # อย่าบอกให้ "เร่ง" (เคสจริง: ตัว 39 kg IDWG 0.8 แต่เป้า 1500 → ระบบบอกเร่งทั้งที่จะดึงเกิน DW 0.7 kg)
+    try:
+        if pre_weight and dw and goal > 0:
+            idwg_ml = (float(pre_weight) - float(dw)) * 1000.0
+            allowance = float(lim.get("goal_allowance_ml", 300))
+            need = int(round(max(0.0, idwg_ml) + allowance))
+            over = int(round(plan_goal - need))
+            out["dw_need_ml"], out["goal_over_dw_ml"], out["goal_allowance_ml"] = need, over, int(allowance)
+            if over > float(lim.get("goal_over_dw_ml", 200)):
+                note = f"เป้า {int(plan_goal)} สูงกว่าที่ต้องถึง DW ~{over} mL (IDWG {max(0.0, idwg_ml) / 1000:.1f} kg + เผื่อ {int(allowance)} mL = {need} mL)"
+                out["goal_over_dw_text"] = note
+                pvd = out.get("projected_vs_dw")
+                if flag in ("behind", "caution", "high_rate") and pvd is not None and pvd <= 0.2:
+                    out["flag_before_dw"] = flag
+                    flag = "dw_reached"
+                    out["flag"], out["flag_th"] = flag, FLAG_TH[flag]
+                    out["text"] = f"UF {int(rem)}/{int(goal)} mL ({out['pct']}%) · {note} → พิจารณาลดเป้าเป็น ~{need} mL แทนการเร่ง"
+                else:
+                    out["text"] = (out["text"] + " · " if out["text"] else "") + "⚠ " + note
+    except (TypeError, ValueError):
+        pass
+    # 30 พ.ย. 2569: จุดตรวจชั่วโมงถัดไป — ให้พยาบาลเทียบตอนวัดรอบหน้าโดยไม่ต้องคิด
+    try:
+        if left > 0.05:
+            nxt_h = int(elapsed) + 1
+            if nxt_h < dur + 0.01:
+                out["next_checkpoint"] = {"at_min": nxt_h * 60, "expected_ml": int(round(plan_goal * min(nxt_h, dur) / dur))}
+    except (TypeError, ValueError, NameError):
         pass
     return out
 
