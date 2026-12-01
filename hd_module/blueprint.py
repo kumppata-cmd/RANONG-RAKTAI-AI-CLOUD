@@ -14097,11 +14097,20 @@ def save_flowsheet_row(session_id):
         conn = psycopg2.connect(db_url, connect_timeout=5)
         with conn.cursor() as cur:
             # Check if row exists for this slot_time
-            cur.execute("""
-                SELECT id FROM hd_flowsheet
-                WHERE session_id = %s AND slot_time = %s
-            """, (session_id, slot_time))
-            existing = cur.fetchone()
+            # 1 ธ.ค. 2569: อ่านค่า BP/PR เดิม + vital_id ที่ผูกไว้ เพื่อให้การแก้ช่องเดิม "แก้แถว vital เดิม" ไม่แทรกซ้ำ
+            cur.execute("SAVEPOINT sp_sheet_lookup")
+            try:
+                cur.execute("""SELECT id, sbp, dbp, pr, vital_id FROM hd_flowsheet
+                               WHERE session_id = %s AND slot_time = %s""", (session_id, slot_time))
+                existing = cur.fetchone()
+                cur.execute("RELEASE SAVEPOINT sp_sheet_lookup")
+            except Exception:   # ยังไม่มีคอลัมน์ vital_id (ก่อน boot-fix) → แบบเดิม
+                cur.execute("ROLLBACK TO SAVEPOINT sp_sheet_lookup")
+                cur.execute("""SELECT id, sbp, dbp, pr, NULL FROM hd_flowsheet
+                               WHERE session_id = %s AND slot_time = %s""", (session_id, slot_time))
+                existing = cur.fetchone()
+            prev_bp = (existing[1], existing[2], existing[3]) if existing else (None, None, None)
+            linked_vital = existing[4] if existing else None
 
             params = {
                 "sbp": data.get("sbp"), "dbp": data.get("dbp"),
@@ -14160,26 +14169,50 @@ def save_flowsheet_row(session_id):
                 )
 
             # Mirror to hd_vital_signs so the session page timeline + dashboard see it
+            # 1 ธ.ค. 2569: 1 ช่องเวลา = 1 แถว vital — แก้ช่องเดิม (เติม BFR/UF ทีหลัง หรือแก้ BP) → UPDATE แถวที่ผูกไว้
+            # เดิม INSERT ใหม่ทุกครั้งที่บันทึกช่องที่มี SBP → BP ซ้ำหลายแถวเวลาใกล้กัน (พยาบาลแจ้ง 1 ธ.ค.)
             alert = None
+            def _bpn(v):
+                try:
+                    return int(float(v)) if v not in (None, "") else None
+                except (TypeError, ValueError):
+                    return v
+            bp_changed = tuple(_bpn(x) for x in (params["sbp"], params["dbp"], params["pr"])) != tuple(_bpn(x) for x in prev_bp)
             if params["sbp"]:
                 cur.execute("SAVEPOINT sp_sheet_vital")
                 try:
-                    cur.execute("""
-                        INSERT INTO hd_vital_signs
-                            (session_id, phase, sbp, dbp, heart_rate, temperature, spo2, recorded_at)
-                        VALUES (%s, 'intra', %s, %s, %s, %s, %s, NOW())
-                    """, (session_id, params["sbp"], params["dbp"], params["pr"],
-                          params["temp"], params["spo2"]))
+                    vid = None
+                    if linked_vital:
+                        cur.execute("""UPDATE hd_vital_signs SET sbp = %s, dbp = COALESCE(%s, dbp), heart_rate = COALESCE(%s, heart_rate),
+                                       temperature = COALESCE(%s, temperature), spo2 = COALESCE(%s, spo2)
+                                       WHERE id = %s AND session_id = %s RETURNING id""",
+                                    (params["sbp"], params["dbp"], params["pr"], params["temp"], params["spo2"], linked_vital, session_id))
+                        r = cur.fetchone()
+                        vid = r[0] if r else None
+                    if vid is None:
+                        cur.execute("""
+                            INSERT INTO hd_vital_signs
+                                (session_id, phase, sbp, dbp, heart_rate, temperature, spo2, recorded_at)
+                            VALUES (%s, 'intra', %s, %s, %s, %s, %s, NOW()) RETURNING id
+                        """, (session_id, params["sbp"], params["dbp"], params["pr"],
+                              params["temp"], params["spo2"]))
+                        vid = cur.fetchone()[0]
+                        bp_changed = True
+                        try:
+                            cur.execute("UPDATE hd_flowsheet SET vital_id = %s WHERE id = %s", (vid, row_id))
+                        except Exception:
+                            pass   # คอลัมน์ยังไม่มี → ครั้งหน้าแทรกใหม่แบบเดิม
                     cur.execute("RELEASE SAVEPOINT sp_sheet_vital")
                 except Exception as ve:
                     cur.execute("ROLLBACK TO SAVEPOINT sp_sheet_vital")
                     logger.warning("sheet→vital mirror failed: %s", ve)
-                # Same rules + LINE as the session page / quick BP
-                new_alerts = _process_vital_alerts(cur, session_id, sbp=params["sbp"], dbp=params["dbp"],
-                                                   hr=params["pr"], spo2=params["spo2"], temp=params["temp"])
-                if new_alerts:
-                    worst = sorted(new_alerts, key=lambda a: 0 if a["severity"] == "critical" else 1)[0]
-                    alert = {"severity": worst["severity"], "title": worst["title"]}
+                # Same rules + LINE as the session page / quick BP — เฉพาะเมื่อค่า BP/PR เปลี่ยน (ไม่เตือนซ้ำตอนเติมค่าเครื่อง)
+                if bp_changed:
+                    new_alerts = _process_vital_alerts(cur, session_id, sbp=params["sbp"], dbp=params["dbp"],
+                                                       hr=params["pr"], spo2=params["spo2"], temp=params["temp"])
+                    if new_alerts:
+                        worst = sorted(new_alerts, key=lambda a: 0 if a["severity"] == "critical" else 1)[0]
+                        alert = {"severity": worst["severity"], "title": worst["title"]}
 
             # Mirror UF to hd_uf_records so the session page UF progress updates
             # 16 พ.ย. 2569: ใช้ค่ารวมของแถวช่องเวลานั้น (ไม่ใช่เฉพาะช่องที่เพิ่งพิมพ์) และ 1 ช่องเวลา = 1 record

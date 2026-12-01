@@ -325,6 +325,8 @@ def _run_hd_migrations():
             # with standardised column names so every query uses one source.
             # Unified intra-HD record + idempotency (24 พ.ย. 2569, แพทย์สั่ง — บั๊กแถวซ้ำจาก retry/กดซ้ำ)
             fixes.append("ALTER TABLE hd_flowsheet ADD COLUMN IF NOT EXISTS dfr INTEGER")
+            # 1 ธ.ค. 2569: ผูกช่องเวลาของ Sheet กับแถว vital ที่สะท้อนไป — แก้ช่องเดิมซ้ำ = แก้แถวเดิม ไม่แทรกใหม่ (พยาบาลเจอ BP ซ้ำ)
+            fixes.append("ALTER TABLE hd_flowsheet ADD COLUMN IF NOT EXISTS vital_id INTEGER")
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_intra_submissions (
                     id SERIAL PRIMARY KEY,

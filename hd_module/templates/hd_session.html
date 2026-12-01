@@ -1666,10 +1666,16 @@ function editUfGoal(){
       try{ loadUfCoach(); }catch(e){}
     }).catch(()=>showToast('เครือข่ายขัดข้อง','danger'));
 }
+/* 1 ธ.ค. 2569: โหลดซ้ำ (เช่น หลังแก้เป้า UF) ต้องแทนที่รายการที่ server ยืนยันแล้ว ไม่ใช่ต่อท้าย —
+   เดิม push ซ้ำทุกครั้ง → "Vital Signs 16 ครั้ง" ทุกแถวคู่ (ข้อมูลใน DB ไม่ซ้ำ แค่จอแสดงซ้ำ) · รายการที่ยังรอส่ง (⏳/📶/❌) คงไว้ */
+function _dropConfirmed(type){
+  for(let i=timeline.length-1;i>=0;i--){ const e=timeline[i]; if(e.type===type && !e.status) timeline.splice(i,1); }
+}
 function loadSessionRecords(sid, headers, live){
   hdFetch('/hd/api/v1/sessions/'+sid+'/vitals')
     .then(r=>r.ok?r.json():Promise.reject())
     .then(vd=>{
+      _dropConfirmed('vital');
       (vd.vitals||[]).forEach(v=>{
         timeline.push({ time: hdTime(v.recorded_at), ts:_tsOf(v.recorded_at), phase:v.phase, vid:v.id,
                         type:'vital', sbp:v.sbp, dbp:v.dbp, hr:v.hr||v.heart_rate, spo2:v.spo2, temp:v.temp });
@@ -1689,6 +1695,7 @@ function loadSessionRecords(sid, headers, live){
       ud.records = (ud.records||[]).slice().sort((a,b)=>_tsOf(a.recorded_at)-_tsOf(b.recorded_at));
       _ufRecords = (ud.records||[]).map(u=>({t:u.recorded_at, removed:u.uf_removed})).filter(x=>x.t && x.removed!=null);
       drawUfChart();
+      _dropConfirmed('uf');
       (ud.records||[]).forEach(u=>{
         if(u.uf_removed > lastUf) lastUf = u.uf_removed;
         if(u.uf_removed > _lastUfRemoved) _lastUfRemoved = u.uf_removed;
