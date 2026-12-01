@@ -6,7 +6,7 @@
 วิธี: ห่อ LINE_PUSH_FN / LINE_PUSH_MESSAGES_FN ของแอป (ทุกการ push ของ HD ผ่านสองฟังก์ชันนี้) แบบ idempotent
   - ผู้รับที่เป็นเจ้าหน้าที่/กลุ่ม (physician_line_id · alert_recipients · nurse_group_id · id ขึ้นต้น C/R) → ส่งตามเดิมเสมอ
   - ผู้รับอื่น (= ผู้ป่วย/ญาติ) → นับข้อความที่ส่งแล้ววันนี้ (เวลาไทย) ใน hd_patient_push_log (เก็บ hash ของ id ไม่เก็บ id จริง)
-      · ข้อความด่วน (🚨 / วิกฤต / ด่วน / ยกเลิกนัด) ไม่นับงบและไม่ถูกกัน
+      · ข้อความด่วน (🚨 / วิกฤต / ด่วน / ยกเลิกนัด) ไม่นับงบและไม่ถูกกัน · เตือนฟอก/เช็กอิน นับงบแต่ไม่ถูกกัน (1 ธ.ค.)
       · เกินงบ (ค่าเริ่มต้น 3/วัน) → ไม่ส่ง, บันทึก suppressed=TRUE เพื่อให้เห็นว่าอะไรถูกกัน
   - สวิตช์ ⚙️ patient_msg_budget ปิดเป็นค่าเริ่มต้น → ตัวห่อเป็น pass-through 100 %
   - DB ล่ม/ตารางยังไม่มี → ส่งตามเดิม (งบไม่เคยทำให้ข้อความหาย เพราะระบบล้ม)
@@ -23,6 +23,9 @@ SETTING_KEY = "patient_msg_budget"
 MAX_KEY = "patient_msg_budget_max"
 DEFAULT_MAX = 3
 URGENT_MARKS = ("🚨", "วิกฤต", "ด่วน", "ยกเลิกนัด", "เลื่อนนัด", "ฉุกเฉิน")
+# 1 ธ.ค. 2569: ข้อความ "นัดหมาย" ไม่ถูกกันด้วยงบ — เตือนฟอกพรุ่งนี้ 18:00 และลิงก์เช็กอินเช้าวันฟอก คือสิ่งที่ผู้ป่วยต้องได้ทุกครั้ง
+# (พบว่าผู้ป่วยทดสอบไม่ได้รับเช็กอินหลัง 27 พ.ย. เมื่อเปิดงบ 3/วัน) · ยังนับรวมในงบเพื่อให้ข้อความอื่น ๆ ถูกกันแทน
+ESSENTIAL_KINDS = ("urgent", "checkin", "reminder")
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS hd_patient_push_log (
@@ -154,7 +157,7 @@ def decide(user_id, text, now=None, conn_factory=_conn, enabled=None, limit=None
                     _STATE["table_ok"] = True
                 rh = _hash(user_id)
                 n = _count_today(cur, rh, day_start)
-                suppress = kind != "urgent" and n >= limit
+                suppress = kind not in ESSENTIAL_KINDS and n >= limit
                 prev = (text if isinstance(text, str) else _preview_of(text))[:80]
                 cur.execute("INSERT INTO hd_patient_push_log (recipient_hash, kind, preview, suppressed) VALUES (%s,%s,%s,%s)",
                             (rh, kind, prev, suppress))

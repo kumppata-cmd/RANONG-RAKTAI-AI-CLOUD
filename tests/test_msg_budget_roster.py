@@ -68,6 +68,15 @@ class BudgetTest(unittest.TestCase):
         self.assertTrue(any(r[3] for r in self.db))                     # suppressed row logged
         self.assertTrue(all(len(r[0]) == 40 for r in self.db))         # hash, never the id
 
+    def test_checkin_and_reminder_never_suppressed(self):
+        """1 ธ.ค. 2569: เช็กอิน/เตือนฟอก = ข้อความนัดหมาย ต้องถึงผู้ป่วยแม้งบเต็ม (ข้อความอื่นยังถูกกัน)"""
+        self.assertEqual(self.d("Upat", "ผลเลือดใหม่มาแล้ว")[0], "send")
+        self.assertEqual(self.d("Upat", "สรุปหลังฟอก")[0], "send")
+        self.assertEqual(self.d("Upat", "💡 tip วันนี้")[0], "suppress")
+        self.assertEqual(self.d("Upat", "🌅 สวัสดีตอนเช้า — วันนี้มีนัดฟอกเลือด ช่วยตอบ 3 ข้อ https://x/hd/checkin/abc"), ("send", "checkin"))
+        self.assertEqual(self.d("Upat", "พรุ่งนี้นัดฟอกเลือด เตียง 3"), ("send", "reminder"))
+        self.assertEqual(self.d("Upat", "สรุปเดือน")[0], "suppress")
+
     def test_disabled_is_pass_through(self):
         self.assertEqual(mb.decide("Upat", "x", conn_factory=self.cf, enabled=False)[0], "pass")
 
