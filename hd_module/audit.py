@@ -15,6 +15,39 @@ logger = logging.getLogger(__name__)
 _audit_store: list[dict] = []
 
 
+_PERSIST_SQL = """INSERT INTO hd_audit_logs (user_id, action, resource_type, resource_id, old_values, new_values, ip_address, user_agent, created_at)
+                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())"""
+_persist_disabled = {"until": 0.0}
+
+
+def _persist_async(entry):
+    import os
+    import threading
+    import time
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url or time.time() < _persist_disabled["until"]:
+        return
+
+    def _w():
+        try:
+            import psycopg2
+            c = psycopg2.connect(db_url, connect_timeout=3)
+            c.autocommit = True
+            with c.cursor() as cur:
+                cur.execute(_PERSIST_SQL, (entry.get("user_id"), (entry.get("action") or "")[:100], (entry.get("resource_type") or "")[:50],
+                                           (entry.get("resource_id") if isinstance(entry.get("resource_id"), int) else None),
+                                           entry.get("old_values"), entry.get("new_values"),
+                                           (entry.get("ip_address") or "")[:45], (entry.get("user_agent") or "")[:200]))
+            c.close()
+        except Exception as e:  # noqa: BLE001
+            _persist_disabled["until"] = time.time() + 300   # DB ล้ม/ตารางไม่มี → พัก 5 นาที ไม่ spam
+            logger.info("audit persist off 5 min: %s", type(e).__name__)
+    try:
+        threading.Thread(target=_w, daemon=True, name="hd-audit-persist").start()
+    except Exception:
+        pass
+
+
 def log_action(
     user_id: Optional[int],
     action: str,
@@ -76,6 +109,9 @@ def log_action(
     else:
         _audit_store.append(entry)
         entry["id"] = len(_audit_store)
+        # 1 ธ.ค. 2569 (อนุมัติ ง — ตามรอยรอบฟอก): production ไม่เคยส่ง db_session → ประวัติการแก้ไขหายทุกครั้งที่ restart
+        # เขียนลง hd_audit_logs เบื้องหลัง (best-effort, ไม่หน่วง request, ล้ม = เงียบ)
+        _persist_async(entry)
 
     # Never log patient data or secrets in application logs
     logger.info(

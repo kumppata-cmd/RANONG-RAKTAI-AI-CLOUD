@@ -327,6 +327,9 @@ def _run_hd_migrations():
             fixes.append("ALTER TABLE hd_flowsheet ADD COLUMN IF NOT EXISTS dfr INTEGER")
             # 1 ธ.ค. 2569: ผูกช่องเวลาของ Sheet กับแถว vital ที่สะท้อนไป — แก้ช่องเดิมซ้ำ = แก้แถวเดิม ไม่แทรกใหม่ (พยาบาลเจอ BP ซ้ำ)
             fixes.append("ALTER TABLE hd_flowsheet ADD COLUMN IF NOT EXISTS vital_id INTEGER")
+            # 1 ธ.ค. 2569 (อนุมัติ ก): ทางเขียนกลาง record_core — ทุกแถว Vital/UF รู้ว่ามาจากทางไหน
+            fixes.append("ALTER TABLE hd_vital_signs ADD COLUMN IF NOT EXISTS source VARCHAR(24)")
+            fixes.append("ALTER TABLE hd_uf_records ADD COLUMN IF NOT EXISTS source VARCHAR(24)")
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_intra_submissions (
                     id SERIAL PRIMARY KEY,

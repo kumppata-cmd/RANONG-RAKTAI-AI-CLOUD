@@ -45,8 +45,10 @@ class SavePreHdTests(unittest.TestCase):
                          "vascular_access": "AVF", "hep_drug": "standard", "hep_bolus": 2000, "hep_maintenance": 500})
         ins = [a for s, a in zip(cur.sql, cur.args) if "INSERT INTO hd_vital_signs" in s]
         self.assertEqual(len(ins), 1)
-        self.assertEqual(ins[0][:6], (86, 130, 80, 82, 36.6, 98))
-        self.assertEqual(ins[0][6], "บวม, เหนื่อย")
+        # 1 ธ.ค. 2569: ผ่าน record_core — (session_id, phase, ts, sbp, dbp, hr, temp, spo2, rr, symptoms, nurse_id, source)
+        self.assertEqual((ins[0][0], ins[0][1]) + tuple(ins[0][3:8]), (86, "pre", 130, 80, 82, 36.6, 98))
+        self.assertEqual(ins[0][9], "บวม, เหนื่อย")
+        self.assertEqual(ins[0][11], "pre_hd")
         upd = [a for s, a in zip(cur.sql, cur.args) if "UPDATE hd_sessions SET pre_symptoms" in s][0]
         self.assertEqual(upd[:4], ("บวม, เหนื่อย", "FX80", 3, "AVF"))
         self.assertEqual(upd[4], "standard 2000+500/h")
@@ -57,7 +59,7 @@ class SavePreHdTests(unittest.TestCase):
 
     def test_failure_is_contained(self):
         cur = self._run({"pre_sbp": 120}, fail_on=("INSERT INTO hd_vital_signs", "UPDATE hd_sessions"))
-        self.assertIn("ROLLBACK TO SAVEPOINT sp_pre_vital", cur.sql)
+        self.assertIn("ROLLBACK TO SAVEPOINT rc_v", cur.sql)      # record_core กักความล้มเหลวไว้เอง
         self.assertIn("ROLLBACK TO SAVEPOINT sp_pre_sess", cur.sql)
 
 

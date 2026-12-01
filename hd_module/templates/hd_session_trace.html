@@ -1,0 +1,79 @@
+{% extends "hd_base.html" %}
+{% block title %}🧭 ตามรอยรอบฟอก{% endblock %}
+{% block page_title %}🧭 ตามรอยรอบฟอก — ค่านี้มาจากไหน ไปถึงไหนแล้ว{% endblock %}
+{% block content %}
+<style>
+  .st-card{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--card);margin-bottom:10px}
+  .st-pill{font-size:.72rem;border-radius:999px;padding:1px 8px;border:1px solid var(--border);background:var(--bg);white-space:nowrap}
+  .st-row{display:grid;grid-template-columns:76px 1fr;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:.84rem;align-items:start}
+  .st-row:last-child{border-bottom:none}
+  .st-k-vital{border-left:4px solid #e74c3c;padding-left:6px}
+  .st-k-uf{border-left:4px solid #3498db;padding-left:6px}
+  .st-k-sheet{border-left:4px solid #8e44ad;padding-left:6px}
+  .st-k-alert{border-left:4px solid #e67e22;padding-left:6px}
+  .st-k-audit{border-left:4px solid #95a5a6;padding-left:6px}
+  .st-meta{font-size:.72rem;color:var(--fg-muted)}
+  .st-ok{color:#1e8449;font-weight:700}.st-no{color:#c0392b;font-weight:700}.st-na{color:var(--fg-muted)}
+  .st-filter button{font-size:.76rem;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--bg);cursor:pointer}
+  .st-filter button.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+</style>
+<div class="st-card" id="stHead">กำลังโหลด…</div>
+<div class="st-card">
+  <div style="font-weight:800;margin-bottom:6px">🎯 ปลายทาง — ข้อมูลรอบนี้ไปถึงไหนแล้ว</div>
+  <div id="stDest" class="st-meta">…</div>
+</div>
+<div class="st-card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+    <div style="font-weight:800">🧾 แหล่งที่มา — ทุกค่าในรอบนี้ (เรียงตามเวลา)</div>
+    <div class="st-filter" id="stFilter">
+      <button class="on" data-k="all" onclick="stF('all',this)">ทั้งหมด</button>
+      <button data-k="vital" onclick="stF('vital',this)">❤️ Vital</button>
+      <button data-k="uf" onclick="stF('uf',this)">💧 UF</button>
+      <button data-k="sheet" onclick="stF('sheet',this)">📋 Sheet</button>
+      <button data-k="alert" onclick="stF('alert',this)">🚨 Alert</button>
+      <button data-k="audit" onclick="stF('audit',this)">✏️ แก้ไข</button>
+    </div>
+  </div>
+  <div id="stSrc" class="st-meta" style="margin:6px 0"></div>
+  <div id="stEvents">…</div>
+  <div class="st-meta" style="margin-top:8px">หน้านี้อ่านอย่างเดียว · "แหล่งที่มา" มาจากคอลัมน์ source ที่ระบบใส่ให้ทุกแถวตั้งแต่ 1 ธ.ค. 2569 (แถวเก่ากว่านั้นขึ้น "ไม่ระบุ") · "บันทึกช้า" = บันทึกหลังเวลาวัดเกิน 10 นาที (ลงย้อนหลัง)</div>
+</div>
+<script>
+const SID = {{ session_id }};
+let _ev = [], _filter = 'all';
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function stF(k, btn){ _filter = k; document.querySelectorAll('#stFilter button').forEach(b=>b.classList.toggle('on', b===btn)); stRender(); }
+function stRender(){
+  const el = document.getElementById('stEvents');
+  const rows = _ev.filter(e=>_filter==='all'||e.kind===_filter);
+  if(!rows.length){ el.innerHTML = '<div class="st-meta">ไม่มีรายการ</div>'; return; }
+  const ICON = {vital:'❤️', uf:'💧', sheet:'📋', alert:'🚨', audit:'✏️'};
+  el.innerHTML = rows.map(e=>`<div class="st-row st-k-${esc(e.kind)}">
+      <div><b>${esc(e.at||'-')}</b>${e.phase?'<br><span class="st-pill">'+esc(e.phase)+'</span>':''}</div>
+      <div>${ICON[e.kind]||''} ${esc(e.text)}${e.link?' <span class="st-pill">🔗 '+esc(e.link)+'</span>':''}
+        <div class="st-meta">จาก <b>${esc(e.source)}</b>${e.by_name?' · โดย '+esc(e.by_name):''}${e.saved&&e.saved!==e.at?' · บันทึกเมื่อ '+esc(e.saved):''}${e.late?' · <span style="color:#e67e22">บันทึกช้า/ลงย้อนหลัง</span>':''}${e.id?' · #'+e.id:''}</div>
+      </div></div>`).join('');
+}
+async function stLoad(){
+  try{
+    const r = await hdFetch('/hd/api/v1/sessions/'+SID+'/trace'); const d = await r.json();
+    if(!r.ok || d.error) throw new Error(d.error||r.status);
+    const s = d.session, c = d.counts;
+    document.getElementById('stHead').innerHTML = `
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center">
+        <div><b style="font-size:1.05rem">${esc(s.name)}</b> <span class="st-pill">HN ${esc(s.hn)}</span> <span class="st-pill">${esc(s.date)} · ${esc(s.shift)} · เตียง ${esc(s.bed)}</span> <span class="st-pill">${esc(s.status)}</span></div>
+        <div><a class="btn btn-secondary" href="/hd/session/${SID}" style="padding:4px 10px">← หน้ารอบฟอก</a></div>
+      </div>
+      <div class="st-meta" style="margin-top:6px">เริ่ม ${esc(s.started||'-')} · จบ ${esc(s.ended||'-')} · สร้างรอบ ${esc(s.created||'-')} · แก้ล่าสุด ${esc(s.updated||'-')}${s.bed_released?' · ปล่อยเตียง '+esc(s.bed_released):''}
+        · เป้า UF ${esc(s.uf_goal??'-')} · ได้จริง ${s.actual_uf!=null?Math.round(s.actual_uf):'-'} mL · น้ำหนัก ${esc(s.pre_weight??'-')} → ${esc(s.post_weight??'-')} kg</div>
+      <div class="st-meta" style="margin-top:4px">Vital ${c.vital} · UF ${c.uf} · ช่อง Sheet ${c.sheet} · Alert ${c.alert} · บันทึกการแก้ไข ${c.audit}${c.no_source?' · <span style="color:#e67e22">ไม่ระบุแหล่ง '+c.no_source+' (ก่อน 1 ธ.ค.)</span>':''}</div>`;
+    document.getElementById('stDest').innerHTML = (d.destinations||[]).map(x=>`<div style="padding:4px 0;font-size:.84rem">
+        <span class="${x.ok===true?'st-ok':x.ok===false?'st-no':'st-na'}">${x.ok===true?'✅':x.ok===false?'❌':'•'}</span> <b>${esc(x.name)}</b> — ${esc(x.note)}${x.url?' <a href="'+esc(x.url)+'" target="_blank">เปิด →</a>':''}</div>`).join('');
+    const bs = d.by_source||{};
+    document.getElementById('stSrc').innerHTML = Object.keys(bs).length ? 'Vital/UF ตามแหล่ง: ' + Object.entries(bs).map(([k,v])=>`<span class="st-pill">${esc(k)} ${v}</span>`).join(' ') : '';
+    _ev = d.events||[]; stRender();
+  }catch(e){ document.getElementById('stHead').innerHTML = '<span class="st-no">โหลดไม่ได้: '+esc(e.message||e)+'</span>'; }
+}
+stLoad();
+</script>
+{% endblock %}

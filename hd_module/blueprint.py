@@ -5906,17 +5906,10 @@ def _save_pre_hd(cur, session_id, data):
     sym = data.get("pre_symptoms")
     sym_txt = ", ".join(str(x)[:40] for x in sym)[:500] if isinstance(sym, list) else (str(sym)[:500] if sym else None)
     if any(v is not None for v in (sbp, dbp, hr, temp, spo2)):
-        cur.execute("SAVEPOINT sp_pre_vital")
-        try:
-            cur.execute("""
-                INSERT INTO hd_vital_signs (session_id, phase, sbp, dbp, heart_rate, temperature, spo2,
-                                            symptoms, nurse_id, recorded_at)
-                VALUES (%s, 'pre', %s, %s, %s, %s, %s, %s, %s, NOW())
-            """, (session_id, sbp, dbp, hr, temp, spo2, sym_txt, _safe_int(g.get("hd_user_id"))))
-            cur.execute("RELEASE SAVEPOINT sp_pre_vital")
-        except Exception as e:
-            cur.execute("ROLLBACK TO SAVEPOINT sp_pre_vital")
-            logger.warning("pre vital save error: %s", e)
+        # 1 ธ.ค. 2569: ผ่านทางกลาง record_core (source=pre_hd, กันซ้ำ 2 นาที)
+        from .record_core import record_vital as _rc_vital
+        _rc_vital(cur, session_id, phase="pre", sbp=sbp, dbp=dbp, hr=hr, temp=temp, spo2=spo2, symptoms=sym_txt,
+                  nurse_id=_safe_int(g.get("hd_user_id")), source="pre_hd")
     hep = None
     if data.get("hep_drug"):
         hep = str(data.get("hep_drug"))[:20]
@@ -7943,19 +7936,21 @@ def intra_record(session_id):
             result = {"session_id": session_id, "recorded_at": rec_ts.isoformat() + "Z",
                       "vital_id": None, "uf_id": None, "flowsheet_id": None,
                       "slot_time": None, "alerts": []}
+            from .record_core import record_vital as _rc_vital, record_uf as _rc_uf, norm_source as _rc_src
+            _src = _rc_src(data.get("source") or "intra_record")
             if has_vital:
-                cur.execute("""INSERT INTO hd_vital_signs
-                                   (session_id, phase, recorded_at, sbp, dbp, heart_rate,
-                                    temperature, spo2, respiratory_rate, nurse_id)
-                               VALUES (%s, 'intra'::hd_vital_phase, %s, %s, %s, %s, %s, %s, %s, %s)
-                               RETURNING id""",
-                            (session_id, rec_ts, sbp, dbp, hr, temp, spo2, rr, uid))
-                result["vital_id"] = cur.fetchone()[0]
-                try:
-                    result["alerts"] = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp,
-                                                             hr=hr, spo2=spo2, temp=temp) or []
-                except Exception as ae:
-                    logger.warning("intra_record alerts: %s", ae)
+                # 1 ธ.ค. 2569: ทางกลาง — ค่าเดิมภายใน 2 นาที = ซ้ำ (ไม่แทรก ไม่ประเมิน alert ซ้ำ)
+                _rv = _rc_vital(cur, session_id, phase="intra", sbp=sbp, dbp=dbp, hr=hr, temp=temp, spo2=spo2, rr=rr,
+                                nurse_id=uid, recorded_at=rec_ts, source=_src)
+                result["vital_id"] = _rv["id"]
+                if _rv["duplicate_of"]:
+                    result["duplicate"] = True
+                elif _rv["created"]:
+                    try:
+                        result["alerts"] = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp,
+                                                                 hr=hr, spo2=spo2, temp=temp) or []
+                    except Exception as ae:
+                        logger.warning("intra_record alerts: %s", ae)
             if has_uf:
                 if uf_remaining is None and uf_removed is not None and uf_goal is not None:
                     uf_remaining = max(0.0, float(uf_goal) - uf_removed)
@@ -7968,13 +7963,12 @@ def intra_record(session_id):
                     _mt, _ex = 0, 0
                 _uf_notes = ";".join(x for x in (f"target={_mt}" if 0 < _mt <= 10000 else "",
                                                  f"extend={_ex}" if 0 < _ex <= 240 else "") if x) or None
-                cur.execute("""INSERT INTO hd_uf_records
-                                   (session_id, slot_time, uf_removed, uf_rate, uf_remaining,
-                                    recorded_at, nurse_id, notes)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                            (session_id, (rec_ts + _td(hours=7)).strftime("%H:%M"),
-                             uf_removed, uf_rate, uf_remaining, rec_ts, uid, _uf_notes))
-                result["uf_id"] = cur.fetchone()[0]
+                _ru = _rc_uf(cur, session_id, uf_removed=uf_removed, uf_rate=uf_rate, uf_remaining=uf_remaining,
+                             recorded_at=rec_ts, slot_time=(rec_ts + _td(hours=7)).strftime("%H:%M"),
+                             notes=_uf_notes, nurse_id=uid, source=_src)
+                result["uf_id"] = _ru["id"]
+                if _ru["duplicate_of"]:
+                    result["duplicate"] = True
                 if uf_removed is not None:
                     cur.execute("UPDATE hd_sessions SET actual_uf = %s WHERE id = %s",
                                 (uf_removed, session_id))
@@ -8134,37 +8128,22 @@ def record_vital(session_id):
             import psycopg2
             conn_fb = psycopg2.connect(db_url_fb, connect_timeout=5)
             with conn_fb.cursor() as cur_fb:
-                try:
-                    cur_fb.execute("""
-                        INSERT INTO hd_vital_signs
-                            (session_id, phase, sbp, dbp, heart_rate, temperature, spo2, recorded_at)
-                        VALUES (%s, %s::hd_vital_phase, %s, %s, %s, %s, %s, NOW())
-                        RETURNING id
-                    """, (session_id, phase,
-                          data.get("sbp"), data.get("dbp"), data.get("hr"),
-                          data.get("temp"), data.get("spo2")))
-                except Exception:
-                    conn_fb.rollback()
-                    cur_fb.execute("""
-                        INSERT INTO hd_vital_signs
-                            (session_id, phase, sbp, dbp, heart_rate, temperature, spo2, recorded_at)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                        RETURNING id
-                    """, (session_id, phase,
-                          data.get("sbp"), data.get("dbp"), data.get("hr"),
-                          data.get("temp"), data.get("spo2")))
-                vid = cur_fb.fetchone()[0]
-                if entry_ts is not None:
-                    cur_fb.execute("UPDATE hd_vital_signs SET recorded_at = %s WHERE id = %s",
-                                   (entry_ts, vid))
-                new_alerts = _process_vital_alerts(
-                    cur_fb, session_id, sbp=data.get("sbp"), dbp=data.get("dbp"),
-                    hr=data.get("hr"), spo2=data.get("spo2"), temp=data.get("temp"))
+                # 1 ธ.ค. 2569: ทางกลาง record_core (source=vital_modal / ที่ client ระบุ) — กันซ้ำ 2 นาที
+                from .record_core import record_vital as _rc_vital, norm_source as _rc_src
+                _rv = _rc_vital(cur_fb, session_id, phase=phase, sbp=data.get("sbp"), dbp=data.get("dbp"), hr=data.get("hr"),
+                                temp=data.get("temp"), spo2=data.get("spo2"), nurse_id=_safe_int(g.get("hd_user_id")),
+                                recorded_at=entry_ts, source=_rc_src(data.get("source") or "vital_modal"))
+                vid = _rv["id"]
+                new_alerts = []
+                if _rv["created"]:
+                    new_alerts = _process_vital_alerts(
+                        cur_fb, session_id, sbp=data.get("sbp"), dbp=data.get("dbp"),
+                        hr=data.get("hr"), spo2=data.get("spo2"), temp=data.get("temp"))
                 conn_fb.commit()
             conn_fb.close()
             _resp = {"session_id": session_id, "phase": phase, "recorded": True,
                             "vital_id": vid, "alerts": new_alerts,
-                            "alert_count": len(new_alerts)}
+                            "alert_count": len(new_alerts), "duplicate": bool(_rv.get("duplicate_of"))}
             _idem_store_conn(session_id, _ikey, "vital", _resp)
             return jsonify(_resp), 201
         except Exception as ve:
@@ -8393,13 +8372,16 @@ def record_uf(session_id):
             if _uf_ts is not None:
                 from datetime import timedelta as _td
                 slot_time = (_uf_ts + _td(hours=7)).strftime("%H:%M")
-            cur.execute("""
-                INSERT INTO hd_uf_records
-                    (session_id, slot_time, uf_removed, uf_rate, uf_remaining, notes, recorded_at)
-                VALUES (%s, %s, %s, %s, %s, %s, COALESCE(%s, NOW()))
-                RETURNING id
-            """, (session_id, slot_time, uf_removed, uf_rate, uf_remaining, notes, _uf_ts))
-            rec_id = cur.fetchone()[0]
+            # 1 ธ.ค. 2569: ทางกลาง record_core — 1 ช่องเวลา = 1 แถว, ค่าเดิมภายใน 2 นาที = ซ้ำ
+            from .record_core import record_uf as _rc_uf, norm_source as _rc_src
+            _ru = _rc_uf(cur, session_id, uf_removed=uf_removed, uf_rate=uf_rate, uf_remaining=uf_remaining,
+                         recorded_at=_uf_ts, slot_time=slot_time or None, notes=notes or None,
+                         nurse_id=_safe_int(g.get("hd_user_id")), source=_rc_src(data.get("source") or "vital_modal"))
+            rec_id = _ru["id"]
+            if rec_id is None:
+                conn.rollback()
+                conn.close()
+                return jsonify({"error": "บันทึก UF ไม่สำเร็จ"}), 400
 
             # Update session's actual_uf to latest cumulative value
             cur.execute("""
@@ -14181,23 +14163,17 @@ def save_flowsheet_row(session_id):
             if params["sbp"]:
                 cur.execute("SAVEPOINT sp_sheet_vital")
                 try:
+                    from .record_core import record_vital as _rc_vital, update_vital as _rc_update, norm_source as _rc_src
+                    _src = _rc_src(data.get("source") or "sheet")
                     vid = None
-                    if linked_vital:
-                        cur.execute("""UPDATE hd_vital_signs SET sbp = %s, dbp = COALESCE(%s, dbp), heart_rate = COALESCE(%s, heart_rate),
-                                       temperature = COALESCE(%s, temperature), spo2 = COALESCE(%s, spo2)
-                                       WHERE id = %s AND session_id = %s RETURNING id""",
-                                    (params["sbp"], params["dbp"], params["pr"], params["temp"], params["spo2"], linked_vital, session_id))
-                        r = cur.fetchone()
-                        vid = r[0] if r else None
+                    if linked_vital and _rc_update(cur, linked_vital, session_id, sbp=params["sbp"], dbp=params["dbp"], hr=params["pr"],
+                                                   temp=params["temp"], spo2=params["spo2"], source=_src):
+                        vid = linked_vital
                     if vid is None:
-                        cur.execute("""
-                            INSERT INTO hd_vital_signs
-                                (session_id, phase, sbp, dbp, heart_rate, temperature, spo2, recorded_at)
-                            VALUES (%s, 'intra', %s, %s, %s, %s, %s, NOW()) RETURNING id
-                        """, (session_id, params["sbp"], params["dbp"], params["pr"],
-                              params["temp"], params["spo2"]))
-                        vid = cur.fetchone()[0]
-                        bp_changed = True
+                        _rv = _rc_vital(cur, session_id, phase="intra", sbp=params["sbp"], dbp=params["dbp"], hr=params["pr"],
+                                        temp=params["temp"], spo2=params["spo2"], nurse_id=_safe_int(g.get("hd_user_id")), source=_src)
+                        vid = _rv["id"]
+                        bp_changed = bool(_rv["created"])
                         try:
                             cur.execute("UPDATE hd_flowsheet SET vital_id = %s WHERE id = %s", (vid, row_id))
                         except Exception:
@@ -14249,19 +14225,11 @@ def save_flowsheet_row(session_id):
                         _adj = ";".join(x for x in (f"target={_mt}" if 0 < _mt <= 10000 else "",
                                                     f"extend={_ex}" if 0 < _ex <= 240 else "") if x)
                         notes_v = f"sheet;{_adj}" if _adj else "sheet"
-                        cur.execute("""SELECT id FROM hd_uf_records WHERE session_id = %s AND slot_time = %s
-                                       AND notes LIKE 'sheet%%' ORDER BY id DESC LIMIT 1""", (session_id, slot_time))
-                        ex = cur.fetchone()
-                        if ex:
-                            cur.execute("""UPDATE hd_uf_records SET uf_removed = %s, uf_rate = %s, uf_remaining = %s,
-                                           notes = %s, recorded_at = COALESCE(%s, recorded_at) WHERE id = %s""",
-                                        (removed, rate, rem_ml, notes_v, slot_ts, ex[0]))
-                        else:
-                            cur.execute("""
-                                INSERT INTO hd_uf_records (session_id, slot_time, uf_removed, uf_rate, uf_remaining,
-                                                           notes, recorded_at)
-                                VALUES (%s, %s, %s, %s, %s, %s, COALESCE(%s, NOW()))
-                            """, (session_id, slot_time, removed, rate, rem_ml, notes_v, slot_ts))
+                        # 1 ธ.ค. 2569: ทางกลาง record_core — 1 ช่องเวลา = 1 แถว (UPDATE ถ้ามี)
+                        from .record_core import record_uf as _rc_uf
+                        _rc_uf(cur, session_id, uf_removed=removed, uf_rate=rate, uf_remaining=rem_ml, recorded_at=slot_ts,
+                               slot_time=slot_time, notes=notes_v, nurse_id=_safe_int(g.get("hd_user_id")),
+                               source=(data.get("source") or "sheet"))
                         # actual_uf = ค่าสะสมสูงสุดของรอบ (แก้ช่องเก่าไม่ทำให้ถอยหลัง) — กติกาเดียวกับ UF Watch
                         cur.execute("""UPDATE hd_sessions SET actual_uf = (SELECT MAX(uf_removed) FROM hd_uf_records
                                        WHERE session_id = %s AND uf_removed > 0) WHERE id = %s""", (session_id, session_id))
@@ -15880,15 +15848,17 @@ def quick_vital_entry(session_id):
                 conn.close()
                 return jsonify({"error": "Session ไม่อยู่ระหว่างฟอก"}), 400
 
-            cur.execute("""
-                INSERT INTO hd_vital_signs (session_id, phase, sbp, dbp, heart_rate, recorded_at)
-                VALUES (%s, 'intra', %s, %s, %s, NOW())
-                RETURNING id
-            """, (session_id, sbp, dbp, hr))
-            vital_id = cur.fetchone()[0]
+            # 1 ธ.ค. 2569: ทางกลาง record_core (source=quick) — กันซ้ำ 2 นาที, alert เฉพาะแถวใหม่
+            from .record_core import record_vital as _rc_vital
+            _rv = _rc_vital(cur, session_id, phase="intra", sbp=sbp, dbp=dbp, hr=hr, nurse_id=_safe_int(g.get("hd_user_id")), source="quick")
+            vital_id = _rv["id"]
+            if vital_id is None:
+                conn.rollback()
+                conn.close()
+                return jsonify({"error": "บันทึกไม่สำเร็จ (ค่าอยู่นอกช่วงที่รับได้?)"}), 400
 
             # Evaluate alert rules (shared with the session page) + LINE physician
-            new_alerts = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp, hr=hr)
+            new_alerts = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp, hr=hr) if _rv["created"] else []
             alert = None
             if new_alerts:
                 worst = sorted(new_alerts, key=lambda a: 0 if a["severity"] == "critical" else 1)[0]
@@ -18764,6 +18734,37 @@ def documents_sync_now():
 @hd_web.route("/doc-trace")
 def doc_trace_page():
     return render_template("hd_doc_trace.html")
+
+
+# ── 🧭 ตามรอยรอบฟอก (1 ธ.ค. 2569, อนุมัติ ง) ──
+@hd_web.route("/session/<int:session_id>/trace")
+def session_trace_page(session_id):
+    return render_template("hd_session_trace.html", session_id=session_id)
+
+
+@hd_bp.route("/sessions/<int:session_id>/trace", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def session_trace_api(session_id):
+    """ค่าทุกตัวของรอบนี้มาจากทางไหน/ใคร/เมื่อไร + ถึงปลายทางไหนแล้ว — อ่านอย่างเดียว"""
+    from flask import current_app
+    from .session_trace import build as _st_build
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        out = _st_build(conn, session_id, storage=current_app.config.get("STORAGE_OBJ"))
+    except Exception as e:
+        logger.warning("session trace: %s", e)
+        out = None
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    if out is None:
+        return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+    return jsonify(out)
 
 
 @hd_bp.route("/labs/doc-rows/<int:rid>/unreject", methods=["POST"])

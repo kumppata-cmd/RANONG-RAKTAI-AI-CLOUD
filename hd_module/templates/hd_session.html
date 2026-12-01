@@ -407,6 +407,8 @@
     📋 เปิด HD Monitoring Sheet (บันทึกครบทุกค่า)
   </a>
   <a id="hdBlackboxLink" href="#" class="btn btn-outline" style="width:100%;text-align:center;margin:-8px 0 16px;padding:10px;font-size:.85rem;display:none;">📼 ย้อนรอบฟอก (เส้นเวลา · จุดที่ควรทบทวน)</a>
+  {# 1 ธ.ค. 2569 (อนุมัติ ง): ตามรอยรอบฟอก — ค่าทุกตัวมาจากทาง/ใคร/เมื่อไร + ปลายทาง #}
+  <a id="hdTraceLink" href="#" class="btn btn-outline" style="width:100%;text-align:center;margin:-8px 0 16px;padding:10px;font-size:.85rem;display:none;">🧭 ตามรอยรอบฟอก (ค่านี้มาจากไหน · ไปถึงไหนแล้ว)</a>
 
   <!-- Timeline -->
   <div class="card">
@@ -2016,7 +2018,7 @@ function saveIntraVital(){
       body:JSON.stringify({phase:'intra', sbp:parseInt(sbp), dbp:parseInt(dbp)||null, hr:parseInt(hr)||null, temp:parseFloat(temp)||null, spo2:parseInt(spo2)||null, time: vTime || undefined, idempotency_key:_vkey})
     }).then(r=>r.ok?r.json():r.json().then(e=>Promise.reject(e)))
     .then(d=>{
-      if(d.vital_id){ entry.vid = d.vital_id; showToast('Vital #'+d.vital_id+' บันทึกลง DB สำเร็จ','info'); renderTimeline(); }
+      if(d.vital_id){ entry.vid = d.vital_id; showToast(d.duplicate ? 'ค่านี้บันทึกไว้แล้วเมื่อสักครู่ — ไม่สร้างซ้ำ' : 'Vital #'+d.vital_id+' บันทึกลง DB สำเร็จ','info'); if(d.duplicate){ try{ loadSessionRecords(sid, {}, true); }catch(_de){} } renderTimeline(); }
       loadSessionAlerts();
       loadIdhRisk();
       if(d.alerts && d.alerts.length){
@@ -2758,6 +2760,7 @@ function showUfWatch(w){
 /* 📼 ย้อนรอบฟอก (Kidney Black Box) — ลิงก์โผล่เฉพาะเมื่อเปิด flag (ไม่เปลี่ยนหน้าจอพยาบาลเมื่อปิด) */
 let _bbStatus = null;
 function _bbLinkMaybe(sid){
+  try{ const t = document.getElementById('hdTraceLink'); if(t && sid){ t.href = '/hd/session/'+sid+'/trace'; t.style.display = 'block'; } }catch(_t){}
   const a = document.getElementById('hdBlackboxLink'); if(!a || !sid) return;
   const show = ()=>{ a.href = '/hd/blackbox/'+sid; a.style.display = 'block'; };
   if(_bbStatus === true){ show(); return; } if(_bbStatus === false) return;
@@ -2995,6 +2998,8 @@ function _imMark(key, status, extra){
       if(extra.err) e.err = extra.err;
     }
   });
+  /* 1 ธ.ค. 2569 (record_core): server พบว่าค่านี้เพิ่งบันทึกไปแล้ว → ไม่สร้างแถวซ้ำ แจ้งพยาบาล + โหลดรายการจริงมาแทน */
+  if(extra && extra.duplicate){ try{ showToast('ค่านี้บันทึกไว้แล้วเมื่อสักครู่ — ระบบไม่สร้างซ้ำ','info'); loadSessionRecords(sid, {}, true); }catch(_de){} }
   renderTimeline();
 }
 function _sendIntra(key){

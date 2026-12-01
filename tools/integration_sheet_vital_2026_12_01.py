@@ -75,8 +75,8 @@ print("✔ 4) ช่องใหม่ = แถวใหม่ · ช่อง U
 cur.execute("UPDATE hd_flowsheet SET vital_id = NULL WHERE session_id = %s AND slot_time = '08:30'", (sid,))
 conn.commit()
 post({"slot_time": "08:30", "sbp": 115, "dbp": 75, "pr": 78, "bfr": 280})
-assert len(vitals()) == 3
-print("✔ 5) ไม่มี link (แถวเก่า) → แทรกแบบเดิม ไม่ error")
+assert len(vitals()) == 2   # record_core (ก): ค่าเดิมภายใน 2 นาที = ซ้ำ แม้ไม่มี link
+print("✔ 5) ไม่มี link (แถวเก่า) → record_core กันซ้ำให้ ไม่ error")
 
 # 6) alert: SBP 85 ที่ช่องใหม่ → มี alert · บันทึกช่องเดิมซ้ำค่าเดิม → ไม่สร้าง alert เพิ่ม
 cur.execute("SELECT COUNT(*) FROM hd_clinical_alerts WHERE session_id = %s", (sid,))
