@@ -90,7 +90,17 @@ n2 = cur.fetchone()[0]
 assert n1 > n0 and n2 == n1, (n0, n1, n2)
 print("✔ 6) alert เกิดครั้งเดียวตอน BP เปลี่ยน ไม่ซ้ำตอนเติมค่าเครื่อง")
 
-cur.execute("""TRUNCATE hd_vital_signs, hd_uf_records, hd_flowsheet, hd_clinical_alerts, hd_sessions RESTART IDENTITY CASCADE""")
+# 7) ค. idempotency ของ Sheet: คิว offline ส่งซ้ำ key เดิม → ผลเดิม ไม่เปลี่ยนข้อมูล
+r1 = post({"slot_time": "10:00", "sbp": 100, "dbp": 60, "pr": 70, "total_uf": 1500, "ufr": 700, "idempotency_key": "sheet-k-1"})
+cur.execute("SELECT COUNT(*) FROM hd_flowsheet WHERE session_id = %s", (sid,))
+n1 = cur.fetchone()[0]
+r2 = post({"slot_time": "10:00", "sbp": 999, "dbp": 1, "pr": 1, "idempotency_key": "sheet-k-1"})   # payload ต่าง แต่ key เดิม = ส่งซ้ำ
+assert r2.get("id") == r1.get("id") and r2.get("slot_time") == "10:00", (r1, r2)
+cur.execute("SELECT sbp FROM hd_flowsheet WHERE session_id = %s AND slot_time = '10:00'", (sid,))
+assert cur.fetchone()[0] == 100   # ไม่ถูกทับด้วย 999
+print("✔ 7) Sheet idempotency: key เดิม → ผลเดิม ข้อมูลไม่เปลี่ยน")
+
+cur.execute("""TRUNCATE hd_vital_signs, hd_uf_records, hd_flowsheet, hd_clinical_alerts, hd_sessions, hd_intra_submissions RESTART IDENTITY CASCADE""")
 cur.execute("DELETE FROM hd_patient_mapping WHERE hn = '701'")
 conn.commit()
 print("ALL OK")

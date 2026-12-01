@@ -795,6 +795,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{% include '_offline_queue.html' %}
 <script>
 let sessionData = {session_id: null, pre_weight: 0, dry_weight: 0, start_time: null, duration_hours: 4};
 /* Read shift from URL parameter (?shift=afternoon), fallback to auto-detect */
@@ -813,61 +814,7 @@ const _currentShift = _urlParams.get('shift') || _autoDetectShift();
 const timeline = [];
 let timerInterval = null;
 
-/* ── Offline Queue (localStorage) ── */
-function _getOfflineQueue(){
-  try{ return JSON.parse(localStorage.getItem('hd_offline_queue')||'[]'); }catch(e){ return []; }
-}
-function _saveOfflineQueue(q){
-  try{ localStorage.setItem('hd_offline_queue', JSON.stringify(q)); }catch(e){}
-  _updateOfflineBadge();
-}
-function _pushOffline(url, method, body){
-  const q = _getOfflineQueue();
-  q.push({url:url, method:method, body:body, timestamp:new Date().toISOString()});
-  _saveOfflineQueue(q);
-}
-function _updateOfflineBadge(){
-  try{
-    const q = _getOfflineQueue();
-    const el = document.getElementById('offlineQueueCount');
-    if(el) el.textContent = q.length ? ('รอ sync: '+q.length+' รายการ') : '';
-  }catch(e){}
-}
-async function _offlineSync(){
-  const q = _getOfflineQueue();
-  if(!q.length) return;
-  const token = getHdToken();
-  const headers = token ? {'Authorization':'Bearer '+token,'Content-Type':'application/json'} : {'Content-Type':'application/json'};
-  let synced = 0;
-  const remaining = [];
-  for(const item of q){
-    try{
-      const r = await fetch(item.url, {method:item.method, headers:headers, body:item.body});
-      if(r.ok){ synced++; }
-      else if(r.status >= 500){ remaining.push(item); } /* server error — retry later */
-      else { synced++; } /* 4xx — drop, data was accepted or invalid */
-    }catch(e){
-      remaining.push(item); /* network error — keep for next sync */
-    }
-  }
-  _saveOfflineQueue(remaining);
-  if(synced > 0) showToast('Sync สำเร็จ '+synced+' รายการ','success');
-  if(remaining.length) showToast('ยังเหลือ '+remaining.length+' รายการรอ sync','warning');
-}
-/* Online/Offline event listeners */
-window.addEventListener('online', function(){
-  try{ document.getElementById('offlineBanner').style.display='none'; }catch(e){}
-  _offlineSync();
-});
-window.addEventListener('offline', function(){
-  try{ document.getElementById('offlineBanner').style.display='flex'; }catch(e){}
-});
-if(typeof navigator!=='undefined' && !navigator.onLine){
-  try{ document.getElementById('offlineBanner').style.display='flex'; }catch(e){}
-}
-/* Sync any pending items on page load */
-_offlineSync();
-_updateOfflineBadge();
+/* ── Offline Queue: ใช้คิวกลาง _offline_queue.html (1 ธ.ค. 2569) — ฟังก์ชันชื่อเดิม (_pushOffline/_offlineSync/_updateOfflineBadge) ยังเรียกได้ ── */
 
 /* ── Alert Sound (Web Audio beep) ── */
 let _audioCtx = null;
@@ -1824,7 +1771,14 @@ function preEditSave(force){
   const p = _preEditPayload();
   if(sessionData.updated_at) p.expected_updated_at = sessionData.updated_at;
   if(force) p.force = true;
-  hdFetch('/hd/api/v1/sessions/'+sessionData.session_id+'/pre-hd',{method:'PUT', body:JSON.stringify(p)})
+  const _preUrl = '/hd/api/v1/sessions/'+sessionData.session_id+'/pre-hd';
+  if(typeof navigator!=='undefined' && !navigator.onLine){
+    /* 1 ธ.ค. 2569 (ค): ไม่มีสัญญาณ → เข้าคิว offline (ส่งย้อนหลังโดยไม่ตรวจชน) */
+    try{ hdOffline.push(_preUrl, 'PUT', p, 'Pre-HD'); }catch(e){}
+    showToast('📶 ไม่มีสัญญาณ — เก็บการแก้ Pre-HD ไว้ ระบบจะส่งให้เองเมื่อเน็ตกลับมา','warning', 6000);
+    return;
+  }
+  hdFetch(_preUrl,{method:'PUT', body:JSON.stringify(p)})
     .then(r=>r.json().then(d=>({ok:r.ok, status:r.status, d})))
     .then(({ok,status,d})=>{
       if(status === 409 && d && d.conflict){
@@ -1851,7 +1805,11 @@ function preEditSave(force){
       preMissingRender([]);  /* เคลียร์ป้ายก่อน แล้วให้ reload ตัดสินใหม่ */
       setTimeout(()=>{ if(sessionData.session_id) hdFetch('/hd/api/v1/sessions/'+sessionData.session_id+'/detail').then(r=>r.ok?r.json():null).then(x=>{ if(x) preMissingRender(x.pre_hd_missing||[]); }).catch(()=>{}); }, 800);
       try{ switchTab('session','intra'); }catch(e){}
-    }).catch(()=>showToast('เชื่อมต่อไม่ได้ — ลองใหม่','danger'));
+    }).catch(()=>{
+      /* เน็ตหลุดกลางทาง → เข้าคิว offline แทนการทิ้ง (1 ธ.ค. 2569 ค) */
+      try{ hdOffline.push(_preUrl, 'PUT', p, 'Pre-HD'); showToast('📶 เชื่อมต่อไม่ได้ — เก็บการแก้ Pre-HD ไว้ส่งอัตโนมัติ','warning', 6000); }
+      catch(e){ showToast('เชื่อมต่อไม่ได้ — ลองใหม่','danger'); }
+    });
 }
 function preMissingRender(list){
   const b = document.getElementById('preMissingBanner'); if(!b) return;

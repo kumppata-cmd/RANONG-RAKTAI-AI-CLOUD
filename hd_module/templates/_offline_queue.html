@@ -1,0 +1,61 @@
+{# 📶 คิว offline กลาง (1 ธ.ค. 2569, อนุมัติ ค) — ใช้ร่วมกันทุกหน้าที่บันทึกข้อมูลรอบฟอก
+   · คิวเก็บใน localStorage key 'hd_offline_queue' (คีย์เดิมของหน้า session → รายการเก่ายังถูก sync)
+   · ทุกรายการมี idempotency_key → ส่งซ้ำได้ปลอดภัย (server คืนผลเดิม)
+   · รายการที่มี expected_updated_at จะถูกถอดออกตอนเข้าคิว (ส่งย้อนหลัง = ไม่ตรวจชน)
+   · sync เมื่อ online / เปิดหน้า / ทุก 60 วิ · 409 (ชน) → แจ้งให้เปิดหน้ารอบฟอกตรวจ ไม่ส่งซ้ำ #}
+<script>
+(function(){
+  if(window._hdOfflineReady) return; window._hdOfflineReady = true;
+  const KEY = 'hd_offline_queue';
+  function _get(){ try{ return JSON.parse(localStorage.getItem(KEY)||'[]'); }catch(e){ return []; } }
+  function _save(q){ try{ localStorage.setItem(KEY, JSON.stringify(q)); }catch(e){} _badge(); }
+  function _badge(){
+    try{ const q=_get(); const el=document.getElementById('offlineQueueCount'); if(el) el.textContent = q.length ? ('📶 รอ sync: '+q.length+' รายการ') : ''; }catch(e){}
+  }
+  function _uuid(){ try{ return crypto.randomUUID(); }catch(e){ return 'k'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); } }
+  /* เข้าคิว: body เป็น object หรือ JSON string · ใส่ idempotency_key ถ้ายังไม่มี · ถอด expected_updated_at */
+  function push(url, method, body, label){
+    let obj = body; if(typeof body === 'string'){ try{ obj = JSON.parse(body); }catch(e){ obj = null; } }
+    if(obj && typeof obj === 'object'){
+      if(!obj.idempotency_key) obj.idempotency_key = _uuid();
+      delete obj.expected_updated_at;
+      body = JSON.stringify(obj);
+    }
+    const q=_get(); q.push({url:url, method:method, body:body, label:label||'', timestamp:new Date().toISOString()}); _save(q);
+    return obj && obj.idempotency_key;
+  }
+  let _busy=false;
+  async function sync(){
+    if(_busy) return; const q=_get(); if(!q.length) return; _busy=true;
+    const token = (typeof getHdToken==='function') ? getHdToken() : '';
+    const headers = token ? {'Authorization':'Bearer '+token,'Content-Type':'application/json'} : {'Content-Type':'application/json'};
+    let ok=0, conflict=0; const remaining=[];
+    for(const item of q){
+      try{
+        const r = await fetch(item.url, {method:item.method, headers:headers, body:item.body});
+        if(r.ok) ok++;
+        else if(r.status === 409){ conflict++; }                 /* ชนกับการแก้ของผู้อื่น — ไม่ส่งซ้ำ แจ้งให้ตรวจ */
+        else if(r.status >= 500 || r.status === 429) remaining.push(item);   /* server/คิวเต็ม — รอรอบหน้า */
+        else ok++;                                                /* 4xx อื่น = server รับแล้ว/ข้อมูลใช้ไม่ได้ — ไม่วนซ้ำ */
+      }catch(e){ remaining.push(item); }
+    }
+    _save(remaining); _busy=false;
+    try{
+      if(ok) showToast('📶 Sync สำเร็จ '+ok+' รายการ','success');
+      if(conflict) showToast('⚠️ '+conflict+' รายการชนกับการแก้ไขของผู้อื่น — เปิดหน้ารอบฟอกตรวจสอบ','warning', 8000);
+      if(remaining.length) showToast('ยังเหลือ '+remaining.length+' รายการรอ sync','warning');
+    }catch(e){}
+    if(ok && typeof window._hdAfterOfflineSync === 'function'){ try{ window._hdAfterOfflineSync(); }catch(e){} }
+  }
+  window.hdOffline = {push:push, sync:sync, count:()=>_get().length, uuid:_uuid, badge:_badge};
+  /* ของเดิมในหน้า session เรียกชื่อเหล่านี้อยู่ — คงไว้ */
+  window._pushOffline = function(url, method, body){ return push(url, method, body); };
+  window._offlineSync = sync; window._updateOfflineBadge = _badge; window._getOfflineQueue = _get; window._saveOfflineQueue = _save;
+  window.addEventListener('online', function(){ try{ const b=document.getElementById('offlineBanner'); if(b) b.style.display='none'; }catch(e){} sync(); });
+  window.addEventListener('offline', function(){ try{ const b=document.getElementById('offlineBanner'); if(b) b.style.display='flex'; }catch(e){} });
+  if(typeof navigator!=='undefined' && !navigator.onLine){ try{ const b=document.getElementById('offlineBanner'); if(b) b.style.display='flex'; }catch(e){} }
+  setInterval(function(){ if(navigator.onLine) sync(); }, 60000);
+  document.addEventListener('DOMContentLoaded', function(){ _badge(); sync(); });
+  if(document.readyState !== 'loading'){ _badge(); sync(); }
+})();
+</script>

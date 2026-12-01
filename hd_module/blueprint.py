@@ -14145,6 +14145,11 @@ def save_flowsheet_row(session_id):
     slot_time = data.get("slot_time", "")
     if not slot_time:
         return jsonify({"error": "slot_time required"}), 400
+    # 1 ธ.ค. 2569 (อนุมัติ ค): idempotency — คิว offline ส่งซ้ำ/กดซ้ำ → คืนผลเดิม ไม่ประมวลผลซ้ำ
+    _ikey = _idem_key(data)
+    _dup = _idem_check_conn(session_id, _ikey)
+    if _dup:
+        return jsonify(_dup), 201
 
     try:
         import psycopg2
@@ -14343,14 +14348,17 @@ def save_flowsheet_row(session_id):
 
         log_action(user_id=g.get("hd_user_id"), action="flowsheet.save",
                    resource_type="flowsheet", resource_id=row_id,
+                   new_values={"session_id": session_id, "slot_time": slot_time},
                    ip_address=request.remote_addr or "")
 
-        return jsonify({
+        _resp = {
             "id": row_id, "slot_time": slot_time,
             "saved": True, "alert": alert,
             "prev_row": prev_row,
             "watch": uf_watch,
-        }), 201
+        }
+        _idem_store_conn(session_id, _ikey, "flowsheet", _resp)
+        return jsonify(_resp), 201
     except Exception as e:
         logger.error("save_flowsheet error: %s", e)
         return jsonify({"error": str(e)}), 500

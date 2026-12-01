@@ -43,7 +43,10 @@
 <div class="sheet-header">
   <div class="pt-name" id="sheetPatient">กำลังโหลด...</div>
   <div class="pt-info" id="sheetInfo"></div>
+  <div id="offlineBanner" style="display:none;background:#fdebd0;color:#7d4e00;padding:6px 10px;border-radius:8px;font-size:.8rem;margin-top:6px">📶 ไม่มีสัญญาณ — บันทึกได้ต่อ ระบบจะส่งให้เองเมื่อเน็ตกลับมา</div>
+  <div id="offlineQueueCount" style="font-size:.78rem;color:#7d4e00;margin-top:4px"></div>
 </div>
+{% include '_offline_queue.html' %}
 
 <!-- Pre-HD Note -->
 <div class="pre-note">
@@ -308,7 +311,7 @@ function renderSummary(){
   tbody.innerHTML = sheetData.map((r,i)=>{
     const bp = r.sbp ? r.sbp+'/'+r.dbp : '';
     const cls = r.saved ? 'saved' : (r.synced ? 'saved' : '');
-    const check = r.saved ? '✅' : (r.synced ? '<span title="บันทึกจากหน้ารอบฟอก/ปุ่มวัด BP">🔗</span>' : '');
+    const check = r.saved === 'queued' ? '<span title="เน็ตหลุด — รอส่งอัตโนมัติ">📶⏳</span>' : r.saved ? '✅' : (r.synced ? '<span title="บันทึกจากหน้ารอบฟอก/ปุ่มวัด BP">🔗</span>' : '');
     const bpCls = r.sbp && (parseInt(r.sbp)<90||parseInt(r.sbp)>180) ? 'style="color:var(--danger);font-weight:700;"' : '';
     return `<tr class="${cls}" onclick="openEntry('${r.slot_time}',${i})">
       <td class="time-col">${r.slot_time}</td>
@@ -445,13 +448,26 @@ function saveEntry(){
     remark: document.getElementById('eRemark').value||null,
   };
   if(data.total_uf) _ufAdjPayload(data);
+  /* 1 ธ.ค. 2569 (ค): idempotency key ต่อการกดบันทึก 1 ครั้ง — ส่งซ้ำ/คิว offline ไม่สร้างผลซ้ำ */
+  data.idempotency_key = (window.hdOffline ? hdOffline.uuid() : 'k'+Date.now());
+  const _ofUrl = '/hd/api/v1/sessions/'+SESSION_ID+'/flowsheet';
+  const _queueIt = (why)=>{
+    try{ hdOffline.push(_ofUrl, 'POST', data, 'Sheet '+_currentSlot); }catch(e){}
+    const idx = sheetData.findIndex(r=>r.slot_time===_currentSlot);
+    if(idx >= 0) Object.assign(sheetData[idx], {sbp:data.sbp||'', dbp:data.dbp||'', pr:data.pr||'', rr:data.rr||'', bfr:data.bfr||'', vp:data.vp||'', tmp:data.tmp||'', ap:data.ap||'',
+      conduct:data.conductivity||'', dtemp:data.dialysate_temp||'', ufr:data.ufr||'', total_uf:data.total_uf||'', remark:data.remark||'', saved:'queued'});
+    renderSummary();
+    showToast('📶 '+(why||'เน็ตหลุด')+' — เก็บช่อง '+_currentSlot+' ไว้ ระบบจะส่งให้เองเมื่อเน็ตกลับมา','warning', 6000);
+    btn.disabled=false; btn.textContent='💾 บันทึก'; closeEntry();
+  };
+  if(typeof navigator!=='undefined' && !navigator.onLine){ _queueIt('ไม่มีสัญญาณ'); return; }
 
-  hdFetch('/hd/api/v1/sessions/'+SESSION_ID+'/flowsheet',{
+  hdFetch(_ofUrl,{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify(data)
   })
-  .then(r=>{if(!r.ok) throw new Error('HTTP '+r.status); return r.json();})
+  .then(r=>{if(!r.ok){ const err = new Error('HTTP '+r.status); err.http = r.status; throw err; } return r.json();})
   .then(d=>{
     if(d.error){ showToast('❌ '+d.error,'danger'); btn.disabled=false; btn.textContent='💾 บันทึก'; return; }
     /* Update local data */
@@ -474,10 +490,14 @@ function saveEntry(){
     closeEntry();
   })
   .catch(e=>{
+    /* network error (ไม่มี HTTP status) หรือ 5xx → เข้าคิว offline · 4xx = ข้อมูลผิด แจ้งตามเดิม */
+    if(!e.http || e.http >= 500){ _queueIt(e.http ? 'server ขัดข้อง ('+e.http+')' : 'เน็ตหลุด'); return; }
     showToast('❌ บันทึกไม่สำเร็จ: '+e.message,'danger');
     btn.disabled=false; btn.textContent='💾 บันทึก';
   });
 }
+/* หลัง sync สำเร็จ → โหลด Sheet ใหม่ให้ ✅ แทน 📶 */
+window._hdAfterOfflineSync = function(){ try{ initSheet(); }catch(e){} };
 
 function savePreHdNote(){
   const note = document.getElementById('preHdNote').value;
