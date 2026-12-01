@@ -69,6 +69,7 @@
   <button class="tab active" data-tab="pre" onclick="switchTab('session','pre')">📋 Pre-HD</button>
   <button class="tab" data-tab="intra" onclick="switchTab('session','intra')">💉 Intra-HD</button>
   <button class="tab" data-tab="post" onclick="switchTab('session','post')">✅ Post-HD</button>
+  <button class="tab" data-tab="s360" onclick="switchTab('session','s360'); s360Load();" title="แล็บ · ยา · เอกสาร LINE · ข้อความ · ข้อเสนอ AI · เช็กอิน · น้ำหนักบ้าน · หมอเงา · alert · M&M ในช่วงรอบนี้">🔭 รอบนี้ <span id="s360Badge" style="display:none;font-size:.68rem;background:#e67e22;color:#fff;border-radius:999px;padding:0 6px"></span></button>
 </div>
 
 <!-- ═══ PRE-HD TAB ═══ -->
@@ -612,6 +613,16 @@
       <div style="font-size:.72rem;color:var(--fg-muted);margin-top:2px">การ์ดสรุปถูกส่งอัตโนมัติเมื่อจบรอบ · พิมพ์ข้อความแล้วกด "📱 ส่ง LINE ผู้ป่วย" เพื่อส่งการ์ดฉบับแก้ไขซ้ำ</div>
     </div>
     <div id="lineSendStatus" style="margin-top:8px;font-size:.8rem;"></div>
+  </div>
+</div>
+
+<!-- ═══ 🔭 SESSION 360 TAB (1 ธ.ค. 2569, อนุมัติ จ) ═══ -->
+<div class="tab-content" data-tab-content-group="session" data-tab-content="s360">
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-header">🔭 รอบนี้มีอะไรเกิดขึ้น <span id="s360Win" style="font-weight:400;font-size:.78rem;color:var(--fg-muted)"></span></div>
+    <div id="s360Chips" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"></div>
+    <div id="s360List" style="font-size:.85rem"><span style="color:var(--fg-muted)">กดแท็บนี้เพื่อโหลด…</span></div>
+    <div style="font-size:.72rem;color:var(--fg-muted);margin-top:8px">ช่วงเวลา = หลังรอบฟอกครั้งก่อน → 23:59 ของวันฟอก · รายการสีส้ม = ยังรอหมอตัดสิน/ถูกงบกัน · ส่วนนี้พิมพ์ลง PDF รายรอบด้วย</div>
   </div>
 </div>
 
@@ -1504,6 +1515,7 @@ function loadExistingSession(sid){
       sessionData.session_id = d.session_id || sid;
       sessionData.patient_id = d.patient_id || null;
       sessionData.updated_at = d.updated_at || '';   /* 1 ธ.ค. 2569 (ข): เวอร์ชันของรอบ — ส่งกลับตอนบันทึก กันแก้ทับกัน */
+      setTimeout(()=>{ try{ s360Load(); }catch(e){} }, 2500);   /* 🔭 badge "รอบนี้" (จ) */
       loadSessionAlerts();
       loadLabs();
       loadIdhRisk();
@@ -3042,6 +3054,32 @@ function editRecTime(kind, id, cur){
     try{ drawUfChart(); }catch(_e){}
     showToast('🕐 แก้เวลาเป็น '+hdTime(x.d.new)+' แล้ว — ช่องใน Monitoring Sheet ขยับตามอัตโนมัติ','success');
   }).catch(e=>showToast('ผิดพลาด: '+e,'error'));
+}
+
+/* 🔭 Session 360 (1 ธ.ค. 2569 จ): โหลดเมื่อกดแท็บ · badge = จำนวนที่รอตัดสิน/ถูกกัน */
+let _s360Loaded = false, _s360Filter = 'all', _s360Data = null;
+function s360Load(force){
+  if(_s360Loaded && !force) return;
+  const sid = sessionData.session_id; if(!sid) return;
+  hdFetch('/hd/api/v1/sessions/'+sid+'/360').then(r=>r.ok?r.json():Promise.reject(r.status)).then(d=>{
+    _s360Loaded = true; _s360Data = d;
+    document.getElementById('s360Win').textContent = '('+d.window.start+' → '+d.window.end+(d.window.prev_date?' · รอบก่อน '+d.window.prev_date:' · ไม่มีรอบก่อนใน 3 วัน')+')';
+    const b = document.getElementById('s360Badge'); if(b){ b.textContent = d.pending||''; b.style.display = d.pending ? 'inline-block' : 'none'; }
+    const cats = Object.keys(d.counts||{});
+    document.getElementById('s360Chips').innerHTML = ['all'].concat(cats).map(c=>`<button onclick="s360F('${c}')" style="font-size:.74rem;padding:2px 9px;border-radius:999px;border:1px solid var(--border);background:${_s360Filter===c?'var(--primary)':'var(--bg)'};color:${_s360Filter===c?'#fff':'inherit'};cursor:pointer">${c==='all'?'ทั้งหมด '+(d.timeline||[]).length:(d.groups[c][0].cat_th)+' '+d.counts[c]}</button>`).join('');
+    s360Render();
+  }).catch(e=>{ document.getElementById('s360List').innerHTML = '<span style="color:var(--danger)">โหลดไม่ได้ ('+e+')</span>'; });
+}
+function s360F(c){ _s360Filter = c; s360Load(true); }
+function s360Render(){
+  const d = _s360Data; if(!d) return;
+  const esc = s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const rows = (d.timeline||[]).filter(e=>_s360Filter==='all'||e.cat===_s360Filter);
+  if(!rows.length){ document.getElementById('s360List').innerHTML = '<span style="color:var(--fg-muted)">ไม่มีเหตุการณ์ในช่วงนี้</span>'; return; }
+  document.getElementById('s360List').innerHTML = rows.map(e=>`<div style="display:grid;grid-template-columns:74px 1fr;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);${e.level==='crit'?'background:rgba(231,76,60,.06)':e.level==='warn'?'background:rgba(230,126,34,.07)':''}">
+      <div style="font-size:.78rem"><b>${esc(e.at)}</b></div>
+      <div><span style="font-size:.7rem;padding:1px 6px;border-radius:8px;border:1px solid var(--border)">${esc(e.cat_th)}</span> ${esc(e.text)}${e.link?' <a href="'+esc(e.link)+'" target="_blank" style="font-size:.74rem">เปิด →</a>':''}
+        ${e.detail?'<div style="font-size:.72rem;color:var(--fg-muted)">'+esc(e.detail)+'</div>':''}</div></div>`).join('');
 }
 
 /* บันทึกระหว่างฟอก — แยก 2 กลุ่ม: ❤️ Vital Signs และ 💧 UF (ใหม่ → เก่า) */

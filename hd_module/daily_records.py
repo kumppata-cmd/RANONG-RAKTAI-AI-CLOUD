@@ -185,6 +185,22 @@ def load_session_record(conn, session_id):
         except Exception:
             pass
         rec["sheet"] = []
+    # 1 ธ.ค. 2569 (จ): "รอบนี้มีอะไรเกิดขึ้น" ลง PDF รายรอบ — ล้ม = ไม่มีส่วนนี้ ไม่กระทบ PDF
+    try:
+        from .session_360 import build as _s360, summary_lines as _s360_lines
+        _di, _lid = None, None
+        try:   # เอกสาร LINE + ข้อความถึงผู้ป่วย ต้องใช้ app config — มีเมื่อรันใน app context (งาน 22:30 / ปุ่ม PDF)
+            from flask import current_app, has_app_context
+            if has_app_context():
+                _di = current_app.config.get("DOC_INDEX")
+                from .blueprint import _resolve_patient_line_id
+                _lid = _resolve_patient_line_id(rec["hn"])
+        except Exception:
+            _di, _lid = None, None
+        rec["events360"] = _s360_lines(_s360(conn, session_id, doc_index=_di, line_id=_lid))
+    except Exception as _e:
+        logger.info("session_pdf 360: %s", _e)
+        rec["events360"] = []
     if rec["actual_uf"] is None and rec["pre_weight"] and rec["post_weight"]:
         rec["actual_uf"] = round((float(rec["pre_weight"]) - float(rec["post_weight"])) * 1000)
     return rec
@@ -282,6 +298,10 @@ def session_pdf(rec, clinic_name="คลินิกระนอง รักษ
         if rec["notes"]:
             el.append(Paragraph("หลังฟอก: " + str(rec["notes"]), S["base"]))
 
+    if rec.get("events360"):
+        el.append(Paragraph(f"รอบนี้มีอะไรเกิดขึ้น ({len([x for x in rec['events360'] if not x.startswith('...')])} รายการ · หลังรอบก่อนถึงวันฟอก)", S["h2"]))
+        for ln in rec["events360"]:
+            el.append(Paragraph(ln, S["base"]))
     el.append(Spacer(1, 10))
     el.append(Paragraph(f"พิมพ์จาก HD Smart Monitoring เมื่อ {thai_date_long(_thai_today())} "
                         f"{thai_time(datetime.now(timezone.utc))} น. · session #{rec['session_id']}", S["muted"]))

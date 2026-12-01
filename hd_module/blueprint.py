@@ -18822,6 +18822,41 @@ def session_trace_page(session_id):
     return render_template("hd_session_trace.html", session_id=session_id)
 
 
+@hd_bp.route("/sessions/<int:session_id>/360", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def session_360_api(session_id):
+    """🔭 รอบนี้มีอะไรเกิดขึ้น (1 ธ.ค. 2569, อนุมัติ จ): แล็บ/ยา/เอกสาร LINE/ข้อความ/ข้อเสนอ AI/เช็กอิน/น้ำหนักบ้าน/หมอเงา/alert/M&M
+    ในหน้าต่างเวลาของรอบ (หลังรอบก่อน → 23:59 วันฟอก) — อ่านอย่างเดียว"""
+    from flask import current_app
+    from .session_360 import build as _s360
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as _c:
+            _c.execute("SELECT p.hn FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id WHERE s.id = %s", (session_id,))
+            _r = _c.fetchone()
+        lid = None
+        if _r:
+            try:
+                lid = _resolve_patient_line_id(_r[0])
+            except Exception:
+                lid = None
+        out = _s360(conn, session_id, doc_index=current_app.config.get("DOC_INDEX"), line_id=lid)
+    except Exception as e:
+        logger.warning("session 360: %s", e)
+        out = None
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    if out is None:
+        return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+    return jsonify(out)
+
+
 @hd_bp.route("/sessions/<int:session_id>/trace", methods=["GET"])
 @require_role("physician", "nurse", "admin")
 def session_trace_api(session_id):
