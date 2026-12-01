@@ -144,6 +144,37 @@ r = c.get(f"/hd/session/{sid}/trace")
 assert r.status_code in (200, 302), r.status_code
 print("✔ 8) หน้า /hd/session/<id>/trace เรนเดอร์ได้")
 
+# 9) ข. กันแก้ทับกัน: 2 เครื่องโหลดเวอร์ชันเดียวกัน → เครื่องแรกบันทึก → เครื่องสองบันทึกด้วยเวอร์ชันเก่า = 409 → force = ผ่าน
+r = c.get(f"/hd/api/v1/sessions/{sid}", headers=H)
+v0 = r.get_json()["updated_at"]
+assert v0, r.get_json()
+_time.sleep(1.1)   # ให้ updated_at ต่างวินาที
+r1 = c.put(f"/hd/api/v1/sessions/{sid}/pre-hd", headers=H, json={"pre_weight": 62.5, "expected_updated_at": v0})
+assert r1.status_code == 200, r1.data[:300]
+v1 = r1.get_json()["updated_at"]
+assert v1 and v1 != v0, (v0, v1)
+r2 = c.put(f"/hd/api/v1/sessions/{sid}/pre-hd", headers=H, json={"pre_weight": 63.0, "expected_updated_at": v0})
+assert r2.status_code == 409 and r2.get_json().get("conflict") is True, (r2.status_code, r2.data[:200])
+cur.execute("SELECT pre_weight FROM hd_sessions WHERE id = %s", (sid,))
+assert float(cur.fetchone()[0]) == 62.5   # ไม่ถูกทับ
+r3 = c.put(f"/hd/api/v1/sessions/{sid}/pre-hd", headers=H, json={"pre_weight": 63.0, "expected_updated_at": v0, "force": True})
+assert r3.status_code == 200
+cur.execute("SELECT pre_weight FROM hd_sessions WHERE id = %s", (sid,))
+assert float(cur.fetchone()[0]) == 63.0
+r4 = c.put(f"/hd/api/v1/sessions/{sid}/pre-hd", headers=H, json={"pre_weight": 63.5})   # client เก่า ไม่ส่ง expected = ไม่ตรวจ
+assert r4.status_code == 200
+# ปิดรอบด้วยเวอร์ชันเก่า → 409 · ด้วยเวอร์ชันล่าสุด → ผ่าน
+vlast = r4.get_json()["updated_at"]
+r5 = c.put(f"/hd/api/v1/sessions/{sid}", headers=H, json={"status": "completed", "post_weight": 60.5, "expected_updated_at": v0})
+assert r5.status_code == 409, (r5.status_code, r5.data[:200])
+cur.execute("SELECT status FROM hd_sessions WHERE id = %s", (sid,))
+assert cur.fetchone()[0] == "in_progress"
+r6 = c.put(f"/hd/api/v1/sessions/{sid}", headers=H, json={"status": "completed", "post_weight": 60.5, "expected_updated_at": vlast})
+assert r6.status_code == 200 and r6.get_json().get("updated_at"), r6.data[:200]
+cur.execute("SELECT status FROM hd_sessions WHERE id = %s", (sid,))
+assert cur.fetchone()[0] == "completed"
+print("✔ 9) กันแก้ทับกัน: เวอร์ชันเก่า = 409 ไม่ทับ · force = ทับได้ · client เก่าไม่ส่ง = เหมือนเดิม · ปิดรอบก็ตรวจ")
+
 cur.execute("TRUNCATE hd_vital_signs, hd_uf_records, hd_flowsheet, hd_clinical_alerts, hd_sessions, hd_intra_submissions, hd_audit_logs RESTART IDENTITY CASCADE")
 cur.execute("DELETE FROM hd_patient_mapping WHERE hn = '702'")
 conn.commit()

@@ -6389,7 +6389,7 @@ def get_session(session_id):
                        s.pre_weight, s.post_weight, s.actual_uf, s.uf_goal,
                        s.started_at, s.ended_at, s.notes,
                        p.hn, p.patient_name, p.vascular_access, p.schedule_days,
-                       p.dry_weight, p.esa_drug, p.id, s.bed_released_at
+                       p.dry_weight, p.esa_drug, p.id, s.bed_released_at, s.updated_at
                 FROM hd_sessions s
                 JOIN hd_patient_mapping p ON p.id = s.patient_id
                 WHERE s.id = %s
@@ -6432,6 +6432,8 @@ def get_session(session_id):
             "dry_weight": float(row[15]) if row[15] else None,
             "esa_drug": row[16], "duration_hours": _plan_extra.get("duration_hours", 4), "patient_id": row[17],
             "bed_released_at": (row[18].isoformat() + "Z") if row[18] else None,
+            # 1 ธ.ค. 2569 (อนุมัติ ข): เวอร์ชันของรอบ — client ส่งกลับเป็น expected_updated_at ตอนบันทึก เพื่อกันแก้ทับกัน
+            "updated_at": _version_str(row[19]),
         })
     except Exception as e:
         logger.error("get_session error: %s", e)
@@ -6442,6 +6444,49 @@ def get_session(session_id):
 def get_session_detail(session_id):
     """Alias for get_session — used by JS loadExistingSession."""
     return get_session(session_id)
+
+
+def _version_str(ts):
+    """เวอร์ชันของรอบ = updated_at ตัดเป็นวินาที (ISO) — ใช้เทียบตรง ๆ ทั้งสองฝั่ง"""
+    if not ts:
+        return ""
+    try:
+        return ts.replace(microsecond=0).isoformat()
+    except Exception:
+        return str(ts)[:19]
+
+
+def _session_version_conflict(cur, session_id, data):
+    """1 ธ.ค. 2569 (อนุมัติ ข — กันแก้ทับกัน): client ที่ส่ง expected_updated_at มา จะถูกเทียบกับ updated_at ปัจจุบัน
+    ไม่ตรง (มีคนบันทึกไปก่อน) และไม่ได้ส่ง force → คืน dict ของ conflict · ไม่ส่ง expected = ไม่ตรวจ (พฤติกรรมเดิม)"""
+    exp = (data.get("expected_updated_at") or "").strip()
+    if not exp or data.get("force") in (True, "true", 1, "1"):
+        return None
+    try:
+        cur.execute("SELECT updated_at FROM hd_sessions WHERE id = %s", (session_id,))
+        r = cur.fetchone()
+        cur_v = _version_str(r[0]) if r else ""
+        if cur_v and exp[:19] == cur_v[:19]:
+            return None
+        who, when = "", ""
+        try:
+            cur.execute("SAVEPOINT sv_who")
+            cur.execute("""SELECT a.created_at, COALESCE(u.full_name, u.username, '') FROM hd_audit_logs a
+                           LEFT JOIN hd_users u ON u.id = a.user_id
+                           WHERE a.new_values LIKE %s OR (a.resource_type IN ('session','hd_session') AND a.resource_id = %s)
+                           ORDER BY a.created_at DESC LIMIT 1""", (f'%"session_id": {session_id}%', session_id))
+            w = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT sv_who")
+            if w:
+                when = (w[0] + timedelta(hours=7)).strftime("%H:%M") if w[0] else ""
+                who = w[1] or ""
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT sv_who")
+        return {"error": "มีผู้อื่นบันทึกรอบนี้ไปก่อนหน้า — โหลดข้อมูลล่าสุดก่อน หรือยืนยันบันทึกทับ",
+                "conflict": True, "updated_at": cur_v, "by": who, "at": when}
+    except Exception as e:
+        logger.info("version check skipped: %s", e)
+        return None
 
 
 @hd_bp.route("/sessions/<int:session_id>", methods=["PUT"])
@@ -6457,6 +6502,10 @@ def update_session(session_id):
             import psycopg2
             conn = psycopg2.connect(db_url, connect_timeout=5)
             with conn.cursor() as cur:
+                _vc = _session_version_conflict(cur, session_id, data)
+                if _vc:
+                    conn.close()
+                    return jsonify(_vc), 409
                 updates = []
                 params = []
                 if data.get("status") == "completed":
@@ -6563,6 +6612,13 @@ def update_session(session_id):
                     except Exception as e:
                         cur.execute("ROLLBACK TO SAVEPOINT sp_post_sym")
                         logger.warning("post symptoms save error: %s", e)
+                # 1 ธ.ค. 2569 (ข): คืนเวอร์ชันใหม่ให้ client เก็บไว้ส่งครั้งต่อไป
+                try:
+                    cur.execute("SELECT updated_at FROM hd_sessions WHERE id = %s", (session_id,))
+                    _nv = cur.fetchone()
+                    data["_new_version"] = _version_str(_nv[0]) if _nv else ""
+                except Exception:
+                    pass
             conn.commit()
             conn.close()
         except Exception as e:
@@ -6577,7 +6633,7 @@ def update_session(session_id):
         new_values=data,
         ip_address=request.remote_addr or "",
     )
-    result = {"session_id": session_id, "updated": True}
+    result = {"session_id": session_id, "updated": True, "updated_at": data.pop("_new_version", "")}
     if data.get("_end_source"):
         result["end_source"] = data.pop("_end_source")
 
@@ -7629,6 +7685,10 @@ def update_pre_hd(session_id):
             if plan["status"] != "in_progress":
                 conn.close()
                 return jsonify({"error": "แก้ไข Pre-HD ได้เฉพาะรอบที่กำลังฟอก — รอบที่ปิดแล้วใช้ 'แก้ไขเวลา' ได้อย่างเดียว"}), 400
+            _vc = _session_version_conflict(cur, session_id, data)
+            if _vc:
+                conn.close()
+                return jsonify(_vc), 409
             cur.execute("""SELECT pre_weight, uf_goal, started_at, dialyzer_type, access_type, heparin_dose, pre_symptoms
                            FROM hd_sessions WHERE id = %s""", (session_id,))
             old = cur.fetchone()
@@ -7670,6 +7730,8 @@ def update_pre_hd(session_id):
                     conn.close()
                     return jsonify({"error": f"เวลาเริ่มต้องไม่หลังบันทึกแรกระหว่างฟอก ({(first_rec + timedelta(hours=7)).strftime('%H:%M')} น.)"}), 400
                 updates.append("started_at = %s"); params.append(new_start)
+            # 1 ธ.ค. 2569 (ข): การแก้ Pre-HD ทุกครั้ง = เวอร์ชันใหม่ของรอบ (แม้แก้เฉพาะ vital/อาการ) ให้เครื่องอื่นรู้ว่ามีคนแก้ก่อน
+            updates.append("updated_at = NOW()")
             if updates:
                 params.append(session_id)
                 cur.execute(f"UPDATE hd_sessions SET {', '.join(updates)} WHERE id = %s", params)
@@ -7725,7 +7787,17 @@ def update_pre_hd(session_id):
         log_action(user_id=g.get("hd_user_id"), action="session.pre_hd_edit",
                    resource_type="hd_session", resource_id=str(session_id),
                    old_values=old_vals, new_values=new_vals, ip_address=request.remote_addr or "")
-        return jsonify({"ok": True, "session_id": session_id,
+        _nv = ""
+        try:
+            _c2 = psycopg2.connect(db_url, connect_timeout=5)
+            with _c2.cursor() as _cu:
+                _cu.execute("SELECT updated_at FROM hd_sessions WHERE id = %s", (session_id,))
+                _r = _cu.fetchone()
+                _nv = _version_str(_r[0]) if _r else ""
+            _c2.close()
+        except Exception:
+            pass
+        return jsonify({"ok": True, "session_id": session_id, "updated_at": _nv,
                         "started_at": (new_start.isoformat() + "Z") if new_start else old_vals["started_at"],
                         "message": "บันทึกการแก้ไข Pre-HD แล้ว"})
     except Exception as e:

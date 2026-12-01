@@ -1556,6 +1556,7 @@ function loadExistingSession(sid){
     .then(d=>{
       sessionData.session_id = d.session_id || sid;
       sessionData.patient_id = d.patient_id || null;
+      sessionData.updated_at = d.updated_at || '';   /* 1 ธ.ค. 2569 (ข): เวอร์ชันของรอบ — ส่งกลับตอนบันทึก กันแก้ทับกัน */
       loadSessionAlerts();
       loadLabs();
       loadIdhRisk();
@@ -1811,13 +1812,27 @@ function _preEditPayload(){
   const st = v('preEditStartTime'); if(st && st !== _hhmm(sessionData.start_time)) p.started_time = st;
   return p;
 }
-function preEditSave(){
+/* 1 ธ.ค. 2569 (อนุมัติ ข — กันแก้ทับกัน): server ตอบ 409 conflict เมื่อมีคนบันทึกรอบนี้ไปก่อน
+   → ให้เลือก "โหลดข้อมูลล่าสุด" (แนะนำ) หรือ "บันทึกทับ" (ส่ง force) · ไม่มี expected_updated_at = ไม่ตรวจ (เหมือนเดิม) */
+function _conflictAsk(d){
+  const who = d.by ? ('โดย '+d.by+' ') : '';
+  const at = d.at ? ('เมื่อ '+d.at+' น. ') : '';
+  return confirm('⚠️ มีผู้อื่นบันทึกข้อมูลรอบนี้ไปก่อนหน้า '+who+at+'\n\nกด "ตกลง" = โหลดข้อมูลล่าสุดมาดูก่อน (แนะนำ)\nกด "ยกเลิก" = บันทึกทับด้วยค่าที่หน้าจอนี้');
+}
+function preEditSave(force){
   if(!sessionData.session_id){ showToast('ยังไม่มีรอบฟอก','warning'); return; }
   const p = _preEditPayload();
+  if(sessionData.updated_at) p.expected_updated_at = sessionData.updated_at;
+  if(force) p.force = true;
   hdFetch('/hd/api/v1/sessions/'+sessionData.session_id+'/pre-hd',{method:'PUT', body:JSON.stringify(p)})
-    .then(r=>r.json().then(d=>({ok:r.ok, d})))
-    .then(({ok,d})=>{
+    .then(r=>r.json().then(d=>({ok:r.ok, status:r.status, d})))
+    .then(({ok,status,d})=>{
+      if(status === 409 && d && d.conflict){
+        if(_conflictAsk(d)){ location.reload(); } else { preEditSave(true); }
+        return;
+      }
       if(!ok){ showToast('❌ '+(d.error||'บันทึกไม่สำเร็จ'),'danger'); return; }
+      if(d.updated_at) sessionData.updated_at = d.updated_at;
       showToast('✅ บันทึกการแก้ไข Pre-HD แล้ว','success');
       if(p.pre_weight) sessionData.pre_weight = p.pre_weight; if(p.dry_weight) sessionData.dry_weight = p.dry_weight;
       if(p.uf_goal != null){ sessionData.uf_goal = p.uf_goal; const _g = document.getElementById('ufGoal'); if(_g) _g.textContent = p.uf_goal; }
@@ -3421,10 +3436,18 @@ function endSession(fromGate){
   };
 
   if(sessionData.session_id){
+    if(sessionData.updated_at) completionData.expected_updated_at = sessionData.updated_at;
+    if(window._completeForce) completionData.force = true;
     const completionBody = JSON.stringify(completionData);
     hdFetch('/hd/api/v1/sessions/'+sessionData.session_id,{
       method:'PUT', body:completionBody
-    }).then(r=>r.json()).then(d=>{
+    }).then(r=>r.json().then(d=>({status:r.status, d}))).then(({status,d})=>{
+      if(status === 409 && d && d.conflict){
+        if(_conflictAsk(d)){ location.reload(); } else { window._completeForce = true; endSession(true); }
+        return;
+      }
+      window._completeForce = false;
+      if(d && d.updated_at) sessionData.updated_at = d.updated_at;
       showToast('เสร็จสิ้นรอบฟอก — บันทึกสำเร็จ','success');
       showSessionSummary(mergeSummary(d.summary, buildLocalSummary(completionData)));
     }).catch(()=>{
