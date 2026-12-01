@@ -87,7 +87,7 @@ function renderAlerts(alerts){
     const ackClass = a.acknowledged ? ' acknowledged' : '';
     const ackBtn = a.acknowledged
       ? '<span style="color:var(--success);font-weight:600;font-size:.8rem;">✅ รับทราบแล้ว</span>'
-      : `<button class="btn-ack" onclick="acknowledgeAlert(${a.id},event)">✅ รับทราบ</button>`;
+      : `<button class="btn-ack" onclick="acknowledgeAlert(${a.id},event)">✅ รับทราบ</button> <button class="btn-ack" style="opacity:.75" title="รับทราบ + บอกระบบว่าเตือนครั้งนี้ไม่จำเป็น (ใช้วัดคุณภาพการแจ้งเตือน)" onclick="acknowledgeAlert(${a.id},event,'not_needed')">👎 ไม่จำเป็น</button>`;
     return `
       <div class="alert-item ${sev.cls}${ackClass}">
         <div class="alert-icon">${icon}</div>
@@ -117,9 +117,9 @@ function filterAlerts(btn, filter){
   renderAlerts(filtered);
 }
 
-function acknowledgeAlert(id, ev){
+function acknowledgeAlert(id, ev, fb){
   ev.stopPropagation();
-  hdFetch('/hd/api/v1/alerts/'+id+'/acknowledge',{method:'POST',body:JSON.stringify({})})
+  hdFetch('/hd/api/v1/alerts/'+id+'/acknowledge',{method:'POST',body:JSON.stringify(fb ? {feedback: fb} : {})})
     .then(r=>{
       if(!r.ok) throw new Error('status '+r.status);
       return r.json();

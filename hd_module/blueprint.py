@@ -438,6 +438,12 @@ def hd_ocr_accuracy_page():
     return render_template("hd_ocr_accuracy.html")
 
 
+@hd_web.route("/alert-quality")
+def hd_alert_quality_page():
+    """🎯 คุณภาพการแจ้งเตือนย้อนหลัง (ช 1 ธ.ค. 2569)"""
+    return render_template("hd_alert_quality.html")
+
+
 @hd_web.route("/blackbox/quality")
 def hd_blackbox_quality_page():
     from .blackbox import enabled as _bb_on
@@ -8662,15 +8668,30 @@ def acknowledge_alert(alert_id):
     if not db_url:
         return jsonify({"error": "No database"}), 503
     data = request.get_json(silent=True) or {}
+    fb = data.get("feedback") if data.get("feedback") in ("useful", "not_needed") else None
     try:
         import psycopg2
         conn = psycopg2.connect(db_url, connect_timeout=5)
         with conn.cursor() as cur:
-            cur.execute("""
-                UPDATE hd_clinical_alerts SET acknowledged = TRUE
-                WHERE id = %s RETURNING id
-            """, (alert_id,))
-            row = cur.fetchone()
+            # ช (1 ธ.ค. 2569): เก็บเวลารับทราบ (เดิมไม่เคยตั้ง → Black Box/BI วัดเวลารับทราบไม่ได้) + ความเห็นทีม (ถ้ามี)
+            row = None
+            try:
+                cur.execute("SAVEPOINT ack_fb")
+                cur.execute("""
+                    UPDATE hd_clinical_alerts SET acknowledged = TRUE,
+                           acknowledged_at = COALESCE(acknowledged_at, NOW()),
+                           feedback = COALESCE(%s, feedback)
+                    WHERE id = %s RETURNING id
+                """, (fb, alert_id))
+                row = cur.fetchone()
+                cur.execute("RELEASE SAVEPOINT ack_fb")
+            except Exception:
+                cur.execute("ROLLBACK TO SAVEPOINT ack_fb")
+                cur.execute("""
+                    UPDATE hd_clinical_alerts SET acknowledged = TRUE
+                    WHERE id = %s RETURNING id
+                """, (alert_id,))
+                row = cur.fetchone()
             if not row:
                 conn.close()
                 return jsonify({"error": "Alert not found"}), 404
@@ -8684,13 +8705,39 @@ def acknowledge_alert(alert_id):
             new_values=data,
             ip_address=request.remote_addr or "",
         )
-        return jsonify({"alert_id": alert_id, "acknowledged": True})
+        return jsonify({"alert_id": alert_id, "acknowledged": True, "feedback": fb})
     except Exception as e:
         logger.error("acknowledge_alert error: %s", e)
         return jsonify({"error": str(e)}), 500
 
 
 # ── Import DOB + BFR from Excel ────────────────────────────
+
+@hd_bp.route("/alerts/quality", methods=["GET"])
+@require_role("physician", "admin", "auditor")
+def alerts_quality():
+    """🎯 ช (1 ธ.ค. 2569): คุณภาพการแจ้งเตือนย้อนหลัง ?days=30 — อ่านอย่างเดียว ไม่มีชื่อ/HN"""
+    import os
+    from . import alert_quality as aq
+    days = min(max(_safe_int(request.args.get("days")) or 30, 1), 180)
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        return jsonify({"days": days, "kinds": [], "overall": {}, "suggestions": [], "missed": []})
+    cfg = {"severe_sbp": _safe_int(get_setting_value("alert_severe_sbp", "90")) or 90,
+           "sbp_drop": _safe_int(get_setting_value("alert_sbp_drop", "20")) or 20}
+    try:
+        import psycopg2
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        try:
+            rep = aq.build(conn, days=days, cfg=cfg)
+            conn.rollback()
+        finally:
+            conn.close()
+        return jsonify(rep)
+    except Exception as e:
+        logger.warning("alerts quality: %s", type(e).__name__)
+        return jsonify({"days": days, "kinds": [], "overall": {}, "suggestions": [], "missed": [], "error": "โหลดไม่สำเร็จ"}), 500
+
 
 @hd_bp.route("/patients/import-dob-bfr", methods=["POST"])
 @require_role("physician", "admin")

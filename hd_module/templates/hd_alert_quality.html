@@ -1,0 +1,71 @@
+{% extends "hd_base.html" %}
+{% block title %}🎯 คุณภาพการแจ้งเตือน{% endblock %}
+{% block extra_css %}
+<style>
+.aq-wrap{max-width:1050px;margin:0 auto;padding:10px}
+.aq-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.aq-table{width:100%;border-collapse:collapse;font-size:.78rem} .aq-table th,.aq-table td{padding:5px 6px;border-bottom:1px solid var(--border);text-align:right}
+.aq-table th:first-child,.aq-table td:first-child{text-align:left}
+.aq-box{flex:1;min-width:150px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+.aq-big{font-size:1.5rem;font-weight:800} .aq-lab{font-size:.76rem;font-weight:700} .aq-sub{font-size:.68rem;color:var(--fg-muted)}
+.aq-note{font-size:.74rem;color:var(--fg-muted);line-height:1.55;margin-top:8px}
+.aq-sug{padding:6px 8px;border-radius:8px;margin-top:5px;font-size:.8rem;border-left:4px solid var(--border)}
+</style>
+{% endblock %}
+{% block content %}
+<div class="aq-wrap">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+    <h2 style="margin:0">🎯 คุณภาพการแจ้งเตือน <span style="font-weight:400;font-size:.85rem;color:var(--fg-muted)">ย้อนหลัง · อ่านอย่างเดียว ไม่เปลี่ยนเกณฑ์เอง</span></h2>
+    <select id="aqDays" class="form-control" style="width:auto" onchange="aqLoad()">
+      <option value="7">7 วัน</option><option value="30" selected>30 วัน</option><option value="90">90 วัน</option>
+    </select>
+  </div>
+  <div id="aqTop"></div>
+  <div id="aqSug" class="aq-card">กำลังโหลด…</div>
+  <div id="aqKinds" class="aq-card"></div>
+  <div id="aqMissed"></div>
+  <div class="aq-note">
+    <b>ยืนยัน</b> = วัดครั้งถัดไป (ภายใน 60 นาที) ยังผิดปกติ · <b>ชั่วคราว</b> = วัดครั้งถัดไปปกติแล้ว (อาจวัดคลาด/ดีขึ้นเอง) · <b>ไม่วัดซ้ำ</b> = ไม่มีค่าใหม่ใน 60 นาที<br>
+    <b>ทำนายถูก</b> (Kidney Twin / UF+IDH) = เกิดความดันตก (SBP &lt; เกณฑ์วิกฤต หรือ ลดจากก่อนฟอก ≥ เกณฑ์) ภายใน 60 นาทีหลังเตือน<br>
+    <b>ไม่จำเป็น</b> = ทีมกด 👎 ตอนรับทราบ (เริ่มเก็บ 1 ธ.ค. 2569) · <b>ค่าวิกฤตที่ไม่มีแจ้งเตือน</b> = ค่า vital ระดับวิกฤตที่ไม่มี alert ชนิดเดียวกันในช่วง −35 ถึง +240 นาที<br>
+    ข้อเสนอเป็นเพียงข้อมูลประกอบ — แพทย์ตัดสินใจปรับเกณฑ์เองใน ⚙️ ตั้งค่า / หน้า Kidney Twin · ไม่มีชื่อ/HN ในหน้านี้ (กดเลขรอบเพื่อดู)
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const aqPct = x => x == null ? '-' : Math.round(x * 100) + '%';
+const aqEsc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function aqCol(x, good, mid){ return x == null ? 'var(--fg-muted)' : (x >= good ? 'var(--success)' : (x >= mid ? '#e67e22' : 'var(--danger)')); }
+function aqLoad(){
+  const days = document.getElementById('aqDays').value;
+  document.getElementById('aqSug').textContent = 'กำลังโหลด…';
+  hdFetch('/hd/api/v1/alerts/quality?days=' + days).then(r => r.json()).then(d => {
+    const o = d.overall || {};
+    const box = (big, lab, sub, c) => '<div class="aq-box"><div class="aq-big" style="color:' + (c || 'inherit') + '">' + big + '</div><div class="aq-lab">' + lab + '</div><div class="aq-sub">' + sub + '</div></div>';
+    document.getElementById('aqTop').innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' +
+      box(String(o.alerts || 0), 'แจ้งเตือนทั้งหมด', (o.per100 != null ? o.per100 + ' ครั้ง/100 รอบ' : '') + ' · ' + (o.sessions || 0) + ' รอบฟอก') +
+      box(aqPct(o.ack_rate), 'รับทราบแล้ว', 'ของแจ้งเตือนทั้งหมด', aqCol(o.ack_rate, .9, .6)) +
+      box(o.idh_sessions ? aqPct(o.idh_warned_rate) : '-', 'IDH ที่มีเตือนล่วงหน้า', (o.idh_warned || 0) + '/' + (o.idh_sessions || 0) + ' รอบที่เกิด IDH (≥10 นาทีก่อน)') +
+      box(String(o.missed_critical || 0), 'ค่าวิกฤตไม่มีแจ้งเตือน', 'เป้าหมาย = 0', o.missed_critical ? 'var(--danger)' : 'var(--success)') + '</div>';
+    const L = {high: 'var(--danger)', mid: '#e67e22', low: 'var(--info,#2980b9)', ok: 'var(--success)'};
+    document.getElementById('aqSug').innerHTML = '<div style="font-weight:800">💡 ข้อเสนอ</div>' +
+      (d.suggestions || []).map(s => '<div class="aq-sug" style="border-left-color:' + (L[s.level] || 'var(--border)') + '">' + aqEsc(s.text) + '</div>').join('');
+    const K = d.kinds || [];
+    document.getElementById('aqKinds').innerHTML = !K.length ? 'ยังไม่มีแจ้งเตือนในช่วงนี้' :
+      '<div style="font-weight:800;margin-bottom:4px">รายชนิดการแจ้งเตือน</div><div style="overflow-x:auto"><table class="aq-table"><tr><th>ชนิด</th><th>n</th><th>/100 รอบ</th><th>รับทราบ</th><th>นาทีถึงรับทราบ</th><th>มีคำสั่ง</th><th>ยืนยัน</th><th>ชั่วคราว</th><th>ไม่วัดซ้ำ</th><th>ทำนายถูก</th><th>👎</th></tr>' +
+      K.map(k => '<tr><td>' + aqEsc(k.label) + (k.critical ? ' <span style="color:var(--danger);font-size:.68rem">วิกฤต ' + k.critical + '</span>' : '') + '</td><td>' + k.n + '</td><td>' + (k.per100 == null ? '-' : k.per100) + '</td>' +
+        '<td style="color:' + aqCol(k.ack_rate, .9, .6) + '">' + aqPct(k.ack_rate) + '</td><td>' + (k.ack_median_min == null ? '-' : k.ack_median_min) + '</td><td>' + aqPct(k.order_rate) + '</td>' +
+        '<td style="font-weight:700;color:' + aqCol(k.confirm_rate, .7, .5) + '">' + (k.confirmed + k.transient ? aqPct(k.confirm_rate) + ' <span class="aq-sub">(' + k.confirmed + ')</span>' : '-') + '</td>' +
+        '<td>' + (k.transient || '-') + '</td><td style="color:' + (k.no_followup ? '#e67e22' : 'inherit') + '">' + (k.no_followup || '-') + '</td>' +
+        '<td>' + (k.predictive ? aqPct(k.ppv) + ' <span class="aq-sub">(' + k.came_true + '/' + (k.came_true + k.not_true) + ')</span>' : '') + '</td>' +
+        '<td>' + (k.useful + k.not_needed ? k.not_needed + '/' + (k.useful + k.not_needed) : '-') + '</td></tr>').join('') + '</table></div>';
+    const M = d.missed || [];
+    document.getElementById('aqMissed').innerHTML = !M.length ? '' :
+      '<div class="aq-card"><div style="font-weight:800;color:var(--danger)">⚠️ ค่าวิกฤตที่ไม่มีแจ้งเตือน</div><table class="aq-table"><tr><th>รอบฟอก</th><th>เวลา</th><th>ชนิด</th><th>ค่า</th></tr>' +
+      M.map(m => '<tr><td><a href="/hd/session/' + m.session_id + '/trace">#' + m.session_id + '</a></td><td>' + aqEsc(m.at) + '</td><td>' + aqEsc(m.label) + '</td><td>' + (m.value == null ? '-' : m.value) + '</td></tr>').join('') + '</table></div>';
+  }).catch(() => { document.getElementById('aqSug').textContent = 'โหลดไม่สำเร็จ'; });
+}
+aqLoad();
+</script>
+{% endblock %}
