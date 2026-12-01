@@ -2827,6 +2827,7 @@ function saveUfRecord(){
     timeline.push({time: slotTime, type:'uf', removed, remaining, rate});
     renderTimeline();
     const _ufT = document.getElementById('modalUfTime'); if(_ufT) _ufT.value='';
+    try{ mcSnap(MC_MAP_UF); }catch(e){}
     closeModal('ufModal');
     showToast('💧 กำลังบันทึก UF...','info');
     hdFetch('/hd/api/v1/sessions/'+sessionData.session_id+'/uf',{
@@ -2967,6 +2968,7 @@ function saveIntraRecord(){
   if(hasUf) timeline.push({ time:tDisp, ts:Date.now(), type:'uf', key:p.idempotency_key, status:'pending',
       removed:p.uf_removed?parseInt(p.uf_removed):null, rate:p.uf_rate?parseInt(p.uf_rate):null, remaining:p.uf_remaining?parseInt(p.uf_remaining):null });
   renderTimeline();
+  try{ mcSnap(MC_MAP_IM); }catch(e){}
   closeModal('intraModal');
   _imPayloads[p.idempotency_key] = p;
   _sendIntra(p.idempotency_key);
@@ -3009,6 +3011,7 @@ function _sendIntra(key){
     if(gotResponse){ console.warn('intra post-processing:', e); return; }
     /* เครือข่ายล่มจริง: เข้าคิว offline (ส่งซ้ำอัตโนมัติด้วย key เดิม → ไม่ซ้ำ) */
     _imMark(key,'queued');
+    try{ mcConfirm(sessionData.session_id, MC_MAP_IM); }catch(_mce){}
     _pushOffline('/hd/api/v1/sessions/'+sessionData.session_id+'/intra-record','POST',JSON.stringify(p));
     showToast('⚠️ เน็ตหลุด — เก็บไว้ส่งอัตโนมัติเมื่อกลับมาออนไลน์','warning');
   });

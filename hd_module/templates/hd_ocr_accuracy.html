@@ -16,7 +16,10 @@
     <h2 style="margin:0">📷📊 ความแม่นการอ่านจอเครื่อง <span style="font-weight:400;font-size:.85rem;color:var(--fg-muted)">รายรุ่น · รายค่า · จากที่พยาบาลยืนยันจริง</span></h2>
     <div><a href="/hd/ocr-test" class="btn btn-outline" style="font-size:.8rem;margin-right:6px">🧪 ทดสอบอ่านจอ (หลายรูป)</a><select id="oaDays" class="form-control" style="width:auto;display:inline-block" onchange="oaLoad()"><option value="7">7 วัน</option><option value="30" selected>30 วัน</option><option value="90">90 วัน</option></select></div>
   </div>
+  <div id="oaTop"></div>
+  <div id="oaSug"></div>
   <div id="oaBody" class="oa-card">กำลังโหลด…</div>
+  <div id="oaTrend"></div>
   <div class="oa-note">
     <b>ตรง</b> = AI อ่านได้ค่าเดียวกับที่พยาบาลบันทึก (ภายในค่าคลาดเคลื่อนที่ยอมรับ เช่น UF ±10 mL, ความดัน ±5) ·
     <b>ผิด</b> = AI ให้ค่าแต่พยาบาลแก้ · <b>เว้นว่าง</b> = AI ไม่ให้ค่า พยาบาลกรอกเอง (ยอมรับได้) · <b>ไม่ใช้</b> = AI ให้ค่าแต่พยาบาลไม่บันทึกช่องนั้น<br>
@@ -36,14 +39,67 @@ function oaLoad(){
     if(!keys.length){ body.innerHTML = 'ยังไม่มีตัวอย่าง — ทุกครั้งที่พยาบาล 📷 อ่านจอแล้วกดบันทึก ระบบจะเก็บ "AI อ่าน vs ค่าที่บันทึก" ไว้ที่นี่อัตโนมัติ'; return; }
     const pct = x => x == null ? '-' : Math.round(x * 100) + '%';
     const col = x => x == null ? 'var(--fg-muted)' : (x >= 0.95 ? 'var(--success)' : (x >= 0.85 ? '#e67e22' : 'var(--danger)'));
+    oaTop(d); oaSug(d); oaTrend(d);
+    const EK = d.error_th || {};
     body.innerHTML = keys.map(m => {
       const M = models[m]; const fk = Object.keys(M.fields);
       return '<div style="font-weight:800;margin:8px 0 4px">' + M.label + ' <span style="font-weight:400;font-size:.76rem;color:var(--fg-muted)">อ่านรูป ' + M.reads + ' ครั้ง</span></div>' +
-        '<table class="oa-table"><tr><th>ค่า</th><th>n</th><th>ตรง</th><th>ผิด</th><th>เว้นว่าง</th><th>ไม่ใช้</th><th>แม่นเมื่ออ่านได้</th><th>อ่านได้</th></tr>' +
-        fk.map(k => { const f = M.fields[k]; return '<tr><td>' + (F[k] || k) + '</td><td>' + f.n + '</td><td>' + f.ok + '</td><td style="color:' + (f.wrong ? 'var(--danger)' : 'inherit') + ';font-weight:' + (f.wrong ? '800' : '400') + '">' + f.wrong + '</td><td>' + f.blank + '</td><td>' + f.unused + '</td>' +
-          '<td><span class="oa-pill" style="color:' + col(f.precision) + ';border:1px solid ' + col(f.precision) + '">' + pct(f.precision) + '</span></td><td>' + pct(f.coverage) + '</td></tr>'; }).join('') + '</table>';
+        '<table class="oa-table"><tr><th>ค่า</th><th>n</th><th>ตรง</th><th>ผิด</th><th>เว้นว่าง</th><th>ไม่ใช้</th><th>แม่นเมื่ออ่านได้</th><th>อ่านได้</th><th>เกณฑ์</th></tr>' +
+        fk.map(k => { const f = M.fields[k];
+          const bands = f.bands ? Object.keys(f.bands).map(b => 'มั่นใจ ' + b + ': ถูก ' + f.bands[b].ok + '/' + f.bands[b].n).join(' · ') : '';
+          const errs = f.errors ? Object.keys(f.errors).map(e => (EK[e] || e) + ' ' + f.errors[e]).join(' · ') : '';
+          const detail = (bands || errs) ? '<tr><td colspan="9" style="text-align:left;font-size:.7rem;color:var(--fg-muted);padding-top:0">' + [bands, errs ? '❌ ' + errs : ''].filter(Boolean).join('<br>') + '</td></tr>' : '';
+          return '<tr><td>' + (F[k] || k) + '</td><td>' + f.n + '</td><td>' + f.ok + '</td><td style="color:' + (f.wrong ? 'var(--danger)' : 'inherit') + ';font-weight:' + (f.wrong ? '800' : '400') + '">' + f.wrong + '</td><td>' + f.blank + '</td><td>' + f.unused + '</td>' +
+          '<td><span class="oa-pill" style="color:' + col(f.precision) + ';border:1px solid ' + col(f.precision) + '">' + pct(f.precision) + '</span></td><td>' + pct(f.coverage) + '</td><td>' + (f.threshold_now != null ? Math.round(f.threshold_now * 100) + '%' : '-') + '</td></tr>' + detail; }).join('') + '</table>';
     }).join('');
   }).catch(() => { body.textContent = 'โหลดไม่สำเร็จ'; });
+}
+const _pct = x => x == null ? '-' : Math.round(x * 100) + '%';
+function oaTop(d){
+  const o = d.overall; const el = document.getElementById('oaTop'); if(!el) return;
+  if(!o || !o.n){ el.innerHTML = ''; return; }
+  const box = (big, lab, sub, c) => '<div style="flex:1;min-width:150px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px 10px"><div style="font-size:1.5rem;font-weight:800;color:' + (c || 'inherit') + '">' + big + '</div><div style="font-size:.76rem;font-weight:700">' + lab + '</div><div style="font-size:.68rem;color:var(--fg-muted)">' + sub + '</div></div>';
+  el.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' +
+    box(_pct(o.help_rate), 'ช่วยพยาบาลได้', 'AI อ่านถูก ÷ ทุกค่าที่บันทึก (' + o.ok + '/' + o.n + ')', o.help_rate >= 0.8 ? 'var(--success)' : (o.help_rate >= 0.6 ? '#e67e22' : 'var(--danger)')) +
+    box(_pct(o.filled_precision != null ? o.filled_precision : o.precision), 'ค่าที่ AI ใส่ช่องให้ ถูก', o.filled_precision != null ? ('ใส่ช่องเอง ' + o.filled_n + ' ค่า') : 'รวมค่าที่แค่แนะนำ (ข้อมูลก่อน 1 ธ.ค.)', null) +
+    box(String(o.wrong), 'ค่าที่พยาบาลต้องแก้', 'เป้าหมาย: ใกล้ 0', o.wrong ? 'var(--danger)' : 'var(--success)') +
+    box(String(o.blank), 'AI เว้นว่าง', 'พยาบาลพิมพ์เอง (ปลอดภัย)', null) + '</div>';
+}
+function oaSug(d){
+  const el = document.getElementById('oaSug'); if(!el) return;
+  const S = d.suggest || [], ov = d.overrides || {};
+  const nOv = Object.keys(ov).length;
+  let h = '';
+  if(S.length){
+    h += '<div class="oa-card"><div style="font-weight:800">🎯 เกณฑ์ความมั่นใจที่แนะนำ <span style="font-weight:400;font-size:.74rem;color:var(--fg-muted)">(ต่ำสุดที่ทำให้ค่าที่ใส่ช่องถูก ≥95% จากตัวอย่างจริง ≥10)</span></div>' +
+      '<table class="oa-table"><tr><th>รุ่น · ค่า</th><th>ตอนนี้</th><th>แนะนำ</th><th>ถูก</th><th>ยังใส่ช่องได้</th><th></th></tr>' +
+      S.map((x, i) => '<tr><td>' + ((d.models[x.model] || {}).label || x.model) + ' · ' + x.label + '</td><td>' + _pct(x.now) + '</td><td style="font-weight:800">' + _pct(x.threshold) + '</td><td>' + _pct(x.precision) + ' (n ' + x.n + ')</td><td>' + _pct(x.coverage) + '</td><td><label><input type="checkbox" class="oaPick" data-k="' + x.model + ':' + x.field + '" data-v="' + x.threshold + '" checked></label></td></tr>').join('') +
+      '</table><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-primary" style="font-size:.8rem" onclick="oaApply()">✔ ใช้เกณฑ์ที่เลือก</button>' +
+      '<span style="font-size:.7rem;color:var(--fg-muted);align-self:center">เกณฑ์สูงขึ้น = AI ใส่ช่องเองน้อยลงแต่ผิดน้อยลง (ค่าที่ไม่ถึงเกณฑ์ยังแสดงให้พยาบาลแตะ "ใช้ค่านี้")</span></div></div>';
+  }
+  if(nOv){
+    h += '<div class="oa-card" style="font-size:.76rem">⚙️ เกณฑ์ที่ตั้งไว้: ' + Object.keys(ov).map(k => k + ' = ' + _pct(ov[k])).join(' · ') +
+      ' <button class="btn btn-outline" style="font-size:.72rem;margin-left:6px" onclick="oaReset()">↺ กลับเป็น 70% ทุกช่อง</button></div>';
+  }
+  el.innerHTML = h;
+}
+function oaApply(){
+  const set = {}; document.querySelectorAll('.oaPick').forEach(c => { if(c.checked) set[c.dataset.k] = parseFloat(c.dataset.v); });
+  if(!Object.keys(set).length) return;
+  hdFetch('/hd/api/v1/machine-screen/thresholds', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({set: set})})
+    .then(r => r.json()).then(d => { if(d.ok){ showToast('✅ ใช้เกณฑ์ใหม่แล้ว — มีผลกับการอ่านรูปครั้งถัดไป','success'); oaLoad(); } else showToast('❌ ' + (d.error || 'บันทึกไม่สำเร็จ'),'danger'); })
+    .catch(() => showToast('❌ บันทึกไม่สำเร็จ','danger'));
+}
+function oaReset(){
+  if(!confirm('กลับเป็นเกณฑ์ 70% ทุกช่อง (เหมือนเดิม)?')) return;
+  hdFetch('/hd/api/v1/machine-screen/thresholds', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({reset: true})})
+    .then(r => r.json()).then(d => { if(d.ok){ showToast('✅ กลับเป็น 70% แล้ว','success'); oaLoad(); } }).catch(() => {});
+}
+function oaTrend(d){
+  const el = document.getElementById('oaTrend'); if(!el) return;
+  const T = d.trend || []; if(T.length < 1){ el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="oa-card"><div style="font-weight:800;margin-bottom:4px">📈 รายสัปดาห์ (เริ่มวันจันทร์)</div><table class="oa-table"><tr><th>สัปดาห์</th><th>ค่า</th><th>ช่วยได้</th><th>ต้องแก้</th></tr>' +
+    T.map(w => '<tr><td>' + w.week.split('-').reverse().slice(0,2).join('/') + '</td><td>' + w.n + '</td><td>' + _pct(w.help_rate) + '</td><td style="color:' + (w.wrong ? 'var(--danger)' : 'inherit') + '">' + w.wrong + '</td></tr>').join('') + '</table></div>';
 }
 oaLoad();
 </script>

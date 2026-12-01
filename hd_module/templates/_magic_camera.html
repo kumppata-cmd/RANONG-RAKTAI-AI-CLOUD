@@ -1,5 +1,5 @@
 /* ═══ 📷 Magic Camera 2.0 — shared (25 พ.ย. 2569) — include ภายใน script ของหน้า (ไม่มีแท็ก script ในไฟล์นี้)
-   ใช้: mcInit(sessionId, selectId) · mcRead(fileInput, map, statusId, reviewId, after) · mcConfirm(sessionId, map)
+   ใช้: mcInit(sessionId, selectId) · mcRead(fileInput, map, statusId, reviewId, after) · mcSnap(map) ตอนกดบันทึก · mcConfirm(sessionId, map) หลังบันทึกสำเร็จ
    map = {field: elementId} เฉพาะช่องที่หน้านั้นมี · ค่า confidence ต่ำ/ไม่แน่ใจไม่ใส่ช่องเอง (พยาบาลแตะเลือก)
    ต้องมี hdFetch, showToast ในหน้า */
 var _mc = {models: [], guess: null, equipment: null, model: null, last: null, confMin: 0.7, selectId: null};
@@ -39,10 +39,12 @@ function mcRead(inp, map, statusId, reviewId, after){
     const d = x.d || {};
     if(x.status === 429){ if(st){ st.textContent = '⏳ ' + (d.error || 'คิวเต็ม ลองใหม่ใน 10 วิ'); st.style.color = '#e67e22'; } return; }
     const v = d.values || {}, conf = d.confidence || {}, unc = d.uncertain || [];
-    _mc.last = {read_id: d.read_id, model: d.model || _mc.model, ai: Object.assign({}, v), confidence: conf,
+    _mc.last = {read_id: d.read_id, model: d.model || _mc.model, ai: Object.assign({}, v), confidence: Object.assign({}, conf),
                 uncertain_vals: unc.reduce((a, u) => { a[u.field] = u.value; return a; }, {})};
     const filled = [];
     Object.keys(map).forEach(k => { const el = document.getElementById(map[k]); if(el && v[k] != null){ el.value = v[k]; filled.push(k); try{ el.dispatchEvent(new Event('input', {bubbles: true})); }catch(e){} } });
+    _mc.last.filled = filled.slice(); _mc.last.final = null;
+    unc.forEach(u => { if(u.confidence != null && _mc.last.confidence[u.field] == null) _mc.last.confidence[u.field] = u.confidence; });
     const rows = [];
     Object.keys(v).forEach(k => { if(!(k in map)) return; rows.push('<tr><td>' + (MC_LABEL[k] || k) + '</td><td style="text-align:right;font-weight:700">' + v[k] + '</td><td>' + mcConfBadge(conf[k]) + '</td><td style="color:var(--success);font-size:.7rem">ใส่แล้ว</td></tr>'); });
     unc.forEach(u => { if(!(u.field in map)) return; rows.push('<tr><td>' + (MC_LABEL[u.field] || u.field) + '</td><td style="text-align:right;color:var(--danger)">' + u.value + '?</td><td>' + mcConfBadge(u.confidence) + '</td><td><button type="button" class="btn btn-outline" style="font-size:.68rem;padding:1px 6px" onclick="mcUse(\'' + map[u.field] + '\',' + JSON.stringify(u.value) + ')">ใช้ค่านี้</button></td></tr>'); });
@@ -59,11 +61,18 @@ function mcRead(inp, map, statusId, reviewId, after){
 }
 function mcUse(elId, val){ const el = document.getElementById(elId); if(!el) return; el.value = val; try{ el.dispatchEvent(new Event('input', {bubbles: true})); }catch(e){} }
 /* หลังบันทึกสำเร็จ: ส่ง AI อ่าน vs ค่าที่บันทึกจริง (ตัวเลขอย่างเดียว) ไปเป็นตัวอย่างวัดความแม่นรายรุ่น */
-function mcConfirm(sid, map){
-  const L = _mc.last; if(!L) return; _mc.last = null;
+function _mcFinal(map){
   const fin = {};
   Object.keys(map).forEach(k => { const el = document.getElementById(map[k]); const n = el && el.value !== '' ? parseFloat(el.value) : null; if(n != null && !isNaN(n)) fin[k] = n; });
+  return fin;
+}
+/* ฉ (1 ธ.ค. 2569): จับค่าที่พยาบาลกดบันทึก "ตอนกด" — กันกรณีช่องถูกล้าง/เปิดฟอร์มใหม่ก่อนเซิร์ฟเวอร์ตอบ (ค่าจะกลายเป็น "ไม่ใช้" ผิด ๆ) */
+function mcSnap(map){ if(_mc.last) _mc.last.final = _mcFinal(map); }
+function mcConfirm(sid, map){
+  const L = _mc.last; if(!L) return; _mc.last = null;
+  const fin = L.final || _mcFinal(map);
   const ai = Object.assign({}, L.ai, L.uncertain_vals);
   hdFetch('/hd/api/v1/machine-screen/confirm', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({session_id: sid, model: L.model, read_id: L.read_id, ai: ai, confidence: L.confidence, final: fin})}).catch(() => {});
+    body: JSON.stringify({session_id: sid, model: L.model, read_id: L.read_id, ai: ai, confidence: L.confidence, final: fin,
+                          filled: L.filled || []})}).catch(() => {});
 }

@@ -450,6 +450,7 @@ function saveEntry(){
   if(data.total_uf) _ufAdjPayload(data);
   /* 1 ธ.ค. 2569 (ค): idempotency key ต่อการกดบันทึก 1 ครั้ง — ส่งซ้ำ/คิว offline ไม่สร้างผลซ้ำ */
   data.idempotency_key = (window.hdOffline ? hdOffline.uuid() : 'k'+Date.now());
+  try{ mcSnap(MC_MAP_E); }catch(e){}
   const _ofUrl = '/hd/api/v1/sessions/'+SESSION_ID+'/flowsheet';
   const _queueIt = (why)=>{
     try{ hdOffline.push(_ofUrl, 'POST', data, 'Sheet '+_currentSlot); }catch(e){}
@@ -458,6 +459,7 @@ function saveEntry(){
       conduct:data.conductivity||'', dtemp:data.dialysate_temp||'', ufr:data.ufr||'', total_uf:data.total_uf||'', remark:data.remark||'', saved:'queued'});
     renderSummary();
     showToast('📶 '+(why||'เน็ตหลุด')+' — เก็บช่อง '+_currentSlot+' ไว้ ระบบจะส่งให้เองเมื่อเน็ตกลับมา','warning', 6000);
+    try{ mcConfirm(SESSION_ID, MC_MAP_E); }catch(e){}
     btn.disabled=false; btn.textContent='💾 บันทึก'; closeEntry();
   };
   if(typeof navigator!=='undefined' && !navigator.onLine){ _queueIt('ไม่มีสัญญาณ'); return; }

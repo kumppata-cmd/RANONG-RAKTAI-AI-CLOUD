@@ -9968,6 +9968,10 @@ def read_machine_screen():
     model = (request.form.get("model") or "").strip().lower() or None
     sid = _safe_int(request.form.get("session_id"))
     read_id = mo.new_read_id()
+    try:   # ฉ (1 ธ.ค.): เกณฑ์มั่นใจรายช่องที่แพทย์ตั้งจากผลวัดจริง · ว่าง = 0.70 ทุกช่องเหมือนเดิม
+        mo.set_overrides(get_setting_value("mc_conf_overrides", "") or "")
+    except Exception:
+        pass
 
     # 1) Claude Vision (รู้รุ่น) — จำกัดพร้อมกัน 2 คำขอ, timeout 25 วิ — กัน thread ค้างจนเป็น 502
     res = None
@@ -10343,7 +10347,8 @@ def machine_screen_confirm():
         with conn.cursor() as cur:
             n = mo.record_samples(cur, _safe_int(data.get("session_id")), data.get("model"), data.get("ai") or {},
                                   data.get("confidence") or {}, data.get("final") or {}, data.get("read_id"),
-                                  _safe_int(g.get("hd_user_id")))
+                                  _safe_int(g.get("hd_user_id")),
+                                  filled=(data.get("filled") if isinstance(data.get("filled"), list) else None))
         conn.commit()
         conn.close()
         return jsonify({"ok": True, "saved": n})
@@ -10365,6 +10370,10 @@ def machine_screen_accuracy():
     try:
         import psycopg2
         conn = psycopg2.connect(db_url, connect_timeout=5)
+        try:
+            mo.set_overrides(get_setting_value("mc_conf_overrides", "") or "")
+        except Exception:
+            pass
         with conn.cursor() as cur:
             rep = mo.accuracy_report(cur, days=min(max(days, 1), 365))
         conn.close()
@@ -10373,6 +10382,32 @@ def machine_screen_accuracy():
     except Exception as e:
         logger.warning("machine accuracy: %s", e)
         return jsonify({"days": days, "models": {}, "error": str(e)[:120]})
+
+
+@hd_bp.route("/machine-screen/thresholds", methods=["POST"])
+@require_role("physician", "admin")
+def machine_screen_thresholds():
+    """ฉ (1 ธ.ค. 2569): ตั้งเกณฑ์มั่นใจรายรุ่นรายช่อง (ต่ำกว่าเกณฑ์ = ไม่ใส่ช่อง ให้พยาบาลแตะเลือกเอง)
+    body: {set: {"<model>:<field>": 0.8}, remove: ["<model>:<field>"], reset: bool}
+    ค่าอยู่ใน 0.50–0.97 · reset = ลบทั้งหมด กลับเป็น 0.70 ทุกช่อง (เหมือนก่อนมีฟีเจอร์นี้)"""
+    import json as _json
+    from . import machine_ocr as mo
+    data = request.get_json(silent=True) or {}
+    cur_ov = {} if data.get("reset") else mo.parse_overrides(get_setting_value("mc_conf_overrides", "") or "")
+    for k in (data.get("remove") or []):
+        cur_ov.pop(str(k).strip().lower(), None)
+    cur_ov.update(mo.parse_overrides(data.get("set") or {}))
+    try:
+        _set_setting("mc_conf_overrides", _json.dumps(cur_ov, ensure_ascii=False), _safe_int(g.get("hd_user_id")),
+                     "Magic Camera: เกณฑ์มั่นใจรายรุ่นรายช่อง (ว่าง = 0.70)")
+    except Exception as e:
+        logger.warning("mc thresholds: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "บันทึกไม่สำเร็จ"}), 500
+    mo.set_overrides(cur_ov)
+    log_action(user_id=g.get("hd_user_id"), action="machine_screen.thresholds", resource_type="setting",
+               resource_id=None, new_values={"overrides": cur_ov, "reset": bool(data.get("reset"))},
+               ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "overrides": cur_ov})
 
 
 @hd_bp.route("/patients/<hn>", methods=["GET"])

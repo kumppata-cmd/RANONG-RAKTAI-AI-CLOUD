@@ -157,6 +157,51 @@ def build_prompt(model):
     return "\n".join(lines)
 
 
+# ── ฉ (1 ธ.ค. 2569): เกณฑ์มั่นใจรายช่อง/รายรุ่น จากผลวัดจริง ───────────────────────────────
+# ค่า: {"<model>:<field>": 0.8, "<field>": 0.75} · ว่าง = CONF_MIN เดิมทุกช่อง (เหมือนเดิม 100%)
+# ตั้งจากหน้า 📷📊 ความแม่นอ่านจอ (แพทย์กด "ใช้เกณฑ์ที่แนะนำ") → hd_settings mc_conf_overrides
+CONF_OVERRIDES = {}
+CONF_BOUNDS = (0.50, 0.97)
+
+
+def parse_overrides(text):
+    """JSON → dict ที่ผ่านการตรวจ (key รู้จัก · ค่าอยู่ในขอบ) · ผิดรูป = {}"""
+    try:
+        d = json.loads(text) if isinstance(text, str) else (text or {})
+    except Exception:
+        return {}
+    out = {}
+    if not isinstance(d, dict):
+        return out
+    for key, v in d.items():
+        key = str(key).strip().lower()
+        fld = key.split(":", 1)[-1]
+        if fld not in FIELDS:
+            continue
+        if ":" in key and key.split(":", 1)[0] not in MACHINE_PROFILES:
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            continue
+        out[key] = round(max(CONF_BOUNDS[0], min(CONF_BOUNDS[1], v)), 2)
+    return out
+
+
+def set_overrides(text):
+    global CONF_OVERRIDES
+    CONF_OVERRIDES = parse_overrides(text)
+    return CONF_OVERRIDES
+
+
+def conf_min_for(field, model=None, overrides=None):
+    ov = CONF_OVERRIDES if overrides is None else overrides
+    m = (model or "").strip().lower()
+    if m and f"{m}:{field}" in ov:
+        return ov[f"{m}:{field}"]
+    return ov.get(field, CONF_MIN)
+
+
 def sanitize(raw, model):
     """ผล JSON จาก AI → {values, confidence, uncertain, dropped, model_seen, model_mismatch, reason}
     - แปลงลิตร→mL เมื่อค่าเล็กผิดปกติ (NIKKISO ส่ง 0.94) · ตัดค่านอกช่วง · ค่า confidence < CONF_MIN → uncertain (ไม่ใส่ช่อง)
@@ -200,7 +245,7 @@ def sanitize(raw, model):
         if k == "ap" and abs(v) < AP_IMPLAUSIBLE_ABS:
             dropped.append("ap")          # 0/±1 ไม่ใช่ค่า AP จริง (จอไม่โชว์/อ่านสัญลักษณ์)
             continue
-        if c < CONF_MIN:
+        if c < conf_min_for(k, model):
             uncertain.append({"field": k, "value": v, "confidence": round(c, 2)})
             continue
         out[k] = v
@@ -367,25 +412,80 @@ def outcome_of(field, ai_value, nurse_value):
     return "ok" if abs(float(ai_value) - float(nurse_value)) <= TOLERANCE.get(field, 0) else "wrong"
 
 
-def record_samples(cur, session_id, model, ai_values, ai_conf, nurse_values, read_id, nurse_id=None):
-    """บันทึกตัวอย่างต่อฟิลด์ (ตัวเลขอย่างเดียว) → จำนวนแถวที่บันทึก"""
+def record_samples(cur, session_id, model, ai_values, ai_conf, nurse_values, read_id, nurse_id=None, filled=None):
+    """บันทึกตัวอย่างต่อฟิลด์ (ตัวเลขอย่างเดียว) → จำนวนแถวที่บันทึก
+    filled (ฉ 1 ธ.ค.) = รายชื่อช่องที่ AI "ใส่ลงช่องให้เอง" · None = client เก่า (ไม่รู้ → NULL)"""
     n = 0
+    fset = set(filled) if filled is not None else None
     for k in FIELDS:
         a = ai_values.get(k) if ai_values else None
         v = nurse_values.get(k) if nurse_values else None
         oc = outcome_of(k, a, v)
         if oc is None:
             continue
-        cur.execute("""INSERT INTO hd_ocr_samples (session_id, machine_model, field, ai_value, confidence, nurse_value,
-                                                   outcome, read_id, nurse_id)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (session_id, (model or "")[:40] or None, k, a, (ai_conf or {}).get(k), v, oc, (read_id or "")[:40] or None, nurse_id))
+        c = (ai_conf or {}).get(k)
+        f = None if fset is None else (k in fset and a is not None)
+        cur.execute("SAVEPOINT ocr_s")
+        try:
+            cur.execute("""INSERT INTO hd_ocr_samples (session_id, machine_model, field, ai_value, confidence, nurse_value,
+                                                       outcome, read_id, nurse_id, filled)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                        (session_id, (model or "")[:40] or None, k, a, c, v, oc, (read_id or "")[:40] or None, nurse_id, f))
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT ocr_s")   # ยังไม่มีคอลัมน์ filled → แบบเดิม
+            cur.execute("""INSERT INTO hd_ocr_samples (session_id, machine_model, field, ai_value, confidence, nurse_value,
+                                                       outcome, read_id, nurse_id)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                        (session_id, (model or "")[:40] or None, k, a, c, v, oc, (read_id or "")[:40] or None, nurse_id))
+        cur.execute("RELEASE SAVEPOINT ocr_s")
         n += 1
     return n
 
 
+BANDS = ((0.9, 1.01, "≥90%"), (0.8, 0.9, "80–89%"), (0.7, 0.8, "70–79%"), (0.0, 0.7, "<70%"))
+SUGGEST_TARGET = 0.95     # เกณฑ์ที่แนะนำ = ต่ำสุดที่ทำให้ "ค่าที่ใส่ช่อง" ถูก ≥ 95%
+SUGGEST_MIN_N = 10        # ตัวอย่างน้อยกว่านี้ = ยังไม่แนะนำ
+THRESH_STEPS = (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95)
+
+
+def error_kind(field, ai, nurse):
+    """ประเภทความผิด (ตัวเลขล้วน ไม่มีข้อมูลผู้ป่วย): scale (×10/×1000) · digit (หลักเดียวต่าง เช่น 8↔0) · sign · other"""
+    try:
+        a, b = float(ai), float(nurse)
+    except (TypeError, ValueError):
+        return "other"
+    if b != 0 and a == -b:
+        return "sign"
+    for f in (10, 100, 1000):
+        if b and (abs(a * f - b) <= TOLERANCE.get(field, 0) * 2 or abs(a / f - b) <= TOLERANCE.get(field, 0) * 2):
+            return "scale"
+    sa, sb = ("%g" % abs(a)), ("%g" % abs(b))
+    if len(sa) == len(sb) and sum(1 for x, y in zip(sa, sb) if x != y) == 1:
+        return "digit"
+    return "other"
+
+
+ERROR_TH = {"digit": "เลขหลักเดียวผิด (เช่น 8↔0, 6↔5)", "scale": "ผิดหลัก/หน่วย (×10, ลิตร↔mL)",
+            "sign": "เครื่องหมาย +/−", "other": "ค่าอื่น/อ่านคนละช่อง"}
+
+
+def suggest_threshold(pairs, target=SUGGEST_TARGET, min_n=SUGGEST_MIN_N):
+    """pairs = [(confidence, is_ok)] ของครั้งที่ AI ให้ค่าและพยาบาลใช้ค่า → เกณฑ์ต่ำสุดที่ถูก ≥ target (n ≥ min_n)
+    คืน {"threshold", "precision", "n", "coverage"} หรือ None (ตัวอย่างไม่พอ/ไม่มีเกณฑ์ไหนถึง)"""
+    pairs = [(float(c), bool(ok)) for c, ok in pairs if c is not None]
+    if len(pairs) < min_n:
+        return None
+    for t in THRESH_STEPS:
+        sel = [ok for c, ok in pairs if c >= t]
+        if len(sel) >= min_n and sum(sel) / len(sel) >= target:
+            return {"threshold": t, "precision": round(sum(sel) / len(sel), 3), "n": len(sel),
+                    "coverage": round(len(sel) / len(pairs), 3)}
+    return None
+
+
 def accuracy_report(cur, days=30):
-    """สรุป ok/wrong/blank/unused ต่อรุ่นต่อฟิลด์ (เฉพาะที่พยาบาลยืนยันแล้ว)"""
+    """สรุป ok/wrong/blank/unused ต่อรุ่นต่อฟิลด์ (เฉพาะที่พยาบาลยืนยันแล้ว)
+    ฉ (1 ธ.ค.): + ภาพรวม · ช่วงความมั่นใจ · เกณฑ์ที่แนะนำ · ชนิดความผิด · แนวโน้มรายสัปดาห์"""
     since = datetime.utcnow() - timedelta(days=days)
     cur.execute("""SELECT COALESCE(machine_model,'unknown'), field, outcome, COUNT(*)
                    FROM hd_ocr_samples WHERE created_at >= %s AND outcome IS NOT NULL
@@ -407,7 +507,92 @@ def accuracy_report(cur, days=30):
     for model, n in cur.fetchall():
         if model in rep:
             rep[model]["reads"] = int(n)
-    return {"days": days, "models": rep}
+    out = {"days": days, "models": rep}
+    try:
+        out.update(_report_extras(cur, since, rep))
+    except Exception as e:     # ส่วนเสริมล้ม = ตารางเดิมยังแสดง
+        logger.info("ocr report extras: %s", type(e).__name__)
+        try:
+            cur.connection.rollback()
+        except Exception:
+            pass
+    return out
+
+
+def _report_extras(cur, since, rep):
+    cur.execute("""SELECT COALESCE(machine_model,'unknown'), field, ai_value, confidence, nurse_value, outcome, created_at
+                   FROM hd_ocr_samples WHERE created_at >= %s AND outcome IS NOT NULL
+                   ORDER BY created_at LIMIT 20000""", (since,))
+    rows = cur.fetchall()
+    filled_map = {}
+    try:
+        cur.execute("SAVEPOINT ocr_r")
+        cur.execute("""SELECT COUNT(*) FILTER (WHERE filled IS TRUE), COUNT(*) FILTER (WHERE filled IS TRUE AND outcome = 'ok'),
+                              COUNT(*) FILTER (WHERE filled IS NOT NULL)
+                       FROM hd_ocr_samples WHERE created_at >= %s AND outcome IS NOT NULL""", (since,))
+        fr = cur.fetchone() or (0, 0, 0)
+        filled_map = {"filled": int(fr[0] or 0), "filled_ok": int(fr[1] or 0), "known": int(fr[2] or 0)}
+        cur.execute("RELEASE SAVEPOINT ocr_r")
+    except Exception:
+        cur.execute("ROLLBACK TO SAVEPOINT ocr_r")
+    tot = len(rows)
+    ok = sum(1 for r in rows if r[5] == "ok")
+    given = sum(1 for r in rows if r[5] in ("ok", "wrong", "unused"))
+    wrong = sum(1 for r in rows if r[5] == "wrong")
+    overall = {"n": tot, "ok": ok, "wrong": wrong, "blank": sum(1 for r in rows if r[5] == "blank"),
+               "help_rate": round(ok / tot, 3) if tot else None,           # % ค่าที่พยาบาลไม่ต้องพิมพ์เอง (AI ถูก)
+               "precision": round(ok / given, 3) if given else None,
+               "filled_precision": (round(filled_map["filled_ok"] / filled_map["filled"], 3)
+                                    if filled_map.get("filled") else None),
+               "filled_n": filled_map.get("filled", 0)}
+    # ช่วงความมั่นใจ + เกณฑ์แนะนำ ต่อรุ่นต่อช่อง
+    pairs, bands, errs = {}, {}, {}
+    for model, field, a, c, v, oc, _ts in rows:
+        if oc in ("ok", "wrong") and c is not None:
+            pairs.setdefault((model, field), []).append((float(c), oc == "ok"))
+            for lo, hi, lab in BANDS:
+                if lo <= float(c) < hi:
+                    b = bands.setdefault(model, {}).setdefault(field, {}).setdefault(lab, [0, 0])
+                    b[0] += 1
+                    b[1] += 1 if oc == "ok" else 0
+                    break
+        if oc == "wrong":
+            ek = error_kind(field, a, v)
+            e = errs.setdefault(model, {}).setdefault(field, {})
+            e[ek] = e.get(ek, 0) + 1
+    suggest = []
+    for (model, field), ps in pairs.items():
+        cur_t = conf_min_for(field, model)
+        sg = suggest_threshold(ps)
+        if model in rep and field in rep[model]["fields"]:
+            F = rep[model]["fields"][field]
+            F["bands"] = {lab: {"n": x[0], "ok": x[1], "precision": round(x[1] / x[0], 3)}
+                          for lab, x in (bands.get(model, {}).get(field, {}) or {}).items()}
+            F["errors"] = errs.get(model, {}).get(field, {})
+            F["threshold_now"] = cur_t
+            F["threshold_suggest"] = sg
+        if sg and model != "unknown" and abs(sg["threshold"] - cur_t) >= 0.05:
+            suggest.append({"model": model, "field": field, "label": FIELDS.get(field, {}).get("label", field),
+                            "now": cur_t, **sg})
+    for model, fl in errs.items():
+        for field, e in fl.items():
+            if model in rep and field in rep[model]["fields"]:
+                rep[model]["fields"][field].setdefault("errors", e)
+    # แนวโน้มรายสัปดาห์ (จันทร์เป็นวันแรก เวลาไทย)
+    weeks = {}
+    for _m, _f, _a, _c, _v, oc, ts in rows:
+        if ts is None:
+            continue
+        d = (ts + timedelta(hours=7)).date()
+        wk = (d - timedelta(days=d.weekday())).isoformat()
+        w = weeks.setdefault(wk, [0, 0, 0])
+        w[0] += 1
+        w[1] += 1 if oc == "ok" else 0
+        w[2] += 1 if oc == "wrong" else 0
+    trend = [{"week": k, "n": v[0], "help_rate": round(v[1] / v[0], 3) if v[0] else None, "wrong": v[2]}
+             for k, v in sorted(weeks.items())]
+    return {"overall": overall, "suggest": sorted(suggest, key=lambda x: (x["model"], x["field"])),
+            "trend": trend, "overrides": dict(CONF_OVERRIDES), "conf_min": CONF_MIN, "error_th": ERROR_TH}
 
 
 def new_read_id():

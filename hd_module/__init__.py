@@ -330,6 +330,7 @@ def _run_hd_migrations():
             # 1 ธ.ค. 2569 (อนุมัติ ก): ทางเขียนกลาง record_core — ทุกแถว Vital/UF รู้ว่ามาจากทางไหน
             fixes.append("ALTER TABLE hd_vital_signs ADD COLUMN IF NOT EXISTS source VARCHAR(24)")
             fixes.append("ALTER TABLE hd_uf_records ADD COLUMN IF NOT EXISTS source VARCHAR(24)")
+            fixes.append("ALTER TABLE hd_ocr_samples ADD COLUMN IF NOT EXISTS filled BOOLEAN")   # ฉ 1 ธ.ค.: AI ใส่ช่องเอง vs แค่แนะนำ
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_intra_submissions (
                     id SERIAL PRIMARY KEY,
