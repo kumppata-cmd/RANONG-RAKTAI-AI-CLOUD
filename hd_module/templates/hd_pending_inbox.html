@@ -171,7 +171,7 @@ function renderMeds(rows){
   el.innerHTML = Object.keys(byHn).map(hn => {
     const g = byHn[hn];
     const sheetIds = g.items.filter(m => m.source === 'hd_sheet' && m.status === 'ai_draft' && !m.flagged).map(m => m.id);
-    const nFlag = g.items.filter(m => m.source === 'hd_sheet' && m.flagged).length;
+    const nFlag = g.items.filter(m => m.source === 'hd_sheet' && m.flagged).length;   /* ธงแพ้ยา/หยุด/hold — ไม่นับ "อาจซ้ำ" (ระบบเทียบของเดิมให้แล้ว) */
     return '<div class="ib-row"><span class="ib-hn">' + esc(hn) + '</span> ' + esc(g.name) +
       ' <span class="ib-vals">(' + g.items.length + ' รายการ)</span>' +
       (sheetIds.length >= 2 ? ' <button class="ib-btn ok" onclick="ibMedAcceptSheet(\'' + esc(hn) + '\', [' + sheetIds.join(',') + '])">✅ รับทั้งใบ (' + sheetIds.length + ' รายการ' + (nFlag ? ', ยกเว้น ⚠️ ' + nFlag : '') + ')</button>' : '') +
@@ -218,9 +218,23 @@ function _ibMedApply(hn, payload, id, doneText){
       if(row) row.innerHTML = '<span class="ib-done">' + doneText + '</span>';
     }).catch(e => showToast('ผิดพลาด: ' + e, 'error'));
 }
-function ibMedConfirm(hn, id){
-  if(!confirm('ยืนยันว่าเทียบกับใบยาจริงแล้ว รับยารายการนี้เข้าระบบ?')) return;
-  _ibMedApply(hn, { new: [id] }, id, '✅ รับยาแล้ว');
+/* 1 ธ.ค. 2569: ✅ รับยา = เทียบกับยาเดิมก่อน → บอกว่าจะ "ปิดร่าง (ตรงของเดิม) / แก้ของเดิม / เพิ่มใหม่ / รับทราบ" แล้วจึงบันทึก
+   (เดิม: เพิ่มใหม่เสมอ → ยาซ้ำ 2 แถว · รายการที่พยาบาลแก้กดแล้วไม่บันทึกอะไร) */
+const IB_DONE = {same: '✅ ตรงกับยาเดิม — ปิดร่างแล้ว', changed: '✅ แก้ยาเดิมตามใบใหม่แล้ว', 'new': '✅ รับยาใหม่แล้ว', ack: '✅ รับทราบแล้ว'};
+async function ibMedConfirm(hn, id){
+  const url = '/hd/api/v1/patients/' + encodeURIComponent(hn) + '/medications/' + id + '/smart-accept';
+  const call = dry => hdFetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dry_run: dry})})
+                        .then(r => r.json().then(d => ({ok: r.ok, status: r.status, d})));
+  try{
+    const p = await call(true);
+    if(!p.ok){ showToast(p.status === 403 ? 'เฉพาะแพทย์/แอดมินเท่านั้น' : (p.d.error || 'ไม่สำเร็จ'), 'error'); if(p.status === 404 || p.status === 409) ibLoad(); return; }
+    if(!confirm((p.d.message || '') + '\n\nยืนยันว่าเทียบกับใบยาจริงแล้ว?')) return;
+    const x = await call(false);
+    if(!x.ok){ showToast(x.d.error || 'ไม่สำเร็จ', 'error'); return; }
+    const row = document.getElementById('ibMed' + id);
+    if(row) row.innerHTML = '<span class="ib-done">' + (IB_DONE[x.d.action] || '✅ เรียบร้อย') + '</span>';
+    showToast(IB_DONE[x.d.action] || 'เรียบร้อย', 'success');
+  }catch(e){ showToast('ผิดพลาด: ' + (e.message || e), 'error'); }
 }
 function ibMedDismiss(hn, id){
   if(!confirm('ปิดร่างนี้ (ไม่รับเข้าระบบ)?')) return;
@@ -228,7 +242,7 @@ function ibMedDismiss(hn, id){
 }
 /* 28 พ.ย. 2569: รับทั้งใบ — ใช้ reconcile เดิมจัดกลุ่ม ใหม่/เปลี่ยน/ซ้ำ แล้ว apply ครั้งเดียว (ข้ามรายการที่มีธง ⚠️/หยุด/hold ให้แพทย์ดูเอง) */
 async function ibMedAcceptSheet(hn, ids){
-  if(!confirm('รับร่างจากใบยา ' + ids.length + ' รายการของผู้ป่วยนี้เข้าระบบ (รายการที่มีธง ⚠️/หยุด/hold จะไม่ถูกรับอัตโนมัติ)?')) return;
+  if(!confirm('รับร่างจากใบยา ' + ids.length + ' รายการของผู้ป่วยนี้ — ระบบเทียบกับยาเดิมให้: ตรงของเดิม = ปิดร่าง · ขนาด/วิธีใช้เปลี่ยน = แก้ของเดิม · ยาใหม่ = เพิ่ม\n(รายการที่มีธงแพ้ยา/หยุด/hold จะไม่ถูกรับอัตโนมัติ — ไม่หยุดยาที่ไม่อยู่ในใบ)')) return;
   try{
     const r = await hdFetch('/hd/api/v1/patients/' + encodeURIComponent(hn) + '/medications/reconcile');
     const rec = await r.json(); if(!r.ok) throw new Error(rec.error||r.status);
@@ -238,7 +252,7 @@ async function ibMedAcceptSheet(hn, ids){
                       dismiss: (rec.same||[]).filter(x => set.has(x.draft.id)).map(x => x.draft.id) };
     const r2 = await hdFetch('/hd/api/v1/patients/' + encodeURIComponent(hn) + '/medications/reconcile/apply', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
     const d = await r2.json(); if(!r2.ok) throw new Error(d.error||r2.status);
-    showToast(`รับแล้ว: ใหม่ ${d.new||0} · ปรับขนาด ${d.changed||0} · ซ้ำของเดิม ${d.dismissed||0}` + ((rec.missing||[]).length ? ` · ยาที่ไม่อยู่ในใบ ${rec.missing.length} รายการ (ไม่หยุดอัตโนมัติ)` : ''), 'success');
+    showToast(`รับแล้ว: ใหม่ ${d.new||0} · แก้ยาเดิมตามใบใหม่ ${d.changed||0} · ตรงของเดิม (ปิดร่าง) ${d.dismissed||0}` + ((rec.missing||[]).length ? ` · ยาที่ไม่อยู่ในใบ ${rec.missing.length} รายการ (ไม่หยุดอัตโนมัติ)` : ''), 'success');
     ibLoad();
   }catch(e){ showToast('ผิดพลาด: ' + (e.message||e), 'error'); }
 }

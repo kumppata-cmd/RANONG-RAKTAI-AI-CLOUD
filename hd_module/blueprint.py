@@ -4118,7 +4118,7 @@ def pending_inbox():
                                 "status": r[6], "source_doc": r[7] or "",
                                 "at": r[8].isoformat()[:16] if r[8] else None,
                                 "source": r[9] or "", "notes": r[10] or "",
-                                "flagged": ("⚠️" in (r[10] or "")) or ("หยุด" in (r[10] or "")) or ("hold" in (r[10] or "").lower())}
+                                "flagged": _med_hard_flag(r[10]), "dup": "อาจซ้ำซ้อนกับรายการเดิม" in (r[10] or "")}
                                for r in med_rows]
             cur.execute("""SELECT d.id, d.hn, p.patient_name, d.specimen_date, d.delta_flags,
                                   d.hb, d.hct, d.k, d.na, d.ca, d.phos, d.doc_id,
@@ -4301,6 +4301,113 @@ def medication_reconcile_view(hn):
     except Exception as e:
         logger.error("med reconcile: %s", e)
         return jsonify({"error": str(e)}), 500
+
+
+def _med_hard_flag(notes):
+    """ธงที่ต้องให้แพทย์ดูเอง (แพ้ยา/หยุด/hold/off/ขนาดผิดปกติ ฯลฯ) — ไม่นับ "อาจซ้ำซ้อนกับรายการเดิม"
+    เพราะปุ่มรับยา/รับทั้งใบเทียบกับยาเดิมให้แล้ว (1 ธ.ค. 2569)"""
+    t = notes or ""
+    parts = [x.strip() for x in t.split(";")]
+    rest = "; ".join(x for x in parts if x and "อาจซ้ำซ้อนกับรายการเดิม" not in x)
+    return ("⚠️" in rest) or ("🚨" in rest) or ("หยุด" in rest) or ("hold" in rest.lower())
+
+
+@hd_bp.route("/patients/<hn>/medications/<int:oid>/smart-accept", methods=["POST"])
+@require_role("physician", "admin")
+def medication_smart_accept(hn, oid):
+    """✅ รับยา 1 รายการจากกล่องรอหมอ แบบเทียบกับยาเดิมก่อน (1 ธ.ค. 2569)
+    - ร่าง AI ตรงกับยาเดิม (ชื่อ/ขนาด/วิธีใช้) → ปิดร่าง ยาเดิมใช้ต่อ (ไม่สร้างรายการซ้ำ)
+    - ร่าง AI ชื่อเดียวกันแต่ขนาด/วิธีใช้ต่าง → แก้รายการเดิมตามใบใหม่ (ไม่สร้างรายการซ้ำ)
+    - ร่าง AI ยาใหม่ → เพิ่มเป็นยาปัจจุบัน (เหมือนเดิม)
+    - รายการที่พยาบาลเพิ่ม/แก้ (pending) → แพทย์รับทราบ (สถานะ active/หยุด คงเดิม) — เดิมปุ่มนี้ไม่บันทึกอะไรเลย
+    body: {dry_run: true} = บอกว่าจะทำอะไร (ยังไม่บันทึก)"""
+    import os
+    from .medications import reconcile, ST_AI, ST_PENDING, ST_OK
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    data = request.get_json(silent=True) or {}
+    dry = bool(data.get("dry_run"))
+    uid = g.get("hd_user_id")
+    who = g.get("hd_username") or str(uid or "")
+
+    def _fmt(x):
+        return " ".join(v for v in (x.get("drug") or "", x.get("dose") or "", x.get("frequency") or "") if v).strip()
+    try:
+        import psycopg2
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT o.id, o.patient_id, o.drug_name, o.dose, o.frequency, o.verify_status, o.is_active
+                               FROM hd_medication_orders o JOIN hd_patient_mapping p ON p.id = o.patient_id
+                               WHERE o.id = %s AND p.hn = %s""", (oid, hn))
+                row = cur.fetchone()
+                if not row:
+                    return jsonify({"error": "ไม่พบรายการยา (อาจถูกจัดการไปแล้ว)"}), 404
+                _id, pid, drug, dose, freq, vstat, active = row
+                me = {"drug": drug, "dose": dose or "", "frequency": freq or ""}
+                if vstat == ST_PENDING:
+                    plan = {"action": "ack", "message": f"รับทราบรายการที่พยาบาลเพิ่ม/แก้: {_fmt(me)}"
+                                                       + ("" if active else " (สถานะหยุดยา — คงหยุดไว้)")}
+                    if not dry:
+                        cur.execute("UPDATE hd_medication_orders SET verify_status = %s, updated_at = NOW(), updated_by = %s WHERE id = %s",
+                                    (ST_OK, uid, oid))
+                elif vstat == ST_AI:
+                    rec = reconcile(cur, pid)
+                    same = next((x for x in rec.get("same") or [] if x["draft"]["id"] == oid), None)
+                    chg = next((x for x in rec.get("changed") or [] if x["draft"]["id"] == oid), None)
+                    if same:
+                        c = same["current"]
+                        plan = {"action": "same", "target": c["id"],
+                                "message": f"ตรงกับยาเดิม: {_fmt(c)} → ปิดร่างนี้ ยาเดิมใช้ต่อ (ไม่สร้างรายการซ้ำ)"}
+                        if not dry:
+                            cur.execute("""UPDATE hd_medication_orders SET verify_status = 'merged', updated_at = NOW(), updated_by = %s,
+                                               notes = LEFT(CONCAT_WS('; ', NULLIF(notes,''), %s), 300)
+                                           WHERE id = %s AND verify_status = %s""", (uid, f"ตรงกับรายการเดิม #{c['id']}", oid, ST_AI))
+                    elif chg:
+                        c = chg["current"]
+                        plan = {"action": "changed", "target": c["id"],
+                                "message": f"ยาเดิม: {_fmt(c)}\nใบใหม่: {_fmt(me)}\n→ แก้รายการเดิมตามใบใหม่ (ไม่สร้างรายการซ้ำ)"}
+                        if not dry:
+                            cur.execute("""SELECT drug_name, dose, frequency, route, source_doc FROM hd_medication_orders
+                                           WHERE id = %s AND verify_status = %s""", (oid, ST_AI))
+                            dr = cur.fetchone()
+                            if dr:
+                                cur.execute("""UPDATE hd_medication_orders
+                                               SET drug_name = %s, dose = %s, frequency = %s, route = COALESCE(NULLIF(%s,''), route),
+                                                   source_doc = COALESCE(%s, source_doc), verify_status = %s, updated_at = NOW(), updated_by = %s
+                                               WHERE id = %s AND patient_id = %s""",
+                                            (dr[0], dr[1], dr[2], dr[3] or "", dr[4], ST_OK, uid, c["id"], pid))
+                                cur.execute("""UPDATE hd_medication_orders SET verify_status = 'merged', updated_at = NOW(), updated_by = %s,
+                                                   notes = LEFT(CONCAT_WS('; ', NULLIF(notes,''), %s), 300)
+                                               WHERE id = %s""", (uid, f"ปรับรายการเดิม #{c['id']} ตามใบใหม่", oid))
+                    else:
+                        plan = {"action": "new", "message": f"ยาใหม่ (ไม่มีในรายการปัจจุบัน): {_fmt(me)} → เพิ่มเป็นยาปัจจุบัน"}
+                        if not dry:
+                            cur.execute("""UPDATE hd_medication_orders SET is_active = TRUE, verify_status = %s, updated_at = NOW(), updated_by = %s
+                                           WHERE id = %s AND verify_status = %s""", (ST_OK, uid, oid, ST_AI))
+                else:
+                    return jsonify({"error": "รายการนี้ถูกจัดการไปแล้ว", "status": vstat}), 409
+                if not dry and vstat == ST_AI:
+                    try:
+                        from .med_sheet_reader import mark_outcome
+                        cur.execute("SAVEPOINT sa_mo")
+                        mark_outcome(cur, [oid], "duplicate" if plan["action"] == "same" else "accepted", who)
+                        cur.execute("RELEASE SAVEPOINT sa_mo")
+                    except Exception as _mo:  # noqa: BLE001
+                        cur.execute("ROLLBACK TO SAVEPOINT sa_mo")
+                        logger.debug("smart accept outcome: %s", _mo)
+            if dry:
+                conn.rollback()
+            else:
+                conn.commit()
+        finally:
+            conn.close()
+        if not dry:
+            log_action(user_id=uid, action="med.smart_accept", resource_type="medication", resource_id=oid,
+                       new_values={"hn": hn, "drug": drug, **plan}, ip_address=request.remote_addr or "")
+        return jsonify({"ok": True, "dry_run": dry, **plan})
+    except Exception as e:
+        logger.error("med smart accept: %s", e)
+        return jsonify({"error": str(e)[:200]}), 500
 
 
 @hd_bp.route("/patients/<hn>/medications/reconcile/apply", methods=["POST"])
