@@ -104,7 +104,12 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                 # กันอ่านซ้ำ (เช่น retry ของ pipeline)
                 cur.execute("""CREATE TABLE IF NOT EXISTS hd_med_sheet_reads (read_id VARCHAR(20) PRIMARY KEY, hn VARCHAR(20), sheet_hn VARCHAR(30),
                                form VARCHAR(12), n_items INTEGER, result JSONB, created_by VARCHAR(80), created_at TIMESTAMPTZ DEFAULT NOW())""")
-                cur.execute("ALTER TABLE hd_med_sheet_reads ADD COLUMN IF NOT EXISTS source_doc VARCHAR(40)")
+                # 1 ธ.ค. 2569: ALTER ... ADD COLUMN IF NOT EXISTS ต้องขอ ACCESS EXCLUSIVE lock แม้คอลัมน์มีอยู่แล้ว →
+                # ถ้ามี transaction อื่นค้าง SELECT ตารางนี้อยู่ (เช่น med_rescue) จะรอจน statement_timeout = QueryCanceled
+                # จึงเช็กจาก information_schema ก่อน แล้ว ALTER เฉพาะตอนยังไม่มีคอลัมน์จริง ๆ
+                cur.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'hd_med_sheet_reads' AND column_name = 'source_doc'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE hd_med_sheet_reads ADD COLUMN IF NOT EXISTS source_doc VARCHAR(40)")
                 cur.execute("SELECT read_id FROM hd_med_sheet_reads WHERE source_doc = %s LIMIT 1", (src_tag,))
                 if cur.fetchone():
                     out["status"] = "already_read"

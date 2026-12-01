@@ -127,6 +127,8 @@ def rescue_unread_rx(conn, storage, doc_index, max_docs=4, enabled=None, handle_
             enabled = False
     with conn.cursor() as cur:
         cur.execute(RESCUE_SQL)
+        # 1 ธ.ค. 2569: ล้างผลที่เสียจากบั๊ก lock (QueryCanceled) ให้กลับมาเป็นผู้สมัครใหม่ — idempotent
+        cur.execute("DELETE FROM hd_med_rescue WHERE status IN ('ai_fail', 'no_values') AND COALESCE(note, '') LIKE '%%QueryCanceled%%'")
         cands = unread_rx_docs(doc_index, cur)
         stats["candidates"] = len(cands)
         if not cands:
@@ -182,6 +184,9 @@ def rescue_unread_rx(conn, storage, doc_index, max_docs=4, enabled=None, handle_
                 done += 1
                 continue
             done += 1
+            # 1 ธ.ค. 2569: ปิด transaction ของเราก่อนเรียก handle() — handle เปิด connection ใหม่และแตะตารางเดียวกัน
+            # (hd_med_sheet_reads / hd_med_doc_seen) ถ้าเรายังถือ lock จาก SELECT ข้างบน จะรอกันจน QueryCanceled
+            conn.commit()
             try:
                 res = handle_fn(path or f"{doc_id}.jpg", doc_id, d.get("patient_hn_folder") or "", "", push_fn=None,
                                 base_url=base_url, who="rescue", data=raw, skip_active_same=True) or {}
@@ -194,6 +199,12 @@ def rescue_unread_rx(conn, storage, doc_index, max_docs=4, enabled=None, handle_
                 stats["busy"] = stats.get("busy", 0) + 1
                 stats["waiting"] += 1
                 break
+            if st.startswith("error:QueryCanceled") or st.startswith("error:OperationalError"):
+                # DB ล็อก/หลุด — ไม่ใช่ความผิดของภาพ ไม่นับ tries รอรอบหน้า
+                logger.warning("med rescue: %s doc %s — ไม่นับ", st, doc_id[:8])
+                stats["busy"] = stats.get("busy", 0) + 1
+                stats["waiting"] += 1
+                continue
             if st in ("drafted", "already_read"):
                 n = int(res.get("drafts") or 0)
                 note = f"ร่าง {n} รายการ" + (f" · ซ้ำกับยาเดิม {res.get('same_active')} (ไม่ร่าง)" if res.get("same_active") else "") \
@@ -216,6 +227,7 @@ def rescue_unread_rx(conn, storage, doc_index, max_docs=4, enabled=None, handle_
                 new_st = "no_values" if tries + 1 >= MAX_TRIES else "ai_fail"
                 _mark(cur, doc_id, hn, new_st, f"Med Sheet Reader ไม่ตอบ/ไม่พบรายการ ({st})")
                 stats["no_values" if new_st == "no_values" else "ai_fail"] += 1
+            conn.commit()
     conn.commit()
     # แจ้งกลุ่มเฉพาะเมื่อมีร่างใหม่ให้ดู — รอบที่อ่านไม่ได้/คิวเต็ม ไม่รบกวนกลุ่ม (ดูเหตุผลได้ที่หน้าตามรอยเอกสาร)
     if push_fn and stats["read"] and stats["drafts"]:

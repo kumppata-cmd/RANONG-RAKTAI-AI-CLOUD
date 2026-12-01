@@ -190,6 +190,22 @@ class RescueTest(unittest.TestCase):
         self.assertEqual(cur2.rescue, {})      # ไม่ mark เมื่อ AI ล่มทั้งระบบ
         self.assertEqual(st2["busy"], 1)
 
+    def test_commit_before_handle_and_querycanceled_not_counted(self):
+        """1 ธ.ค. 2569: ต้อง commit ปล่อย lock ก่อนเรียก handle · error:QueryCanceled ไม่นับ tries"""
+        cur = FakeCur()
+        conn = FakeConn(cur)
+        seen_commits = []
+
+        def handle(*a, **k):
+            seen_commits.append(conn.commits)
+            return {"status": "error:QueryCanceled"}
+        st = mr.rescue_unread_rx(conn, self.storage, FakeIndex([self.docs[0]]), enabled=True, handle_fn=handle)
+        self.assertGreaterEqual(seen_commits[0], 1)
+        self.assertNotIn("a" * 12, cur.rescue)
+        self.assertEqual(st["busy"], 1)
+        # แถวที่เสียจากบั๊กเดิมถูกล้าง (DELETE ... LIKE '%QueryCanceled%')
+        self.assertTrue(any("DELETE FROM hd_med_rescue" in q and "QueryCanceled" in q for q, _ in cur.sql))
+
     def test_hn_conflict_terminal(self):
         cur = FakeCur()
         st = mr.rescue_unread_rx(FakeConn(cur), self.storage, FakeIndex([self.docs[0]]), enabled=True, handle_fn=lambda *a, **k: {"status": "hn_conflict"})
