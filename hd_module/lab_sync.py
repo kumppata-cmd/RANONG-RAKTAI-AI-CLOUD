@@ -223,6 +223,44 @@ def prev_lab_row(cur, patient_id, before_date):
         return None
 
 
+def normalize_units(row):
+    """WBC/PLT ที่ใบรายงานเป็นจำนวนต่อ µL (เช่น WBC 12,300 · PLT 250,000) → ×10³/µL (12.3 · 250)
+    ตรงกับหน่วยของตาราง/เกณฑ์ PLAUSIBLE_RANGE — เดิมค่าแบบนี้เกินขนาดคอลัมน์ทำให้ทั้งใบบันทึกไม่ได้"""
+    out = dict(row)
+    for c in ("wbc", "plt"):
+        v = out.get(c)
+        try:
+            if v is not None and float(v) >= 1000:
+                out[c] = round(float(v) / 1000.0, 2)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def fit_numeric(row, limits):
+    """1 ธ.ค. 2569: ค่าที่เกินขนาดคอลัมน์ NUMERIC(p,s) (เช่น K 44 ใน NUMERIC(4,2) อ่านพลาดเป็น 440) เคยทำให้
+    INSERT ทั้งใบล้มด้วย NumericValueOutOfRange และวนลองใหม่ทุก 5 นาทีไม่จบ
+    → ตัดเฉพาะค่านั้นออก (None) เก็บค่าที่เหลือ แล้วติดธงให้แพทย์ตรวจรูป
+    limits: {col: (precision, scale)} · คืน (row ใหม่, [ข้อความธง])"""
+    out, flags = dict(row), []
+    for c, (prec, scale) in (limits or {}).items():
+        v = out.get(c)
+        if v is None or not prec:
+            continue
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            out[c] = None
+            continue
+        sc = int(scale or 0)
+        bound = 10 ** (int(prec) - sc)                 # NUMERIC(4,2) → |ค่า| < 100
+        if abs(round(fv, sc)) >= bound:
+            out[c] = None
+            name = _LAB_TH.get(c, c.upper() if len(c) <= 4 else c)
+            flags.append(f"{name} {fv:g} เกินขนาดที่บันทึกได้ — ไม่บันทึกค่านี้ (สงสัยอ่านพลาด) ตรวจรูป")
+    return out, flags
+
+
 def sync_labs(conn, storage, doc_index, days=180, max_docs=400):
     """Copy lab JSONs of recent lab documents into hd_lab_docs.
 
@@ -271,6 +309,19 @@ def sync_labs(conn, storage, doc_index, days=180, max_docs=400):
             except Exception:
                 pass
             linked_docs = set()
+        num_limits = {}
+        try:
+            cur.execute("SAVEPOINT lab_lim")
+            cur.execute("""SELECT column_name, numeric_precision, numeric_scale FROM information_schema.columns
+                           WHERE table_name = 'hd_lab_docs' AND data_type = 'numeric'""")
+            num_limits = {r[0]: (r[1], r[2]) for r in cur.fetchall() if r[0] in all_cols and r[1]}
+            cur.execute("RELEASE SAVEPOINT lab_lim")
+        except Exception:
+            try:
+                cur.execute("ROLLBACK TO SAVEPOINT lab_lim")
+            except Exception:
+                pass
+            num_limits = {}
         for d in docs[:max_docs]:
             doc_id = d.get("document_id") or d.get("doc_id") or ""
             if not doc_id or doc_id in have or doc_id in linked_docs:
@@ -293,7 +344,7 @@ def sync_labs(conn, storage, doc_index, days=180, max_docs=400):
                 continue
             try:
                 rep = json.loads(raw if isinstance(raw, (str, bytes)) else raw.decode("utf-8"))
-                row = report_to_row(rep)
+                row = normalize_units(report_to_row(rep))
                 if all(row[c] is None for c in all_cols):
                     stats["no_json"] += 1
                     continue
@@ -301,6 +352,8 @@ def sync_labs(conn, storage, doc_index, days=180, max_docs=400):
                 # ── Precision guards: compare with the patient's previous lab ──
                 prev = prev_lab_row(cur, pid_by_hn[hn], spec_date or _thai_today())
                 pflags = precision_flags(row, prev)
+                row, size_flags = fit_numeric(row, num_limits)
+                pflags = size_flags + pflags
                 # doc-system "approved" = physician already reviewed it there
                 v_status = "verified" if rep.get("status") == "approved" and not pflags else "pending"
                 v_by = "doc_system" if v_status == "verified" else None
