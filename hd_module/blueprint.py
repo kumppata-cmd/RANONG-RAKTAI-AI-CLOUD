@@ -4177,31 +4177,106 @@ def pending_inbox():
     return jsonify(out)
 
 
-@hd_bp.route("/medications/source/<doc_id>", methods=["GET"])
+def _med_sheet_read_row(read_id):
+    """hd_med_sheet_reads → (source_doc, result) ของผลอ่านใบยา · ไม่มี DB/ไม่พบ = (None, None)"""
+    import os
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url or not read_id:
+        return None, None
+    try:
+        import psycopg2
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'hd_med_sheet_reads' AND column_name = 'source_doc'")
+                has_src = bool(cur.fetchone())
+                cur.execute(("SELECT source_doc, result FROM hd_med_sheet_reads WHERE read_id = %s" if has_src
+                             else "SELECT NULL, result FROM hd_med_sheet_reads WHERE read_id = %s"), (read_id[:20],))
+                r = cur.fetchone()
+        finally:
+            conn.close()
+        if not r:
+            return None, None
+        res = r[1]
+        if isinstance(res, str):
+            import json as _json
+            try:
+                res = _json.loads(res)
+            except Exception:
+                res = None
+        return r[0], res
+    except Exception as e:
+        logger.info("med sheet read row: %s", type(e).__name__)
+        return None, None
+
+
+def _doc_by_ref(di, ref):
+    """document_id เต็ม หรือคำนำหน้า ≥ 6 ตัว (ไม่กำกวม) → doc · ไม่พบ = None"""
+    ref = (ref or "").strip().lower()
+    if not ref or not di:
+        return None
+    try:
+        di._ensure_fresh()
+    except Exception:
+        pass
+    docs = list(getattr(di, "_docs", []) or [])
+    hit = next((d for d in docs if (d.get("document_id") or "").lower() == ref), None)
+    if hit or len(ref) < 6:
+        return hit
+    m = [d for d in docs if (d.get("document_id") or "").lower().startswith(ref)]
+    return m[0] if len(m) == 1 else None
+
+
+def _brief_read(res):
+    """ผลอ่านใบยา → รายการสั้น ๆ (ไม่มีชื่อผู้ป่วย) ไว้แสดงแทนรูปเมื่อไม่มีรูปต้นฉบับ"""
+    if not isinstance(res, dict):
+        return None
+    items = []
+    for it in (res.get("items") or [])[:40]:
+        if not isinstance(it, dict):
+            continue
+        items.append(" ".join(str(it.get(k) or "").strip() for k in ("name", "strength", "sig_text", "sig_code", "qty") if it.get(k)).strip()[:160])
+    return {"form": res.get("form"), "date": ((res.get("header") or {}).get("date") if isinstance(res.get("header"), dict) else None),
+            "items": [x for x in items if x]}
+
+
+@hd_bp.route("/medications/source/<path:doc_id>", methods=["GET"])
 @require_role("physician", "nurse", "admin")
 def medication_source_image(doc_id):
-    """ข้อ 1 (แพทย์สั่ง): รูปใบยาต้นฉบับของร่างยา — เปิดเทียบตอนยืนยัน."""
+    """ข้อ 1 (แพทย์สั่ง): รูปใบยาต้นฉบับของร่างยา — เปิดเทียบตอนยืนยัน.
+    1 ธ.ค. 2569: ร่างจากใบยา AI เก็บ source_doc = "sheet:<read_id>" (ไม่ใช่รหัสเอกสาร) → เดิมหาไม่เจอ 404 = จอดำ
+    → ตาม read_id ไปที่ hd_med_sheet_reads.source_doc ("line:<doc8>") แล้วหาเอกสาร · PDF ส่งเป็น application/pdf ·
+    ไม่มีรูปจริง (อ่านจากกล้องหน้า HD ไม่ได้เก็บแฟ้ม) → 404 พร้อมรายการที่ AI อ่าน (read) ให้หน้าเว็บแสดงแทน"""
     from flask import current_app, Response
     di = current_app.config.get("DOC_INDEX")
     storage = current_app.config.get("STORAGE_OBJ")
+    ref = (doc_id or "").strip()
+    read_brief = None
+    if ref.lower().startswith("sheet:"):
+        src, res = _med_sheet_read_row(ref.split(":", 1)[1])
+        read_brief = _brief_read(res)
+        ref = (src or "").split(":", 1)[1] if (src or "").startswith("line:") else ""
+        if not ref:
+            return jsonify({"error": "ใบยานี้อ่านจากกล้องในหน้า HD และยังไม่ได้เก็บเข้าแฟ้มผู้ป่วย — ไม่มีรูปต้นฉบับ",
+                            "read": read_brief}), 404
+    elif ref.lower().startswith("line:"):
+        ref = ref.split(":", 1)[1]
     if not di or not storage:
-        return jsonify({"error": "ระบบเอกสารยังไม่พร้อม"}), 503
-    try:
-        di._ensure_fresh()
-        doc = next((d for d in list(di._docs) if (d.get("document_id") or "") == doc_id), None)
-    except Exception:
-        doc = None
+        return jsonify({"error": "ระบบเอกสารยังไม่พร้อม", "read": read_brief}), 503
+    doc = _doc_by_ref(di, ref)
     if not doc:
-        return jsonify({"error": "ไม่พบรูปต้นฉบับ"}), 404
+        return jsonify({"error": "ไม่พบรูปต้นฉบับ (เอกสารอาจถูกย้าย/ซ่อน)", "read": read_brief}), 404
     path = doc.get("gcs_object_path") or ""
     try:
         raw = storage.get(path)
     except Exception:
         raw = None
     if not raw:
-        return jsonify({"error": "อ่านไฟล์ไม่สำเร็จ"}), 404
-    mt = "image/png" if path.lower().endswith(".png") else "image/jpeg"
-    return Response(raw, mimetype=mt, headers={"Cache-Control": "private, max-age=600"})
+        return jsonify({"error": "อ่านไฟล์ไม่สำเร็จ", "read": read_brief}), 404
+    low = path.lower()
+    mt = "image/png" if low.endswith(".png") else ("application/pdf" if low.endswith(".pdf") else "image/jpeg")
+    return Response(raw, mimetype=mt, headers={"Cache-Control": "private, max-age=600",
+                                               "X-Doc-Ref": (doc.get("document_id") or "")[:8]})
 
 
 @hd_bp.route("/patients/<hn>/medications/reconcile", methods=["GET"])

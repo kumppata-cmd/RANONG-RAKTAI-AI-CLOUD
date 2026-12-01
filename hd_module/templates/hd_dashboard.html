@@ -303,6 +303,7 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
     <button class="btn" onclick="closeQuickVital()" style="width:100%;margin-top:8px;padding:12px;">ยกเลิก</button>
   </div>
 </div>
+{% include "_doc_viewer.html" %}
 {% endblock %}
 
 {% block extra_js %}
@@ -1363,12 +1364,19 @@ function renderMedPanel(d){
      + '</div><div id="medFormArea"></div><div id="medMsg" style="font-size:.8rem;margin-top:6px"></div>';
   body.innerHTML = h;
 }
+/* 1 ธ.ค. 2569: เปิดใบยาในตัวดูกลาง (เดิม window.open ไม่มี token → เปิดไม่ได้) */
+function medSrcView(id){
+  const o = (window._medOrders || {})[id]; if(!o || !o.source_doc) return;
+  const cap = '💊 <b>' + _esc(o.drug_name || o.drug || '') + '</b> ' + _esc(o.dose || '') + ' ' + _esc(o.frequency || '') +
+              (o.notes ? '<div style="color:#ffcf7a">' + _esc(o.notes) + '</div>' : '');
+  hdDocView('/hd/api/v1/medications/source/' + encodeURIComponent(o.source_doc), {title: '🖼 ใบยา', caption: cap});
+}
 function medRow(o, draft){
   const st = o.verify_status==='pending' ? ' <span style="color:#e67e22;font-size:.68rem;font-weight:700">⏳ รอแพทย์รับทราบ</span>'
            : (draft ? '' : '');
   const stopTag = !o.active ? ' <span style="color:#991b1b;font-size:.68rem">⏸ หยุด'+(o.stop_reason?' — '+_esc(o.stop_reason):'')+'</span>' : '';
   let btns = '<button class="med-mini" onclick="editMedForm('+o.id+')">✏️</button>';
-  if(o.source_doc) btns += '<button class="med-mini" onclick="window.open(\'/hd/api/v1/medications/source/'+encodeURIComponent(o.source_doc)+'\',\'_blank\')" title="รูปใบยาต้นฉบับ">🖼 ใบยา</button>';
+  if(o.source_doc) btns += '<button class="med-mini" onclick="medSrcView('+o.id+')" title="รูปใบยาต้นฉบับ">🖼 ใบยา</button>';
   if(o.active) btns += '<button class="med-mini" onclick="stopMed('+o.id+')">⏸ หยุด</button>';
   else btns += '<button class="med-mini" onclick="medAct('+o.id+',\'resume\')">▶️ ใช้ต่อ</button>';
   if(o.verify_status==='pending' || draft) btns += '<button class="med-mini" style="background:#16a34a;color:#fff" onclick="medAct('+o.id+',\'ack\')">✔ ยืนยัน</button>';

@@ -64,13 +64,26 @@
 <div id="ibLightbox" onclick="this.style.display='none'">
   <span class="ib-close">✕</span><img id="ibLightImg" src="" alt="">
 </div>
+{% include "_doc_viewer.html" %}
 {% endblock %}
 
 {% block extra_js %}
 <script>
 function ibImg(doc8){ return '/hd/api/v1/documents/' + doc8 + '/image?token=' + encodeURIComponent(getHdToken()); }
 function ibMedImg(docId){ return '/hd/api/v1/medications/source/' + docId + '?token=' + encodeURIComponent(getHdToken()); }
-function ibZoom(url){ document.getElementById('ibLightImg').src = url; document.getElementById('ibLightbox').style.display = 'block'; }
+function ibZoom(url){
+  /* 1 ธ.ค. 2569: ใช้ตัวดูกลาง (ขยาย/ลาก/หมุน + บอกเหตุผลเมื่อเปิดไม่ได้) · ไม่มีตัวดู = lightbox เดิม */
+  if(window.hdDocView){ hdDocView(url, {title: '🖼 เอกสาร'}); return; }
+  document.getElementById('ibLightImg').src = url; document.getElementById('ibLightbox').style.display = 'block';
+}
+/* 🖼 ใบยาของร่างยา: แสดงชื่อยา/ขนาด/คำเตือนไว้ใต้รูป เพื่อเทียบได้ในจอเดียว */
+function ibMedView(id){
+  const m = ((_ibData && _ibData.meds) || []).find(x => x.id === id); if(!m || !m.source_doc) return;
+  const cap = '<b>' + esc(m.hn) + ' ' + esc(m.name || '') + '</b><br>💊 ร่าง: <b>' + esc(m.drug) + '</b> ' + esc(m.dose) + ' ' + esc(m.freq) +
+              (m.notes ? '<div style="color:#ffcf7a">' + esc(m.notes) + '</div>' : '') +
+              '<div style="color:#aaa;font-size:.72rem">บีบ 2 นิ้ว / แตะ 2 ครั้ง / ปุ่ม ＋ เพื่อขยาย · ลากเพื่อเลื่อน · ⟳ หมุน</div>';
+  hdDocView('/hd/api/v1/medications/source/' + encodeURIComponent(m.source_doc), {title: '🖼 ใบยา — ' + (m.hn || ''), caption: cap});
+}
 function esc(s){ const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
 
 let _ibData = null;
@@ -168,7 +181,7 @@ function renderMeds(rows){
         (m.status === 'pending' ? ' — พยาบาลแก้ รอแพทย์รับทราบ' : (m.source === 'hd_sheet' ? ' — 💊📄 จากใบยา AI' : ' — ร่างจาก AI (LINE)')) + '</span>' +
         (m.notes ? '<div style="font-size:.74rem;color:' + (m.flagged ? '#a04000' : 'var(--fg-muted)') + ';margin-left:10px">' + esc(m.notes) + '</div>' : '') +
         '<div class="ib-acts">' +
-          (m.source_doc ? '<button class="ib-btn" onclick="ibZoom(ibMedImg(\'' + esc(m.source_doc) + '\'))">🖼 ใบยา</button>' : '') +
+          (m.source_doc ? '<button class="ib-btn" onclick="ibMedView(' + m.id + ')">🖼 ใบยา</button>' : '') +
           '<button class="ib-btn ok" onclick="ibMedConfirm(\'' + esc(hn) + '\',' + m.id + ')">✅ รับยา</button>' +
           '<button class="ib-btn bad" onclick="ibMedDismiss(\'' + esc(hn) + '\',' + m.id + ')">🗑 ปิดร่าง</button>' +
         '</div></div>').join('') +

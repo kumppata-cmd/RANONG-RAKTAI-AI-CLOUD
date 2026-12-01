@@ -1,0 +1,145 @@
+{# 🖼 ตัวดูเอกสาร/ใบยา (1 ธ.ค. 2569) — ใช้ร่วม: กล่องรอหมอ · แท็บ 💊 Dashboard
+   hdDocView(url, {title, caption}) · โหลดผ่าน hdFetch (มี token) · รูป: บีบ 2 นิ้ว/แตะ 2 ครั้ง/ปุ่ม ＋− ขยาย, ลากเลื่อน, หมุน ·
+   PDF: แสดงในหน้า + ปุ่มเปิดแท็บใหม่ · โหลดไม่ได้: บอกเหตุผล + รายการที่ AI อ่าน (ถ้ามี) — ไม่มีจอดำเงียบ ๆ อีก
+   ปุ่มย้อนกลับของมือถือ = ปิดตัวดู (ไม่ออกจากหน้า) #}
+<style>
+#hdDv{display:none;position:fixed;inset:0;z-index:2000;background:#111;color:#fff;flex-direction:column}
+#hdDv.on{display:flex}
+#hdDvBar{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#000;flex:0 0 auto}
+#hdDvTitle{flex:1;font-size:.85rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hdDvBtn{background:#2b2b2b;color:#fff;border:1px solid #444;border-radius:8px;min-width:40px;height:38px;font-size:1.05rem;padding:0 8px;cursor:pointer}
+.hdDvBtn:active{background:#444}
+#hdDvStage{flex:1 1 auto;position:relative;overflow:hidden;touch-action:none;display:flex;align-items:center;justify-content:center}
+#hdDvImg{max-width:100%;max-height:100%;transform-origin:center center;user-select:none;-webkit-user-drag:none;will-change:transform}
+#hdDvPdf{width:100%;height:100%;border:0;background:#fff;display:none}
+#hdDvMsg{display:none;max-width:560px;margin:20px;padding:14px 16px;background:#fff;color:#222;border-radius:12px;font-size:.9rem;line-height:1.55}
+#hdDvCap{flex:0 0 auto;max-height:32vh;overflow:auto;background:rgba(0,0,0,.88);padding:8px 12px;font-size:.82rem;line-height:1.5;border-top:1px solid #333}
+#hdDvCap:empty{display:none}
+#hdDvZoomLbl{font-size:.72rem;color:#bbb;min-width:38px;text-align:center}
+</style>
+<div id="hdDv" role="dialog" aria-modal="true" aria-label="ดูเอกสาร">
+  <div id="hdDvBar">
+    <div id="hdDvTitle">🖼 ใบยา</div>
+    <button type="button" class="hdDvBtn" onclick="hdDvZoomBy(1/1.5)" aria-label="ย่อ">－</button>
+    <span id="hdDvZoomLbl">100%</span>
+    <button type="button" class="hdDvBtn" onclick="hdDvZoomBy(1.5)" aria-label="ขยาย">＋</button>
+    <button type="button" class="hdDvBtn" onclick="hdDvRotate()" aria-label="หมุน">⟳</button>
+    <button type="button" class="hdDvBtn" onclick="hdDvReset()" aria-label="พอดีจอ">⤢</button>
+    <button type="button" class="hdDvBtn" onclick="hdDvClose()" aria-label="ปิด" style="background:#7a1f1f;border-color:#a33">✕</button>
+  </div>
+  <div id="hdDvStage">
+    <img id="hdDvImg" alt="" draggable="false">
+    <iframe id="hdDvPdf" title="PDF"></iframe>
+    <div id="hdDvMsg"></div>
+  </div>
+  <div id="hdDvCap"></div>
+</div>
+<script>
+(function(){
+  const S = {scale: 1, x: 0, y: 0, rot: 0, url: null, pts: new Map(), pinch: null, drag: null, lastTap: 0, open: false};
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  function apply(){
+    const img = $('hdDvImg'); if(!img) return;
+    img.style.transform = 'translate(' + S.x + 'px,' + S.y + 'px) scale(' + S.scale + ') rotate(' + S.rot + 'deg)';
+    $('hdDvZoomLbl').textContent = Math.round(S.scale * 100) + '%';
+  }
+  function clampScale(v){ return Math.max(1, Math.min(8, v)); }
+  window.hdDvZoomBy = function(f, cx, cy){
+    const st = $('hdDvStage').getBoundingClientRect();
+    const px = (cx == null ? st.left + st.width / 2 : cx) - (st.left + st.width / 2);
+    const py = (cy == null ? st.top + st.height / 2 : cy) - (st.top + st.height / 2);
+    const ns = clampScale(S.scale * f), k = ns / S.scale;
+    S.x = px - (px - S.x) * k; S.y = py - (py - S.y) * k; S.scale = ns;
+    if(S.scale === 1){ S.x = 0; S.y = 0; }
+    apply();
+  };
+  window.hdDvRotate = function(){ S.rot = (S.rot + 90) % 360; apply(); };
+  window.hdDvReset = function(){ S.scale = 1; S.x = 0; S.y = 0; apply(); };
+  function showMsg(html){ const m = $('hdDvMsg'); m.innerHTML = html; m.style.display = 'block'; }
+  function cleanup(){
+    if(S.url){ try{ URL.revokeObjectURL(S.url); }catch(e){} S.url = null; }
+    const img = $('hdDvImg'); img.removeAttribute('src'); img.style.display = 'none';
+    const pdf = $('hdDvPdf'); pdf.removeAttribute('src'); pdf.style.display = 'none';
+    $('hdDvMsg').style.display = 'none';
+  }
+  window.hdDvClose = function(fromPop){
+    if(!S.open) return;
+    S.open = false; $('hdDv').classList.remove('on'); cleanup(); document.body.style.overflow = '';
+    if(!fromPop){ try{ if(history.state && history.state.hdDv) history.back(); }catch(e){} }
+  };
+  window.addEventListener('popstate', () => { if(S.open) hdDvClose(true); });
+  document.addEventListener('keydown', e => { if(S.open && e.key === 'Escape') hdDvClose(); });
+
+  window.hdDocView = function(url, opts){
+    opts = opts || {};
+    cleanup(); S.rot = 0; hdDvReset();
+    $('hdDvTitle').textContent = opts.title || '🖼 ใบยา';
+    $('hdDvCap').innerHTML = opts.caption ? opts.caption : '';
+    $('hdDv').classList.add('on'); document.body.style.overflow = 'hidden';
+    if(!S.open){ S.open = true; try{ history.pushState({hdDv: 1}, ''); }catch(e){} }
+    showMsg('⏳ กำลังโหลด…');
+    hdFetch(url).then(async r => {
+      const ct = (r.headers.get('Content-Type') || '').toLowerCase();
+      if(!r.ok || ct.indexOf('application/json') >= 0){
+        let d = {}; try{ d = await r.json(); }catch(e){}
+        let h = '<div style="font-weight:800;margin-bottom:6px">⚠️ เปิดรูปต้นฉบับไม่ได้</div><div>' + esc(d.error || ('HTTP ' + r.status)) + '</div>';
+        const rd = d.read;
+        if(rd && (rd.items || []).length){
+          h += '<div style="margin-top:10px;font-weight:700">📄 รายการที่ AI อ่านได้จากใบนี้' + (rd.date ? ' (' + esc(rd.date) + ')' : '') + '</div>' +
+               '<ol style="margin:4px 0 0 18px;padding:0">' + rd.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>';
+        }
+        h += '<div style="margin-top:10px;font-size:.78rem;color:#666">ดูใบจริงได้ที่แฟ้มผู้ป่วย (📂) หรือขอรูปใหม่จากพยาบาล</div>';
+        showMsg(h); return;
+      }
+      const blob = await r.blob();
+      if(!S.open) return;
+      S.url = URL.createObjectURL(blob);
+      $('hdDvMsg').style.display = 'none';
+      if(ct.indexOf('pdf') >= 0){
+        const pdf = $('hdDvPdf'); pdf.src = S.url; pdf.style.display = 'block';
+        $('hdDvCap').insertAdjacentHTML('afterbegin', '<div style="margin-bottom:6px"><a href="' + S.url + '" target="_blank" rel="noopener" style="color:#9cf;font-weight:700">📄 เปิด PDF เต็มจอ (ถ้าไม่แสดงด้านบน)</a></div>');
+      } else {
+        const img = $('hdDvImg'); img.onload = () => { img.style.display = 'block'; apply(); };
+        img.onerror = () => showMsg('⚠️ ไฟล์นี้ไม่ใช่รูปที่เปิดได้');
+        img.src = S.url;
+      }
+    }).catch(e => showMsg('⚠️ โหลดไม่สำเร็จ: ' + esc(e && e.message || e)));
+  };
+
+  // ── ท่าทาง: บีบ 2 นิ้ว · ลาก · แตะ 2 ครั้ง · ล้อเมาส์ ──
+  function bind(){
+    const st = $('hdDvStage'); if(!st || st._b) return; st._b = 1;
+    st.addEventListener('pointerdown', e => {
+      if($('hdDvImg').style.display !== 'block') return;
+      st.setPointerCapture && st.setPointerCapture(e.pointerId);
+      S.pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if(S.pts.size === 2){
+        const [a, b] = [...S.pts.values()];
+        S.pinch = {d: Math.hypot(a.x - b.x, a.y - b.y), s: S.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2}; S.drag = null;
+      } else if(S.pts.size === 1){
+        const now = Date.now();
+        if(now - S.lastTap < 300){ hdDvZoomBy(S.scale > 1 ? 1 / S.scale : 2.5, e.clientX, e.clientY); S.lastTap = 0; }
+        else S.lastTap = now;
+        S.drag = {x: e.clientX - S.x, y: e.clientY - S.y};
+      }
+    });
+    st.addEventListener('pointermove', e => {
+      if(!S.pts.has(e.pointerId)) return;
+      S.pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if(S.pinch && S.pts.size >= 2){
+        const [a, b] = [...S.pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        hdDvZoomBy(clampScale(S.pinch.s * d / S.pinch.d) / S.scale, S.pinch.cx, S.pinch.cy);
+      } else if(S.drag && S.scale > 1){
+        S.x = e.clientX - S.drag.x; S.y = e.clientY - S.drag.y; apply();
+      }
+    });
+    const up = e => { S.pts.delete(e.pointerId); if(S.pts.size < 2) S.pinch = null; if(!S.pts.size) S.drag = null;
+                      else { const p = [...S.pts.values()][0]; S.drag = {x: p.x - S.x, y: p.y - S.y}; } };
+    st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+    st.addEventListener('wheel', e => { if($('hdDvImg').style.display !== 'block') return; e.preventDefault(); hdDvZoomBy(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, {passive: false});
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+})();
+</script>
