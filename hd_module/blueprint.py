@@ -14036,8 +14036,11 @@ def notify_nurse_group():
 @hd_web.route("/checkin/<token>")
 def prehd_checkin_page(token):
     """หน้าเช็คอิน 3 ข้อสำหรับผู้ป่วย — เข้าจากลิงก์ใน LINE, token HMAC ไม่ต้อง login."""
-    from .patient_engage import parse_token
-    hn, day = parse_token("checkin", token, max_age_days=1)
+    from .patient_engage import parse_token, EVENING_FROM_HOUR, _THAI_TZ
+    from datetime import datetime as _dt_ci
+    # 3 ธ.ค. 2569: ลิงก์ของวันนัดเปิดได้ตั้งแต่เย็นวันก่อน (ข้อความรวม 18:00) → หน้าแบบ "เย็นก่อนวันฟอก"
+    hn, day = parse_token("checkin", token, max_age_days=1, evening_from_hour=EVENING_FROM_HOUR)
+    evening = bool(hn) and day > _dt_ci.now(_THAI_TZ).date()
     try:   # 🙋 ระยะ 2 ข้อ 6 (2 ธ.ค. 2569): ข้อ "วันนี้มาฟอกได้ไหม" เมื่อเปิด ⚙️ patient_absent_report
         from . import attendance as _att
         attend_on = _att.enabled(get_setting_value)
@@ -14045,18 +14048,20 @@ def prehd_checkin_page(token):
     except Exception:
         attend_on, reasons = False, ()
     return render_template("hd_checkin_form.html", token=token, valid=bool(hn), hn=hn or "",
-                           attend_on=attend_on, attend_reasons=reasons)
+                           attend_on=attend_on, attend_reasons=reasons, evening=evening)
 
 
 @hd_bp.route("/prehd/submit", methods=["POST"])
 def prehd_submit():
     """รับคำตอบเช็คอิน (token-verified, no JWT) — บันทึก + red flag แจ้งกลุ่มพยาบาลทันที."""
     import os, psycopg2
-    from .patient_engage import parse_token, checkin_is_flagged, DISCLAIMER
+    from .patient_engage import parse_token, checkin_is_flagged, DISCLAIMER, EVENING_FROM_HOUR, _THAI_TZ
+    from datetime import datetime as _dt_ci
     data = request.get_json(silent=True) or {}
-    hn, day = parse_token("checkin", str(data.get("token", "")), max_age_days=1)
+    hn, day = parse_token("checkin", str(data.get("token", "")), max_age_days=1, evening_from_hour=EVENING_FROM_HOUR)
     if not hn:
         return jsonify({"error": "ลิงก์หมดอายุ — ใช้ลิงก์ล่าสุดจาก LINE ของวันนี้"}), 403
+    evening = day > _dt_ci.now(_THAI_TZ).date()    # 3 ธ.ค. 2569: ตอบตั้งแต่เย็นก่อนวันฟอก
     wt = data.get("weight_home")
     try:
         wt = float(wt) if wt not in (None, "") else None
@@ -14103,7 +14108,8 @@ def prehd_submit():
     if att and att["result"] == "saved":
         try:
             from . import attendance as _att
-            push_nurse_group(_att.group_text(pname, hn, att["status"], att["reason"], att["note"], att["wish"], _w3_base_url()),
+            push_nurse_group(_att.group_text(pname, hn, att["status"], att["reason"], att["note"], att["wish"], _w3_base_url(),
+                                             for_tomorrow=evening),
                              fallback_recipients=False)
         except Exception as _ape:  # noqa: BLE001
             logger.warning("attendance push: %s", type(_ape).__name__)
@@ -14113,20 +14119,24 @@ def prehd_submit():
             push_fn = current_app.config.get("LINE_PUSH_FN")
             gid = (get_setting_value("nurse_group_id", "") or "").strip()
             if push_fn and gid:
-                push_fn(gid, f"🚨 Pre-HD Check-in: {pname} (HN {hn}) แจ้งอาการ: {symptoms}"
+                push_fn(gid, f"🚨 Pre-HD Check-in{' (ตอบตั้งแต่เย็น · นัดฟอกพรุ่งนี้)' if evening else ''}: {pname} (HN {hn}) แจ้งอาการ: {symptoms}"
                              f"{' · น้ำหนักบ้าน ' + str(wt) + ' กก.' if wt else ''}\n"
-                             f"โปรดเตรียมรับ/โทรติดตามก่อนมาถึง")
+                             f"{'โปรดโทรติดตามอาการ — ถ้ารุนแรงแนะนำไปโรงพยาบาลทันที' if evening else 'โปรดเตรียมรับ/โทรติดตามก่อนมาถึง'}")
         except Exception as e:
             logger.warning("checkin flag push: %s", e)
     log_action(user_id=None, action="prehd.checkin", resource_type="patient",
                new_values={"hn": hn, "flagged": flagged, **({"attend": att["status"]} if att else {})},
                ip_address=request.remote_addr or "")
+    _eve_tail = ""
+    if evening:
+        _eve_tail = ("\n⚠️ ถ้าอาการรุนแรงตอนนี้ (เจ็บอก หอบ นอนราบไม่ได้) ไปโรงพยาบาลทันที / โทร 1669" if flagged
+                     else "\n⚖️ พรุ่งนี้เช้าชั่งน้ำหนักแล้ว กดลิงก์เดิมเพื่อใส่น้ำหนักได้")
     if att and att["result"] == "saved":
         from . import attendance as _att
-        return jsonify({"ok": True, "flagged": flagged, "attend": att["status"], "message": _att.patient_reply(att["status"])})
+        return jsonify({"ok": True, "flagged": flagged, "attend": att["status"], "message": _att.patient_reply(att["status"]) + _eve_tail})
     return jsonify({"ok": True, "flagged": flagged,
                     "message": ("ขอบคุณค่ะ/ครับ 💚 พยาบาลได้รับข้อมูลแล้ว" +
-                                (" และจะดูแลอาการที่แจ้งเป็นพิเศษ" if flagged else " แล้วพบกันที่คลินิก"))})
+                                (" และจะดูแลอาการที่แจ้งเป็นพิเศษ" if flagged else " แล้วพบกันที่คลินิก") + _eve_tail)})
 
 
 @hd_bp.route("/attendance/<int:rid>/handle", methods=["POST"])

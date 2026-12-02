@@ -33,16 +33,24 @@ def make_token(kind, hn, day_str):
     return f"{hn}.{day_str}.{sig}"
 
 
-def parse_token(kind, token, max_age_days=1):
-    """คืน (hn, day) เมื่อ token ถูกต้องและไม่หมดอายุ, ไม่งั้น (None, None)."""
+EVENING_FROM_HOUR = 17   # 3 ธ.ค. 2569: ลิงก์เช็คอินของวันนัด ใช้ได้ตั้งแต่ 17:00 ของเย็นวันก่อน (ข้อความรวม 18:00)
+
+
+def parse_token(kind, token, max_age_days=1, evening_from_hour=None, now=None):
+    """คืน (hn, day) เมื่อ token ถูกต้องและไม่หมดอายุ, ไม่งั้น (None, None).
+    evening_from_hour: ยอมรับ token ของ "พรุ่งนี้" เมื่อเวลาไทยตอนนี้ ≥ ชั่วโมงนี้ (ไม่ส่ง = แบบเดิม)"""
     try:
         hn, day_str, sig = token.split(".")
         good = hmac.new(_secret(), f"{kind}:{hn}:{day_str}".encode(), hashlib.sha256).hexdigest()[:20]
         if not hmac.compare_digest(sig, good):
             return None, None
         d = datetime.strptime(day_str, "%Y%m%d").date()
-        today = datetime.now(_THAI_TZ).date()
-        if today < d or (today - d).days > max_age_days:
+        now_th = now or datetime.now(_THAI_TZ)
+        today = now_th.date()
+        if today < d:
+            if not (evening_from_hour is not None and (d - today).days == 1 and now_th.hour >= evening_from_hour):
+                return None, None
+        elif (today - d).days > max_age_days:
             return None, None
         return hn, d
     except Exception:
@@ -229,12 +237,15 @@ def lab_friendly_command(cur, body):
 RED_FLAG_WORDS = ("เจ็บอก", "แน่นหน้าอก", "เหนื่อยมาก", "หอบ", "หมดสติ", "ใจสั่น")
 
 
-def send_prehd_checkins(push_fn, db_url, get_setting=None):
+def send_prehd_checkins(push_fn, db_url, get_setting=None, skip_linked=False):
     """06:30 เช้าวันฟอก: ส่งลิงก์เช็คอิน 3 ข้อให้คนไข้ที่มีคิววันนี้และผูก LINE แล้ว.
-    คืนสถิติ; ไม่ throw. PDPA: withdrawn = ไม่ส่งเสมอ."""
+    คืนสถิติ; ไม่ throw. PDPA: withdrawn = ไม่ส่งเสมอ.
+    skip_linked (3 ธ.ค. 2569, ⚙️ prehd_single_message): ข้ามคนที่ได้ลิงก์ของวันนี้ไปกับข้อความ 18:00 เมื่อวานแล้ว"""
     import psycopg2
     from .blueprint import _resolve_patient_line_id
     out = {"sent": 0, "no_line": 0, "blocked": 0}
+    if skip_linked:
+        out["had_link_1800"] = 0
     today = datetime.now(_THAI_TZ).date()
     day_str = today.strftime("%Y%m%d")
     conn = psycopg2.connect(db_url, connect_timeout=5)
@@ -249,6 +260,10 @@ def send_prehd_checkins(push_fn, db_url, get_setting=None):
             # กันส่งซ้ำ: ใครเช็คอินแล้ววันนี้ ข้าม
             cur.execute("SELECT hn FROM hd_prehd_checkins WHERE checkin_date = %s", (today,))
             done = {r[0] for r in cur.fetchall()}
+            linked = set()
+            if skip_linked:
+                from .pre_hd_reminder import link_sent_hns
+                linked = link_sent_hns(cur, today)
             consent = {}
             try:
                 from .pdpa import status_for
@@ -261,6 +276,9 @@ def send_prehd_checkins(push_fn, db_url, get_setting=None):
     base = _base_url()
     for hn, name in roster:
         if hn in done:
+            continue
+        if hn in linked:
+            out["had_link_1800"] += 1
             continue
         if consent.get(hn) == "withdrawn":
             out["blocked"] += 1
@@ -517,5 +535,8 @@ def prehd_append_text(p, tomorrow):
     hn = p.get("hn") if isinstance(p, dict) else getattr(p, "hn", "")
     if not hn:
         return ""
-    return ("📝 พรุ่งนี้เช้าก่อนออกจากบ้าน กดตอบ 3 ข้อ (อาการ/น้ำหนัก/ยา) ที่ลิงก์นี้ — ใช้เวลา 30 วินาที:\n"
-            + checkin_link_for_day(hn, tomorrow) + "?openExternalBrowser=1\n(ลิงก์เปิดได้ตั้งแต่เที่ยงคืน)")
+    # 3 ธ.ค. 2569 (แพทย์สั่ง): ให้ผู้ป่วยตอบได้ตั้งแต่เย็นนี้ ข้อมูลถึงพยาบาลก่อนวันฟอก — ลิงก์ใช้ได้ตั้งแต่ 17:00 วันนี้ ถึงสิ้นวันฟอก
+    return ("📝 ช่วยตอบ 3 ข้อสั้น ๆ (อาการ/ยา/มาตามนัดได้ไหม) ตั้งแต่เย็นนี้ได้เลย — ข้อมูลถึงพยาบาลก่อนวันฟอก:\n"
+            + checkin_link_for_day(hn, tomorrow) + "?openExternalBrowser=1\n"
+            "⚖️ พรุ่งนี้เช้าชั่งน้ำหนักแล้ว กดลิงก์เดิมอีกครั้งเพื่อใส่น้ำหนักได้\n"
+            "⚠️ ถ้าเจ็บอก หอบ นอนราบไม่ได้ ไม่ต้องรอ — ไปโรงพยาบาลทันที / โทร 1669")

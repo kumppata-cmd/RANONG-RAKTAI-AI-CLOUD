@@ -75,15 +75,17 @@ def save(cur, hn, day, status, reason="", note="", wish=""):
     return "saved"
 
 
-def group_text(name, hn, status, reason="", note="", wish="", base=""):
-    s = f"🙋 ผู้ป่วยแจ้งผ่านเช็คอิน: {name or ''} (HN {hn})\n{STATUS_TH.get(status, status)}"
+def group_text(name, hn, status, reason="", note="", wish="", base="", for_tomorrow=False):
+    s = (f"🙋 ผู้ป่วยแจ้งผ่านเช็คอิน{' (นัดฟอกพรุ่งนี้)' if for_tomorrow else ''}: {name or ''} (HN {hn})\n"
+         f"{STATUS_TH.get(status, status).replace('วันนี้', 'พรุ่งนี้') if for_tomorrow else STATUS_TH.get(status, status)}")
     if reason:
         s += f" · เหตุผล: {reason}"
     if wish:
         s += f"\n📅 วันที่สะดวก: {wish}"
     if note:
         s += f"\n💬 {note}"
-    s += "\n👉 โทรยืนยันกับผู้ป่วย แล้วกด รับทราบ/ยกเลิกรอบ ในรายชื่อนัดวันนี้ (Dashboard)"
+    s += ("\n👉 โทรยืนยันกับผู้ป่วย · พรุ่งนี้กด รับทราบ/ยกเลิกรอบ ในรายชื่อนัดวันนี้ (Dashboard)" if for_tomorrow
+          else "\n👉 โทรยืนยันกับผู้ป่วย แล้วกด รับทราบ/ยกเลิกรอบ ในรายชื่อนัดวันนี้ (Dashboard)")
     if base:
         s += f"\n{base}/hd/dashboard"
     return s

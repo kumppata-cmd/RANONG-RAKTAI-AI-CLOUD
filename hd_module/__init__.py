@@ -983,17 +983,18 @@ def _start_daily_reminder_scheduler(app):
                         _single = str(_gsv_ci("prehd_single_message", "off") or "off").lower() in ("on", "true", "1", "yes")
                     except Exception:
                         _single = False
-                    if _single:
-                        logger.info("prehd_checkin: skipped (prehd_single_message on — link sent with 18:00 reminder)")
-                    elif _claim_once(app, "prehd_checkin", now.date()):
+                    # 3 ธ.ค. 2569: รวมข้อความเปิดอยู่ → 06:30 ส่งเฉพาะคนที่ "ยังไม่ได้ลิงก์จากข้อความ 18:00" และยังไม่เช็คอิน
+                    # (เดิมข้ามทั้งรอบ — ถ้า 18:00 ส่งไม่ถึง ผู้ป่วยจะไม่ได้ลิงก์เลย เช่น 2 ธ.ค. 18:00 ส่งได้ 0/59)
+                    if _claim_once(app, "prehd_checkin", now.date()):
                         with app.app_context():
                             import os as _os_ci
                             _dbu_ci = _os_ci.environ.get("HD_DATABASE_URL", "") or _os_ci.environ.get("DATABASE_URL", "")
                             _pf_ci = app.config.get("LINE_PUSH_FN")
                             if _dbu_ci and _pf_ci:
                                 from .patient_engage import send_prehd_checkins
-                                _r_ci = ops.run_guarded("prehd_checkin", send_prehd_checkins, _pf_ci, _dbu_ci, timeout=300)
-                                logger.info("Pre-HD checkin: %s", _r_ci)
+                                _r_ci = ops.run_guarded("prehd_checkin", send_prehd_checkins, _pf_ci, _dbu_ci, timeout=300,
+                                                        skip_linked=_single)
+                                logger.info("Pre-HD checkin%s: %s", " (เฉพาะคนที่ยังไม่ได้ลิงก์ 18:00)" if _single else "", _r_ci)
                 # แบบ C (24 พ.ย. 2569): 21:00 เตือนรอบที่ยังไม่ปิด/ค้างสรุป Post-HD
                 if now.hour == 21 and now.minute < 5:
                     if _claim_once(app, "pending_summary_reminder", now.date()):
@@ -1044,7 +1045,8 @@ def _start_daily_reminder_scheduler(app):
                                 except Exception:
                                     _append = None
                                 result = ops.run_guarded("pre_hd_reminder", send_pre_hd_reminders, push_fn, db_url, registry, timeout=300, append_fn=_append)
-                                logger.info("Daily pre-HD reminder: %s", result)
+                                from .pre_hd_reminder import summary_for_log as _sfl
+                                logger.info("Daily pre-HD reminder: %s", _sfl(result))   # 3 ธ.ค. 2569: ไม่ log ชื่อ/HN ผู้ป่วย
                             # ว้าว รอบ 2 #3: tomorrow's bed plan → nurse group
                             from .blueprint import push_tomorrow_schedule
                             logger.info("Tomorrow bed plan pushed: %s", ops.run_guarded("bed_plan_push", push_tomorrow_schedule, timeout=120))

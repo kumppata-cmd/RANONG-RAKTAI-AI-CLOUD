@@ -26,7 +26,7 @@
 </head>
 <body><div class="wrap">
   <div style="text-align:center;font-size:2rem">🏥</div>
-  <h2 style="text-align:center">เช็คอินก่อนมาฟอกวันนี้</h2>
+  <h2 style="text-align:center">เช็คอินก่อนมาฟอก{% if evening %}พรุ่งนี้{% else %}วันนี้{% endif %}</h2>
   <div class="sub" style="text-align:center">คลินิกระนอง รักษ์ไต · ตอบ 3 ข้อ ไม่ถึง 1 นาที</div>
 
   {% if not valid %}
@@ -35,7 +35,7 @@
   <form id="f" onsubmit="return send(event)">
     {% if attend_on %}
     <div class="card" id="attCard">
-      <label>🏥 วันนี้มาฟอกตามนัดได้ไหม</label>
+      <label>🏥 {% if evening %}พรุ่งนี้{% else %}วันนี้{% endif %}มาฟอกตามนัดได้ไหม</label>
       <div class="seg att">
         <label><input type="radio" name="attend" value="come" checked><span>✅ มาตามนัด</span></label>
         <label><input type="radio" name="attend" value="late"><span>⏰ มาสาย</span></label>
@@ -60,12 +60,19 @@
     </div>
     {% endif %}
     <div class="card">
+      {% if evening %}
+      <label>1️⃣ น้ำหนัก — ชั่งพรุ่งนี้เช้าก่อนออกจากบ้าน</label>
+      <input type="hidden" id="wt" value="">
+      <div style="font-size:.85rem;color:var(--muted);margin-top:6px">⚖️ คืนนี้ยังไม่ต้องใส่ · พรุ่งนี้เช้าชั่งแล้ว กดลิงก์เดิมใน LINE อีกครั้งเพื่อใส่น้ำหนัก (ตอบใหม่ทับของเดิมได้)</div>
+      {% else %}
       <label>1️⃣ น้ำหนักชั่งที่บ้านเช้านี้ (กก.)</label>
       <input type="number" step="0.1" min="20" max="250" id="wt" placeholder="เช่น 62.5" inputmode="decimal">
       <div style="font-size:.75rem;color:var(--muted);margin-top:6px">ไม่ได้ชั่ง เว้นว่างได้</div>
+      {% endif %}
     </div>
     <div class="card">
-      <label>2️⃣ ตั้งแต่เมื่อคืนมีอาการเหล่านี้ไหม (เลือกได้หลายข้อ)</label>
+      <label>2️⃣ {% if evening %}วันนี้{% else %}ตั้งแต่เมื่อคืน{% endif %}มีอาการเหล่านี้ไหม (เลือกได้หลายข้อ)</label>{% if evening %}
+      <div style="font-size:.78rem;color:#b91c1c;margin-bottom:6px">⚠️ ถ้าเจ็บอก หอบ นอนราบไม่ได้ ตอนนี้ ไม่ต้องรอ — ไปโรงพยาบาลทันที / โทร 1669</div>{% endif %}
       <label class="chk red"><input type="checkbox" value="เจ็บอก/แน่นหน้าอก"> 💔 เจ็บอก / แน่นหน้าอก</label>
       <label class="chk red"><input type="checkbox" value="เหนื่อยมาก หอบ"> 😮‍💨 เหนื่อยมาก / หอบ นอนราบไม่ได้</label>
       <label class="chk"><input type="checkbox" value="บวมมากขึ้น"> 🦵 ขา/หน้าบวมมากขึ้น</label>
@@ -74,7 +81,7 @@
       <label class="chk" style="border-color:var(--ok)"><input type="checkbox" id="noneBox" value="__none__" checked> ✅ สบายดี ไม่มีอาการ</label>
     </div>
     <div class="card">
-      <label>3️⃣ เมื่อเช้ากินยาประจำครบไหม</label>
+      <label>3️⃣ {% if evening %}วันนี้{% else %}เมื่อเช้า{% endif %}กินยาประจำครบไหม</label>
       <div class="seg">
         <label><input type="radio" name="meds" value="ครบ" checked><span>✅ ครบ</span></label>
         <label><input type="radio" name="meds" value="ไม่ครบ"><span>⚠️ ไม่ครบ</span></label>

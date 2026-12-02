@@ -127,13 +127,10 @@ class PreHdSingleMessageTest(unittest.TestCase):
         pts = [{"hn": "123", "name": "ทดสอบ", "shift": "morning", "bed_number": 3, "dry_weight": 60}]
         phr.get_tomorrow_patients = lambda db_url: (pts, date(2026, 12, 1))
 
-        class Reg:
-            def list_all(self):
-                class P:
-                    hn = "123"
-                    line_user_id = "Upat"
-                return [P()]
-        phr.send_pre_hd_reminders(lambda uid, msg: sent.append((uid, msg)), "db", Reg(), append_fn=pe.prehd_append_text)
+        # 3 ธ.ค. 2569: ทะเบียนปลอมเดิมมีช่อง hn/line_user_id ซึ่งทะเบียนจริงไม่มี → บั๊ก "ส่งได้ 0/59" หลุดเทสต์
+        # ตอนนี้ LINE id มาจากตัวหาเดียวกับเช็คอิน 06:30 (line_id_fn)
+        phr.send_pre_hd_reminders(lambda uid, msg: sent.append((uid, msg)), "db", None, append_fn=pe.prehd_append_text,
+                                  line_id_fn=lambda hn: "Upat" if hn == "123" else "")
         self.assertEqual(len(sent), 1)
         self.assertIn("/hd/checkin/123.20261201.", sent[0][1])
         self.assertIn("ตอบ 3 ข้อ", sent[0][1])
