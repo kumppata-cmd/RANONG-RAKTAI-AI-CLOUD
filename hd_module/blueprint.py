@@ -18456,6 +18456,11 @@ def pill_analyze():
             err = res["error"]
             msg = {"busy": "ระบบ AI กำลังยุ่ง รอ 10 วินาทีแล้วกด 'ลองอีกครั้ง'", "no_credit": "ระบบ AI ไม่พร้อม — แจ้งคลินิก",
                    "no_api_key": "ระบบ AI ยังไม่ตั้งค่า — แจ้งคลินิก"}.get(err, "ระบบตอบไม่ทันรอบนี้ กด 'ลองอีกครั้ง' ด้วยรูปเดิมได้")
+            if str(err).startswith("api:4"):   # 401/403/404 = คีย์/รุ่น AI มีปัญหา — ลองซ้ำไม่ช่วย
+                msg = "ระบบ AI ไม่พร้อม — แจ้งคลินิก"
+            # 2 ธ.ค. 2569: บอกรหัสเล็ก ๆ ให้เจ้าหน้าที่/ผู้ดูแลระบบรู้สาเหตุ (เดิมเห็นแค่ "ตอบไม่ทัน" ทุกกรณี)
+            msg = f"{msg} (รหัส {str(err)[:24]})"
+            logger.warning("pill analyze failed: %s", err)
             return jsonify({"error": msg, "code": err}), 502
         text = _pc.patient_text(res, slot, exp, bool(ref))
         with conn.cursor() as cur:

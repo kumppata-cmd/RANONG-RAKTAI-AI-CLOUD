@@ -210,7 +210,9 @@ def analyze(patient_img, expected, ref_img=None, slot="morning", api_key=None, m
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(_shrink(ref_img, 1280)).decode()}})
     content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(_shrink(patient_img, 1280)).decode()}})
     content.append({"type": "text", "text": build_prompt(expected, bool(ref_img), slot)})
-    body = json.dumps({"model": model_id, "max_tokens": 1200, "messages": [{"role": "user", "content": content}]}).encode("utf-8")
+    # 2 ธ.ค. 2569: 1200 ถูกใช้หมดกับการ "คิด" ของรุ่นใหม่ → JSON ขาด → "empty" → ผู้ป่วยเห็น "ระบบตอบไม่ทัน" ทุกครั้ง
+    #   (ปัญหาเดียวกับ Magic Camera ที่แก้เป็น 4000 เมื่อ 26 พ.ย.)
+    body = json.dumps({"model": model_id, "max_tokens": 4000, "messages": [{"role": "user", "content": content}]}).encode("utf-8")
     if not mo.VISION_SLOTS.acquire(blocking=False):
         return {"error": "busy"}
     try:
@@ -236,7 +238,7 @@ def analyze(patient_img, expected, ref_img=None, slot="morning", api_key=None, m
         return {"error": "bad_json"}
     js = extract_json(txt)
     if not isinstance(js, dict):
-        return {"error": "empty"}
+        return {"error": "truncated" if (rj.get("stop_reason") == "max_tokens") else "empty"}
     v = str(js.get("verdict") or "unsure").lower()
     if v not in ("ok", "missing", "extra", "unsure"):
         v = "unsure"
