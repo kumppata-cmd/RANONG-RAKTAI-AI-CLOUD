@@ -107,6 +107,21 @@ def _notify_physician_relay_failed(bed, hn, err):
 _RELAY_FAIL_NOTIFIED = {}
 
 
+def _hd_conn():
+    import os
+    import psycopg2
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    return psycopg2.connect(db_url, connect_timeout=5)
+
+
+def _relay_order(kind, ref_id, hn, bed, summary, who, msg, fallback_recipients=False):
+    """✍️ ระยะ 2 ข้อ 5 (2 ธ.ค. 2569): ส่งคำสั่งแพทย์เข้ากลุ่มพยาบาล + รหัส C<เลข> ให้ตอบรับ
+    ⚙️ order_ack ปิด = push_nurse_group(msg) เดิมทุกตัวอักษร"""
+    from . import order_ack as _oa
+    return _oa.relay(_hd_conn, lambda m: push_nurse_group(m, fallback_recipients=fallback_recipients),
+                     get_setting_value, kind, ref_id, hn, bed, summary, who, msg)
+
+
 def _safe_int(val):
     """Return int or None — prevents 'invalid input syntax for type integer'."""
     if val is None:
@@ -442,6 +457,30 @@ def hd_ocr_accuracy_page():
 def hd_alert_quality_page():
     """🎯 คุณภาพการแจ้งเตือนย้อนหลัง (ช 1 ธ.ค. 2569)"""
     return render_template("hd_alert_quality.html")
+
+
+@hd_web.route("/doc/session/<token>")
+def hd_doc_session_link(token):
+    """📁 ระยะ 2 ข้อ 7: PDF รอบฟอกจากลิงก์ใน LINE (token 24 ชม. · ส่งให้แพทย์/แอดมิน 1:1 เท่านั้น)"""
+    from . import hd_docs_line as hdl
+    from .daily_records import load_session_record, session_pdf, session_filename
+    if not hdl.enabled(get_setting_value):
+        return "ปิดใช้งาน", 404
+    sid = hdl.parse_link_token(token)
+    if not sid:
+        return "ลิงก์หมดอายุ — พิมพ์ ขอไฟล์ HD<เลขรอบ> ใน LINE ใหม่", 403
+    conn = _hd_conn()
+    conn.autocommit = True
+    try:
+        rec = load_session_record(conn, sid)
+    finally:
+        conn.close()
+    if not rec:
+        return "ไม่พบรอบฟอก", 404
+    data = session_pdf(rec, get_setting_value("clinic_name", "") or "คลินิกระนอง รักษ์ไต")
+    log_action(user_id=None, action="session.pdf_line_link", resource_type="session", resource_id=sid,
+               ip_address=request.remote_addr or "")
+    return _pdf_response(data, session_filename(rec["hn"], rec["name"], rec["bed"], rec["shift"]))
 
 
 @hd_web.route("/link-health")
@@ -2158,7 +2197,7 @@ def esa_decide(pid):
                 tail = "ใช้ขนาดใหม่ตั้งแต่รอบถัดไป"
             if bridge and bridge.get("ids"):
                 tail += " · เข้ารายการยาแล้ว (รอยืนยัน)"
-            push_nurse_group(f"💊 {cur_txt}\nโดย {who} — {tail}", fallback_recipients=False)
+            _relay_order("esa", pid, hn, None, cur_txt, who, f"💊 {cur_txt}\nโดย {who} — {tail}")
         except Exception as e:
             logger.warning("esa nurse push: %s", e)
     return jsonify({"ok": True, "decision": decision, "applied": applied, "orders": bridge})
@@ -2791,7 +2830,7 @@ def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, 
     if decision == "approve" and relay:
         try:
             txt = lap.nurse_order_text(row, who) + (f"\nหมายเหตุ: {note}" if note else "")
-            relayed = push_nurse_group(txt, fallback_recipients=False) or {"sent": False}
+            relayed = _relay_order("lab_ap", row.get("id") or pid, row.get("hn"), None, row.get("proposed") or "", who, txt) or {"sent": False}
             if relayed.get("sent"):
                 conn = psycopg2.connect(db_url, connect_timeout=5)
                 try:
@@ -3438,8 +3477,9 @@ def dw_decide(pid):
                ip_address=request.remote_addr or "")
     if applied is not None:
         try:
-            push_nurse_group(f"🎯 ปรับน้ำหนักแห้ง: HN {hn} {(f'{float(current):.1f}' if current is not None else 'ยังไม่มี')} → {applied:.1f} kg" + (f" ({note})" if note else "") +
-                             f"\nโดย {who} — ใช้ตั้งแต่รอบถัดไป", fallback_recipients=False)
+            _dw_txt = (f"🎯 ปรับน้ำหนักแห้ง: HN {hn} {(f'{float(current):.1f}' if current is not None else 'ยังไม่มี')} → {applied:.1f} kg" + (f" ({note})" if note else "") +
+                       f"\nโดย {who} — ใช้ตั้งแต่รอบถัดไป")
+            _relay_order("dw", pid, hn, None, f"น้ำหนักแห้ง → {applied:.1f} kg", who, _dw_txt)
         except Exception as e:
             logger.warning("dw nurse push: %s", e)
     return jsonify({"ok": True, "decision": decision, "applied": applied})
@@ -3821,6 +3861,108 @@ def link_health_registry():
             return jsonify({"error": "รันไม่สำเร็จ", **out}), 500
     out["report"] = _registry_report()
     return jsonify(out)
+
+
+def run_order_reminders():
+    """✍️ ระยะ 2 ข้อ 5: คำสั่งแพทย์ยังไม่มีผู้รับ 30/60 นาที → เตือนกลุ่ม (+แพทย์ 1:1 ครั้งที่ 2) · สวิตช์ปิด = ไม่ทำ"""
+    from flask import current_app
+    from . import order_ack as oa
+    if not oa.enabled(get_setting_value):
+        return {"off": True}
+    push_fn = current_app.config.get("LINE_PUSH_FN")
+
+    def _phys(msg):
+        pid = (get_setting_value("physician_line_id", "") or get_setting_value("alert_recipients", "") or "").split(",")[0].strip()
+        if push_fn and pid:
+            push_fn(pid, msg)
+    conn = _hd_conn()
+    try:
+        return oa.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys)
+    finally:
+        conn.close()
+
+
+def _nurse_brief_text():
+    from . import nurse_brief as nb, attendance as _att, order_ack as _oa
+    conn = _hd_conn()
+    try:
+        d = nb.collect(conn, _thai_today(), _home_weight_cfg(), attendance_on=_att.enabled(get_setting_value),
+                       orders_on=_oa.enabled(get_setting_value))
+    finally:
+        conn.close()
+    return nb.text(d, _w3_base_url()), len(d["roster"])
+
+
+def run_nurse_brief():
+    """🌅 ระยะ 2 ข้อ 8: สรุปเช้าเข้ากลุ่มพยาบาล (scheduler · ⚙️ nurse_morning_brief)"""
+    from . import nurse_brief as nb
+    if not nb.enabled(get_setting_value):
+        return {"off": True}
+    txt, n = _nurse_brief_text()
+    if not txt:
+        return {"sent": False, "roster": 0}
+    r = push_nurse_group(txt, fallback_recipients=False) or {}
+    return {"sent": bool(r.get("sent")), "roster": n, "error": r.get("error")}
+
+
+@hd_bp.route("/nurse-brief", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def nurse_brief_preview():
+    """🌅 ดูตัวอย่างสรุปเช้า (ไม่ส่ง)"""
+    from . import nurse_brief as nb
+    try:
+        txt, n = _nurse_brief_text()
+    except Exception as e:
+        logger.warning("nurse brief preview: %s", type(e).__name__)
+        return jsonify({"error": "สร้างสรุปไม่สำเร็จ"}), 500
+    return jsonify({"text": txt, "roster": n, "enabled": nb.enabled(get_setting_value), "hour": nb.brief_hour(get_setting_value)})
+
+
+@hd_bp.route("/nurse-brief/send", methods=["POST"])
+@require_role("physician", "admin")
+def nurse_brief_send():
+    """🌅 ส่งสรุปเช้าเข้ากลุ่มเดี๋ยวนี้ (ทดสอบ/ส่งซ้ำ) — ไม่ขึ้นกับสวิตช์"""
+    txt, n = _nurse_brief_text()
+    if not txt:
+        return jsonify({"sent": False, "roster": 0, "error": "ไม่มีผู้ป่วยนัดวันนี้"}), 400
+    r = push_nurse_group(txt, fallback_recipients=False) or {}
+    log_action(user_id=g.get("hd_user_id"), action="nurse_brief.send", resource_type="nurse_brief",
+               ip_address=request.remote_addr or "")
+    return jsonify({"sent": bool(r.get("sent")), "roster": n, "error": r.get("error")})
+
+
+@hd_bp.route("/orders", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def orders_list():
+    """✍️ คำสั่งแพทย์วันนี้ + สถานะตอบรับ ?days=1..7"""
+    from . import order_ack as oa
+    days = min(max(_safe_int(request.args.get("days")) or 1, 1), 7)
+    try:
+        conn = _hd_conn()
+        try:
+            items = oa.listing(conn, days=days)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("orders list: %s", type(e).__name__)
+        return jsonify({"items": [], "enabled": oa.enabled(get_setting_value), "error": "โหลดไม่สำเร็จ"}), 500
+    return jsonify({"items": items, "enabled": oa.enabled(get_setting_value),
+                    "pending": sum(1 for x in items if x["relayed"] and not x["ack_at"])})
+
+
+@hd_bp.route("/orders/<int:oid>/ack", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def orders_ack(oid):
+    from . import order_ack as oa
+    who = (g.get("hd_username") or str(g.get("hd_user_id") or "")) + " (HD)"
+    conn = _hd_conn()
+    try:
+        ok = oa.ack_web(conn, oid, who)
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="order.ack", resource_type="order", resource_id=oid,
+               ip_address=request.remote_addr or "")
+    return jsonify({"ok": ok, "code": f"C{oid}"}) if ok else (jsonify({"error": "ไม่พบ หรือมีผู้รับแล้ว"}), 409)
 
 
 @hd_bp.route("/ops/status/test-line", methods=["POST"])
@@ -8989,8 +9131,8 @@ def physician_order(alert_id):
             msg = (f"✍️ คำสั่งแพทย์ ({who})\n👤 {pr[0]} (HN {pr[1]}) เตียง {pr[2] or '-'}\n"
                    f"⚠️ {title}\n📝 {order}\n"
                    f"👉 รับทราบใน HD Smart Monitoring → เตียง {pr[2] or '-'}")
-            r = push_nurse_group(msg, fallback_recipients=False)
-            relayed, relay_method = r["sent"], r["method"]
+            r = _relay_order("alert", alert_id, pr[1], pr[2], order, who, msg)
+            relayed, relay_method = r["sent"], r.get("method")
             relay_error = r.get("error")
         except Exception as e:
             logger.warning("order relay: %s", e)
@@ -11625,6 +11767,24 @@ def _bed_dashboard_impl():
                                 tp["checkin"] = _ci[tp["hn"]]
                     except Exception as _ci_e:
                         logger.warning("checkin badge query: %s", _ci_e)
+                    # 🙋 2 ธ.ค. 2569 (ระยะ 2 ข้อ 6): ผู้ป่วยแจ้งไม่มา/ขอเลื่อน/มาสาย จากเช็คอิน
+                    try:
+                        from . import attendance as _att
+                        from .home_weight import _sp as _hsp
+                        if _att.enabled(get_setting_value):
+                            _hsp(cur, "SAVEPOINT sp_att")
+                            _am = _att.day_map(cur, _thai_today())
+                            _hsp(cur, "RELEASE SAVEPOINT sp_att")
+                            for tp in today_patients:
+                                if tp["hn"] in _am:
+                                    tp["attend"] = _am[tp["hn"]]
+                    except Exception as _at_e:  # noqa: BLE001
+                        try:
+                            from .home_weight import _sp as _hsp2
+                            _hsp2(cur, "ROLLBACK TO SAVEPOINT sp_att")
+                        except Exception:
+                            pass
+                        logger.warning("attendance badge query: %s", type(_at_e).__name__)
                     # ⚖️ 2 ธ.ค. 2569: น้ำหนักบ้านวันนี้ → ป้ายเตือนล่วงหน้า (ไม่ใช่ค่าที่ใช้คำนวณ UF)
                     try:
                         from . import home_weight as _hw
@@ -13436,6 +13596,10 @@ def update_settings():
         "uf_goal_allowance_ml",                                       # 30 พ.ย. 2569: UF Watch — เผื่อน้ำล้าง/กินระหว่างฟอก (ค่าเริ่มต้น 300)
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
+        "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)
+        "patient_absent_report",                                      # 2 ธ.ค. 2569 ระยะ 2 ข้อ 6: เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (default off)
+        "nurse_morning_brief", "nurse_brief_hour",                    # 2 ธ.ค. 2569 ระยะ 2 ข้อ 8: สรุปเช้ากลุ่มพยาบาล (default off · 08)
+        "hd_docs_to_line",                                            # 2 ธ.ค. 2569 ระยะ 2 ข้อ 7: ค้นหา/ขอไฟล์ PDF รอบฟอก HD จาก LINE (default off)
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
@@ -13797,7 +13961,14 @@ def prehd_checkin_page(token):
     """หน้าเช็คอิน 3 ข้อสำหรับผู้ป่วย — เข้าจากลิงก์ใน LINE, token HMAC ไม่ต้อง login."""
     from .patient_engage import parse_token
     hn, day = parse_token("checkin", token, max_age_days=1)
-    return render_template("hd_checkin_form.html", token=token, valid=bool(hn), hn=hn or "")
+    try:   # 🙋 ระยะ 2 ข้อ 6 (2 ธ.ค. 2569): ข้อ "วันนี้มาฟอกได้ไหม" เมื่อเปิด ⚙️ patient_absent_report
+        from . import attendance as _att
+        attend_on = _att.enabled(get_setting_value)
+        reasons = _att.REASONS
+    except Exception:
+        attend_on, reasons = False, ()
+    return render_template("hd_checkin_form.html", token=token, valid=bool(hn), hn=hn or "",
+                           attend_on=attend_on, attend_reasons=reasons)
 
 
 @hd_bp.route("/prehd/submit", methods=["POST"])
@@ -13832,9 +14003,33 @@ def prehd_submit():
             cur.execute("SELECT patient_name FROM hd_patient_mapping WHERE hn = %s", (hn,))
             pr = cur.fetchone()
         conn.commit()
+        # 🙋 ระยะ 2 ข้อ 6: แจ้งไม่มา/ขอเลื่อน/มาสาย (เฉพาะเมื่อฟอร์มส่งข้อนี้มา + สวิตช์เปิด) — ล้มได้ไม่กระทบเช็คอินเดิม
+        att = None
+        if "attend" in data:
+            try:
+                from . import attendance as _att
+                if _att.enabled(get_setting_value):
+                    a_st, a_rs, a_nt, a_wd = _att.parse(data)
+                    with conn.cursor() as cur:
+                        a_res = _att.save(cur, hn, day, a_st, a_rs, a_nt, a_wd)
+                    conn.commit()
+                    att = {"status": a_st, "reason": a_rs, "note": a_nt, "wish": a_wd, "result": a_res}
+            except Exception as _ae:  # noqa: BLE001
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                logger.warning("attendance save: %s", type(_ae).__name__)
     finally:
         conn.close()
     pname = (pr[0] if pr else "") or hn
+    if att and att["result"] == "saved":
+        try:
+            from . import attendance as _att
+            push_nurse_group(_att.group_text(pname, hn, att["status"], att["reason"], att["note"], att["wish"], _w3_base_url()),
+                             fallback_recipients=False)
+        except Exception as _ape:  # noqa: BLE001
+            logger.warning("attendance push: %s", type(_ape).__name__)
     # 🚨 red flag → แจ้งกลุ่มพยาบาลทันที (ก่อนคนไข้ถึงคลินิก)
     if flagged:
         try:
@@ -13847,10 +14042,34 @@ def prehd_submit():
         except Exception as e:
             logger.warning("checkin flag push: %s", e)
     log_action(user_id=None, action="prehd.checkin", resource_type="patient",
-               new_values={"hn": hn, "flagged": flagged}, ip_address=request.remote_addr or "")
+               new_values={"hn": hn, "flagged": flagged, **({"attend": att["status"]} if att else {})},
+               ip_address=request.remote_addr or "")
+    if att and att["result"] == "saved":
+        from . import attendance as _att
+        return jsonify({"ok": True, "flagged": flagged, "attend": att["status"], "message": _att.patient_reply(att["status"])})
     return jsonify({"ok": True, "flagged": flagged,
                     "message": ("ขอบคุณค่ะ/ครับ 💚 พยาบาลได้รับข้อมูลแล้ว" +
                                 (" และจะดูแลอาการที่แจ้งเป็นพิเศษ" if flagged else " แล้วพบกันที่คลินิก"))})
+
+
+@hd_bp.route("/attendance/<int:rid>/handle", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def attendance_handle(rid):
+    """🙋 พยาบาลจัดการรายการแจ้งไม่มา: action noted | cancel_session"""
+    from . import attendance as _att
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "noted")
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+    conn = _hd_conn()
+    try:
+        res = _att.handle(conn, rid, who, action)
+    finally:
+        conn.close()
+    if not res.get("ok"):
+        return jsonify(res), 400
+    log_action(user_id=g.get("hd_user_id"), action=f"attendance.{action}", resource_type="attendance", resource_id=rid,
+               new_values={"hn": res.get("hn"), "cancelled": res.get("cancelled")}, ip_address=request.remote_addr or "")
+    return jsonify(res)
 
 
 @hd_bp.route("/prehd/send", methods=["POST"])
@@ -19833,6 +20052,8 @@ PRESET_2026_11_29 = {
     "legacy_off": {"label": "ปิดข้อความ/งานซ้ำของระบบเดิม", "keys_off": ["legacy_digest_0800", "legacy_backup_0800"]},
     # 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงฟีเจอร์เดิมจากจุดแข็งโปรแกรมอื่น (Lab Anti-Error · UF rate · scorecard · ใบสั่งฟอก)
     "improve": {"label": "ชุดปรับปรุง 4 ข้อ (29 พ.ย. ค่ำ)", "keys": ["lab_anti_error", "uf_rate_guard", "quality_targets", "rx_timeline"]},
+    # 2 ธ.ค. 2569: ระยะ 2 ปิดวงจรสื่อสาร LINE ↔ HD (แพทย์อนุมัติ)
+    "phase2": {"label": "ระยะ 2 ปิดวงจรสื่อสาร LINE↔HD (2 ธ.ค.)", "keys": ["order_ack", "patient_absent_report", "nurse_morning_brief", "hd_docs_to_line"]},
 }
 
 

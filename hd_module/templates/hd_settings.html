@@ -801,6 +801,7 @@ const PRESET_DESC = {
   safe: ['lab_sync_on_event แล็บจาก LINE เข้า HD ≤15 วิ', 'hb_from_hd ติดตามHb จาก hd_labs', 'ap_sync_orders อนุมัติ Autopilot → รายการยา', 'auto_mm Auto-M&M จับเหตุการณ์ทุก 5 นาที', 'portal_link_for_patients ผลเลือด → Portal', 'shadow_clone เงาสอง เรียนรู้ทุกชั่วโมง'],
   bridge: ['line_med_change_to_hd ปรับยาใน LINE → รายการยา', 'auto_mm_line ส่งเคส M&M ถึงแพทย์ 1:1', 'prehd_single_message รวมเตือนฟอก+เช็กอิน', 'patient_msg_budget งบข้อความผู้ป่วย 3/วัน'],
   legacy_off: ['legacy_digest_0800 ปิดสรุปประจำวัน 08:00 ของระบบเดิม', 'legacy_backup_0800 ปิด backup 08:00 ที่ล้มอยู่'],
+  phase2: ['order_ack ✍️ คำสั่งแพทย์มีรหัส C ให้พยาบาลตอบ "รับคำสั่ง C12" · ค้าง 30/60 นาทีเตือนซ้ำ (+แจ้งแพทย์)', 'patient_absent_report 🙋 เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (ไม่มา/เลื่อน/สาย) → แจ้งกลุ่ม + ป้ายใน Dashboard', 'nurse_morning_brief 🌅 สรุปเช้าเข้ากลุ่มพยาบาล 08:00 (เปลี่ยนชั่วโมงที่ nurse_brief_hour)', 'hd_docs_to_line 📁 แพทย์ ค้นหา/ขอไฟล์ PDF รอบฟอก HD จาก LINE (ขอไฟล์ HD123)'],
   improve: ['lab_anti_error 🛡 ด่านตรวจค่าแล็บก่อนบันทึก (ช่วงค่า · Hb/Hct · Kt/V↔URR · ค่ากระโดด)', 'uf_rate_guard 💧 น้ำหนักจาก LINE เติมให้ + เตือน UF rate ตอนเริ่มรอบ', 'quality_targets 🎯 scorecard P/Ca/PTH/Alb/K/HCO3/เหล็ก ในรายงานคุณภาพ', 'rx_timeline 📜 การ์ดใบสั่งฟอกเปลี่ยนเมื่อไรในหน้าผู้ป่วย']
 };
 async function presetLoad(){

@@ -202,8 +202,15 @@ def portal_link(hn):
 ACK_RE = re.compile(r"^\s*(รับทราบ|ack|ไม่จำเป็น|แก้ไขแล้ว|resolve)\s*[Hh#]\s*(\d{1,9})\s*$", re.I)
 
 
+# ระยะ 2 ข้อ 5 (2 ธ.ค. 2569): "รับคำสั่ง C12" — รหัสคำสั่ง ≤6 หลัก (รหัส hex 8 ตัวของระบบเดิม เช่น c1234567 ไม่ชน)
+ORDER_ACK_RE = re.compile(r"^\s*(รับคำสั่ง|รับทราบคำสั่ง|รับทราบ|ack)\s*[Cc]\s*(\d{1,6})\s*$", re.I)
+
+
 def parse_hd_ack(text):
-    """'รับทราบ H123' → (123, 'ack'|'not_needed'|'resolve') · ไม่ใช่ = None"""
+    """'รับทราบ H123' → (123, 'ack'|'not_needed'|'resolve') · 'รับคำสั่ง C12' → (12, 'order_ack') · ไม่ใช่ = None"""
+    mo = ORDER_ACK_RE.match(text or "")
+    if mo:
+        return int(mo.group(2)), "order_ack"
     m = ACK_RE.match(text or "")
     if not m:
         return None
@@ -270,7 +277,49 @@ def hd_alert_ack_line(text, who=""):
     p = parse_hd_ack(text)
     if not p:
         return None
+    if p[1] == "order_ack":
+        from . import order_ack as _oa
+        conn = _db()
+        if conn is None:
+            return "❌ ระบบ HD ไม่พร้อม ลองใหม่อีกครั้ง"
+        try:
+            return _oa.ack(conn, p[0], who)
+        finally:
+            conn.close()
     return hd_alert_ack(p[0], p[1], who)["text"]
+
+
+def make_docs_fn(app):
+    def docs(kind, text):
+        from . import hd_docs_line as hdl
+        try:
+            with app.app_context():
+                from .blueprint import get_setting_value, _w3_base_url
+                if not hdl.enabled(get_setting_value):
+                    return None
+                if kind == "file":
+                    sid = hdl.parse_code(text)
+                    if sid is None:
+                        return None
+                    conn = _db()
+                    if conn is None:
+                        return None
+                    try:
+                        return hdl.file_reply(conn, sid, _w3_base_url()) or f"❌ ไม่พบรอบฟอก HD{sid}"
+                    finally:
+                        conn.close()
+                if kind == "search":
+                    conn = _db()
+                    if conn is None:
+                        return None
+                    try:
+                        return hdl.search_block(hdl.search(conn, text)) or None
+                    finally:
+                        conn.close()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("hd docs line %s: %s", kind, type(e).__name__)
+        return None
+    return docs
 
 
 def register(app):
@@ -286,6 +335,8 @@ def register(app):
     # ระยะ 1 ข้อ 3 (2 ธ.ค. 2569): คำสั่งรายงานใน LINE ตอบจาก HD (คืน None = ทางเดิม)
     from .line_reports import make_report_fn
     app.config["HD_LINE_REPORT_FN"] = make_report_fn(app)
+    # ระยะ 2 ข้อ 7 (2 ธ.ค. 2569): เอกสาร HD ค้นได้จาก LINE — ("search", query) → ข้อความต่อท้าย | ("file", text) → ข้อความ/None
+    app.config["HD_DOCS_LINE_FN"] = make_docs_fn(app)
     app.config["HD_REGISTRY_EDIT_FN"] = lambda hn, new_name="", new_hospital_hn="": _rs.edit_from_line(_db_or_none, hn, new_name, new_hospital_hn)
     app.config["HD_LAB_SYNC_FN"] = lambda doc_id=None: lab_sync_kick(app, doc_id)
     app.config["HD_HB_HISTORY_FN"] = hb_history

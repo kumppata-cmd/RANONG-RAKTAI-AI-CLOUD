@@ -9555,7 +9555,7 @@ def handle_search_command(
             "category_filter": search_filter.category or "",
             "date_filter": search_filter.date_range_days or 0,
         })
-        return format_search_results_enhanced(results, query=query)
+        return format_search_results_enhanced(results, query=query) + _hd_docs_line("search", query, user_hash)
     # รองรับคำสั่งเดิม "ค้นหา ..." ที่ parser อาจไม่จับ
     if text_stripped.startswith("ค้นหา "):
         query = text_stripped[len("ค้นหา "):].strip()
@@ -9571,7 +9571,7 @@ def handle_search_command(
             "query": query[:50],
             "results_count": len(results),
         })
-        return format_search_results_enhanced(results, query=query)
+        return format_search_results_enhanced(results, query=query) + _hd_docs_line("search", query, user_hash)
 
     # รายการล่าสุด — owner-aware
     if parsed.command_type == CommandType.RECENT or text_stripped == "รายการล่าสุด":
@@ -9647,6 +9647,9 @@ def handle_search_command(
         doc_id_query = _file_doc_id
         if not doc_id_query:
             return "กรุณาระบุรหัสเอกสาร เช่น: ขอไฟล์ a1b2c3d4"
+        _hd_file = _hd_docs_line("file", doc_id_query, user_hash)   # 2 ธ.ค. 2569 ระยะ 2 ข้อ 7: "ขอไฟล์ HD123" (แพทย์/แอดมิน)
+        if _hd_file:
+            return _hd_file
 
         doc, authorized = doc_index.get_with_owner_check(doc_id_query, user_hash)
 
@@ -13288,6 +13291,20 @@ def _water_handle_command(parsed: dict, text: str, user_hash: str, line_user_id:
         except Exception as e:
             logger.warning(f"water fail push: {e}")
     return msg
+
+
+def _hd_docs_line(kind, text, user_hash=""):
+    """2 ธ.ค. 2569 (ระยะ 2 ข้อ 7): เอกสาร HD ใน LINE — search → ข้อความต่อท้าย ("" = ไม่มี) · file → ข้อความ/None
+    เฉพาะแพทย์/แอดมิน · สวิตช์ hd_docs_to_line ปิด/ผิดพลาด = ทางเดิม"""
+    try:
+        if not (is_admin_user(user_hash) or is_physician_user(user_hash)):
+            return "" if kind == "search" else None
+        _fn = app.config.get("HD_DOCS_LINE_FN")
+        _r = _fn(kind, text) if _fn else None
+        return (_r or "") if kind == "search" else _r
+    except Exception as _e:
+        logger.warning("hd docs line %s: %s", kind, type(_e).__name__)
+        return "" if kind == "search" else None
 
 
 def _hd_line_report(kind, arg=None, user_hash=""):

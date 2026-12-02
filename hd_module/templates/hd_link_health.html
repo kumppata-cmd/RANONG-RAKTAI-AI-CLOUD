@@ -37,6 +37,7 @@ details.lh-more summary{cursor:pointer;font-size:.8rem;margin-top:6px}
   <div id="lhHn" class="lh-card"></div>
   <div id="lhLine" class="lh-card"></div>
   <div id="lhAlerts" class="lh-card"></div>
+  <div id="lhOrders" class="lh-card" style="display:none"></div>
   <div class="lh-sub" style="margin-top:8px;line-height:1.6">
     หน้านี้อ่านอย่างเดียว ยกเว้นปุ่มโหมดทะเบียน · ทะเบียนผู้ป่วย: <b>HD เป็นตัวหลัก</b> — โหมด <b>เทียบอย่างเดียว</b> (ค่าเริ่ม) แสดงจุดต่างโดยไม่เขียน ·
     <b>ซิงก์</b> = เพิ่มผู้ป่วยใหม่/แก้ชื่อ/HN รพ. ในทะเบียน LINE ตาม HD (ไม่ลบใคร ไม่เปลี่ยนรูปแบบ HN เดิม) ·
@@ -135,12 +136,25 @@ function lhRender(d){
     (A.length ? lhTable(['รหัส', 'เวลา', 'ชนิด', 'ระดับ'], A.map(a => ['H' + a.id, lhEsc(a.at), lhEsc(a.type), lhEsc(a.severity)])) +
       '<div class="lh-sub">ตอบใน LINE ได้: "รับทราบ H…" · หรือเปิด <a href="/hd/alerts">หน้าแจ้งเตือน</a></div>' : '<div class="lh-sub">ไม่มี ✅</div>');
 }
+function lhOrders(S){
+  const O = S.orders; const el = document.getElementById('lhOrders');
+  if(!O){ el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.innerHTML = '<div class="lh-h">✍️ คำสั่งแพทย์วันนี้ → กลุ่มพยาบาล</div>' +
+    '<div class="lh-sub">ส่ง ' + O.total + ' · ตอบรับแล้ว ' + O.acked + ' · ยังไม่มีผู้รับ ' + O.pending_n + '</div>' +
+    lhTable(['รหัส', 'ส่ง', 'ชนิด', 'เตียง', 'เตือนซ้ำ', ''], (O.pending || []).map(o => [lhEsc(o.code), lhEsc(o.sent), lhEsc(o.kind_th), lhEsc(o.bed || '-'), String(o.reminders),
+      '<button class="btn btn-sm btn-secondary" onclick="lhOrderAck(' + o.id + ')">✔ รับแทน</button>']));
+}
+function lhOrderAck(id){
+  if(!confirm('บันทึกว่ามีผู้รับคำสั่งนี้แล้ว (ในนามคุณ)?')) return;
+  hdFetch('/hd/api/v1/orders/' + id + '/ack', {method: 'POST'}).then(r => r.json()).then(() => lhLoad()).catch(() => alert('ไม่สำเร็จ'));
+}
 function lhLoad(){
   const days = document.getElementById('lhDays').value;
   document.getElementById('lhTop').textContent = 'กำลังโหลด…';
   hdFetch('/hd/api/v1/link-health?days=' + days).then(r => r.json()).then(d => {
     if (d.error) { document.getElementById('lhTop').textContent = d.error; return; }
-    lhRender(d);
+    lhRender(d); lhOrders(d.sections || {});
   }).catch(() => { document.getElementById('lhTop').textContent = 'โหลดไม่สำเร็จ'; });
 }
 function lhPost(body){

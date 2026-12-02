@@ -182,6 +182,23 @@ def build(conn, doc_index=None, ops_snap=None, registry_report=None, registry_mo
                                               "at": (r[3] + timedelta(hours=7)).strftime("%H:%M") if r[3] else ""} for r in un]}
     if un:
         out["problems"].append(f"แจ้งเตือน HD ยังไม่รับทราบ {len(un)} รายการ (เกิน 30 นาที)")
+    # 8) ✍️ คำสั่งแพทย์วันนี้ที่ยังไม่มีผู้รับ (ระยะ 2 ข้อ 5 · มีเมื่อเปิด order_ack แล้วเท่านั้น)
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+    try:
+        reg = _q(cur, "lh_oa", "SELECT to_regclass('hd_order_acks') IS NOT NULL")
+        if reg and reg[0][0]:
+            from .order_ack import listing
+            items = listing(conn, days=1)
+            pend = [o for o in items if o["relayed"] and not o["ack_at"]]
+            out["sections"]["orders"] = {"total": len(items), "pending": pend[:MAX_LIST], "pending_n": len(pend),
+                                         "acked": sum(1 for o in items if o["ack_at"])}
+            if pend:
+                out["problems"].append(f"คำสั่งแพทย์ {len(pend)} รายการยังไม่มีพยาบาลตอบรับ")
+    except Exception as e:  # noqa: BLE001
+        logger.info("link health orders: %s", type(e).__name__)
     try:
         conn.rollback()
     except Exception:

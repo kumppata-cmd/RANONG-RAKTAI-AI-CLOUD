@@ -501,6 +501,27 @@ function hwBadges(h, ci, hn, name){
   }
   return `<div>${out}</div>`;
 }
+/* 🙋 2 ธ.ค. 2569 (ระยะ 2 ข้อ 6): ผู้ป่วยแจ้งไม่มา/ขอเลื่อน/มาสาย จากเช็คอิน */
+function attBadge(a){
+  if(!a) return '';
+  const col = a.status === 'late' ? ['rgba(230,126,34,.15)','#c2410c'] : ['rgba(231,76,60,.15)','var(--danger)'];
+  let t = _hwEsc(a.status_th + (a.reason ? ' · ' + a.reason : '') + (a.wish ? ' · สะดวก ' + a.wish : ''));
+  let h = ` <span title="${_hwEsc(a.note || '')}" style="display:inline-block;margin:3px 4px 0 0;font-size:.68rem;background:${col[0]};color:${col[1]};padding:2px 8px;border-radius:8px;font-weight:700">${t}</span>`;
+  if(a.handled) return h + ` <span style="font-size:.64rem;color:var(--fg-muted)">✔ ${a.action === 'cancel_session' ? 'ยกเลิกรอบแล้ว' : 'รับทราบแล้ว'}</span>`;
+  h += ` <button onclick="event.stopPropagation();attHandle(${a.id},'noted')" style="font-size:.66rem;padding:1px 7px;border-radius:7px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer">✔ รับทราบ</button>`;
+  if(a.status !== 'late') h += ` <button onclick="event.stopPropagation();attHandle(${a.id},'cancel_session')" style="font-size:.66rem;padding:1px 7px;border-radius:7px;border:1px solid var(--danger);color:var(--danger);background:var(--bg-card);cursor:pointer">ยกเลิกรอบวันนี้</button>`;
+  return h;
+}
+async function attHandle(id, action){
+  if(action === 'cancel_session' && !confirm('ยกเลิกรอบฟอกวันนี้ของผู้ป่วยรายนี้?\n(บันทึกเหตุผล "ผู้ป่วยแจ้งไม่มา" — นับในสถิติขาดฟอก)')) return;
+  try{
+    const r = await hdFetch('/hd/api/v1/attendance/' + id + '/handle', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action})});
+    const d = await r.json();
+    if(!r.ok){ alert(d.error || 'ไม่สำเร็จ'); return; }
+    if(action === 'cancel_session') alert(d.cancelled ? 'ยกเลิกรอบวันนี้แล้ว' : 'บันทึกแล้ว (ยังไม่มีรอบที่นัดไว้ในระบบให้ยกเลิก)');
+    if(typeof fetchBeds === 'function') fetchBeds();
+  }catch(e){ alert('ไม่สำเร็จ: ' + e.message); }
+}
 function hwShow(key){
   const x = window._hwStore[key]; if(!x) return;
   const h = x.h, ci = x.ci;
@@ -1031,13 +1052,16 @@ function fetchBeds(){
         /* ย่อ/ขยายได้ (ค่าเริ่มต้น = ย่อ) เพื่อไม่ให้รายชื่อ 60+ คนดันเนื้อหาด้านล่าง — จำสถานะไว้ในเครื่อง */
         const openList = (function(){ try{ return localStorage.getItem('hd_today_list_open') === '1'; }catch(e){ return false; } })();
         el.innerHTML = '<div onclick="toggleTodayList()" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;user-select:none;font-weight:600;font-size:.9rem;'+(openList?'margin-bottom:8px;':'')+'">'
-          + '<span>📋 ผู้ป่วยนัดฟอกวันนี้ ('+data.today_patients.length+' คน)</span>'
+          + '<span>📋 ผู้ป่วยนัดฟอกวันนี้ ('+data.today_patients.length+' คน)'
+          + (function(){ const n = data.today_patients.filter(p=>p.attend && !p.attend.handled).length; return n ? ' <span style="font-size:.7rem;background:rgba(231,76,60,.15);color:var(--danger);padding:2px 8px;border-radius:8px">🙋 แจ้งไม่มา/เลื่อน/สาย '+n+' รอรับทราบ</span>' : ''; })()
+          + '</span>'
           + '<span style="font-size:.78rem;color:var(--accent);font-weight:600;">'+(openList?'▲ ย่อ':'▼ แสดงรายชื่อ')+'</span></div>'
           + '<div id="todayPatientsBody" style="'+(openList?'':'display:none;')+'max-height:60vh;overflow-y:auto;">'
           + data.today_patients.map(p=>
             '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.85rem;">'
             + '<span>'+p.hn+' — '+p.name+((p.noshow_90d||0)>=2?' <span style="font-size:.62rem;background:rgba(231,76,60,.12);color:var(--danger);padding:2px 8px;border-radius:8px;font-weight:700" title="ขาดฟอก (no-show) '+p.noshow_90d+' ครั้งใน 90 วัน — ควรโทรยืนยันก่อน">🙅 ขาดบ่อย '+p.noshow_90d+'</span>':'')
             + (function(){ const ci = p.checkin ? {symptoms: p.checkin.symptoms, meds: p.checkin.meds, flagged: p.checkin.flagged} : null; const b = hwBadges(p.home, ci, p.hn, p.name); return b ? b.replace(/^<div>/,' <span>').replace(/<\/div>$/,'</span>') : ''; })()
+            + attBadge(p.attend)
             +(p.va?' <span class="bed-access '+(function(v){var u=(v||'').toUpperCase();if(u.includes('AVF'))return'bed-access-avf';if(u.includes('AVG'))return'bed-access-avg';if(u.includes('DLC')||u.includes('CVC'))return'bed-access-dlc';return'bed-access-avf'})(p.va)+'">'+p.va+'</span>':' <span style="font-size:.65rem;color:var(--fg-muted);">ไม่ระบุ VA</span>')+'</span>'
             + '<a href="/hd/session/new?hn='+encodeURIComponent(p.hn)+'&shift='+currentShift+'" style="font-size:.8rem;color:var(--success);font-weight:600;text-decoration:none;">▶ เริ่มฟอก</a>'
             + '</div>'

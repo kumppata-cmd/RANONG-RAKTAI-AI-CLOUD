@@ -33,6 +33,32 @@
   <div class="card" style="text-align:center">⏰ ลิงก์นี้หมดอายุแล้ว<br><span style="color:var(--muted);font-size:.85rem">กรุณาใช้ลิงก์จากข้อความ LINE ของเช้าวันนี้ หรือแจ้งเจ้าหน้าที่</span></div>
   {% else %}
   <form id="f" onsubmit="return send(event)">
+    {% if attend_on %}
+    <div class="card" id="attCard">
+      <label>🏥 วันนี้มาฟอกตามนัดได้ไหม</label>
+      <div class="seg att">
+        <label><input type="radio" name="attend" value="come" checked><span>✅ มาตามนัด</span></label>
+        <label><input type="radio" name="attend" value="late"><span>⏰ มาสาย</span></label>
+      </div>
+      <div class="seg att" style="margin-top:8px">
+        <label><input type="radio" name="attend" value="reschedule"><span>📅 ขอเลื่อน</span></label>
+        <label><input type="radio" name="attend" value="absent"><span>❌ มาไม่ได้</span></label>
+      </div>
+      <div id="attMore" style="display:none;margin-top:10px">
+        <label style="font-size:.88rem">เหตุผล</label>
+        <select id="attReason" style="width:100%;padding:12px;font-size:1rem;border:2px solid var(--border);border-radius:12px">
+          {% for r in attend_reasons %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+        </select>
+        <div id="attWishBox" style="display:none;margin-top:8px">
+          <label style="font-size:.88rem">วันที่สะดวกมาฟอกแทน</label>
+          <input type="text" id="attWish" maxlength="60" placeholder="เช่น พรุ่งนี้เช้า / วันศุกร์" style="width:100%;padding:12px;font-size:1rem;border:2px solid var(--border);border-radius:12px">
+        </div>
+        <label style="font-size:.88rem;margin-top:8px">ข้อความถึงพยาบาล (ถ้ามี)</label>
+        <input type="text" id="attNote" maxlength="160" placeholder="เช่น ไปไม่ทันรถ จะมาประมาณ 10 โมง" style="width:100%;padding:12px;font-size:1rem;border:2px solid var(--border);border-radius:12px">
+        <div style="font-size:.75rem;color:#b91c1c;margin-top:8px">⚠️ ถ้าเหนื่อยหอบ แน่นหน้าอก หรือบวมมาก ห้ามรอ — ไปโรงพยาบาลทันที / โทร 1669</div>
+      </div>
+    </div>
+    {% endif %}
     <div class="card">
       <label>1️⃣ น้ำหนักชั่งที่บ้านเช้านี้ (กก.)</label>
       <input type="number" step="0.1" min="20" max="250" id="wt" placeholder="เช่น 62.5" inputmode="decimal">
@@ -63,11 +89,17 @@
   <div id="done">
     <div class="big">💚</div>
     <h3 id="doneMsg">ขอบคุณค่ะ/ครับ</h3>
-    <div style="color:var(--muted);font-size:.9rem">พยาบาลได้รับข้อมูลแล้ว แล้วพบกันที่คลินิก</div>
+    <div style="color:var(--muted);font-size:.9rem" id="doneSub">พยาบาลได้รับข้อมูลแล้ว แล้วพบกันที่คลินิก</div>
   </div>
 </div>
 <script>
 const TOKEN = "{{ token }}";
+const ATTEND_ON = {{ 'true' if attend_on else 'false' }};
+document.querySelectorAll('input[name=attend]').forEach(r=>r.addEventListener('change',()=>{
+  const v = document.querySelector('input[name=attend]:checked').value;
+  document.getElementById('attMore').style.display = v==='come' ? 'none' : 'block';
+  document.getElementById('attWishBox').style.display = v==='reschedule' ? 'block' : 'none';
+}));
 /* ติ๊กอาการใดๆ → เอาติ๊ก "สบายดี" ออก และกลับกัน */
 document.querySelectorAll('.chk input').forEach(c=>c.addEventListener('change',()=>{
   if(c.id==='noneBox' && c.checked) document.querySelectorAll('.chk input:not(#noneBox)').forEach(x=>x.checked=false);
@@ -79,13 +111,23 @@ async function send(e){
   st.textContent='⏳ กำลังส่ง...';
   const syms=[...document.querySelectorAll('.chk input:checked')].map(c=>c.value).filter(v=>v!=='__none__');
   try{
+    const body={token:TOKEN, weight_home:document.getElementById('wt').value||null,
+        symptoms:syms, meds_taken:document.querySelector('input[name=meds]:checked').value};
+    if(ATTEND_ON){
+      body.attend=document.querySelector('input[name=attend]:checked').value;
+      if(body.attend!=='come'){
+        body.attend_reason=document.getElementById('attReason').value;
+        body.attend_note=document.getElementById('attNote').value||'';
+        body.attend_wish=document.getElementById('attWish').value||'';
+      }
+    }
     const r=await fetch('/hd/api/v1/prehd/submit',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({token:TOKEN, weight_home:document.getElementById('wt').value||null,
-        symptoms:syms, meds_taken:document.querySelector('input[name=meds]:checked').value})});
+      body:JSON.stringify(body)});
     const d=await r.json();
     if(!r.ok||d.error){st.textContent='❌ '+(d.error||'ส่งไม่สำเร็จ ลองใหม่');return false;}
     document.getElementById('f').style.display='none';
     document.getElementById('doneMsg').textContent=d.message||'ขอบคุณค่ะ/ครับ';
+    if(d.attend){ document.getElementById('doneSub').textContent='พยาบาลได้รับข้อมูลแล้ว'; }
     document.getElementById('done').style.display='block';
   }catch(err){st.textContent='❌ เครือข่ายขัดข้อง ลองใหม่อีกครั้ง';}
   return false;

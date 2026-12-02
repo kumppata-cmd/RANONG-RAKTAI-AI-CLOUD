@@ -883,6 +883,13 @@ def _start_daily_reminder_scheduler(app):
                             ops.run_guarded("registry_sync", run_registry_sync, timeout=120)
                 except Exception as _rse:  # noqa: BLE001
                     logger.warning("registry sync tick: %s", _rse)
+                # ✍️ ทุก 5 นาที (2 ธ.ค. 2569 ระยะ 2 ข้อ 5): คำสั่งแพทย์ยังไม่มีผู้รับ → เตือนซ้ำ (⚙️ order_ack)
+                try:
+                    with app.app_context():
+                        from .blueprint import run_order_reminders
+                        ops.run_guarded("order_reminders", run_order_reminders, timeout=60)
+                except Exception as _ore:  # noqa: BLE001
+                    logger.warning("order reminders tick: %s", _ore)
                 # 💊 ทุก 15 นาที: รูปยาจาก LINE → AI อ่าน → ร่างยารอแพทย์ยืนยัน (22 พ.ย. 2569)
                 if lab_tick % 3 == 0:
                     with app.app_context():
@@ -1054,6 +1061,16 @@ def _start_daily_reminder_scheduler(app):
                                 logger.info("Shadow clone: %s", ops.run_guarded("shadow_clone", shadow_clone_scheduled, timeout=180))
                 except Exception as _sc_e:  # noqa: BLE001
                     logger.warning("shadow clone tick: %s", _sc_e)
+                # 🌅 2 ธ.ค. 2569 (ระยะ 2 ข้อ 8): สรุปเช้าเข้ากลุ่มพยาบาล (⚙️ nurse_morning_brief · ชั่วโมง ⚙️ nurse_brief_hour ค่าเริ่ม 8)
+                try:
+                    with app.app_context():
+                        from . import nurse_brief as _nb
+                        from .blueprint import get_setting_value as _gsv_nb
+                        if _nb.enabled(_gsv_nb) and now.hour == _nb.brief_hour(_gsv_nb) and _claim_once(app, "nurse_brief", now.date()):
+                            from .blueprint import run_nurse_brief
+                            logger.info("Nurse brief: %s", ops.run_guarded("nurse_brief", run_nurse_brief, timeout=120))
+                except Exception as _nb_e:  # noqa: BLE001
+                    logger.warning("nurse brief tick: %s", _nb_e)
                 # 07:30 Thai time: Morning Brief → physician LINE (B7)
                 if now.hour == 7 and now.minute >= 30 and last_brief_date != now.date():
                     last_brief_date = now.date()

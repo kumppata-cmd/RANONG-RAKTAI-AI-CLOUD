@@ -1,0 +1,205 @@
+"""✍️ คำสั่งแพทย์ตอบรับได้ (ระยะ 2 ข้อ 5 · แพทย์อนุมัติ 2 ธ.ค. 2569)
+
+ทุกคำสั่งแพทย์ที่ HD ส่งเข้ากลุ่มพยาบาล (คำสั่งจากแจ้งเตือน · ESA · Lab→Order · น้ำหนักแห้ง) ได้รหัส C<เลข>
+  พยาบาลตอบในกลุ่ม "รับคำสั่ง C12" → บันทึกผู้รับ/เวลา
+  ยังไม่มีผู้รับ 30 นาที → เตือนซ้ำในกลุ่ม · 60 นาที → เตือนซ้ำ + แจ้งแพทย์ 1:1 (สูงสุด 2 ครั้ง · เฉพาะคำสั่งวันนี้)
+  คำสั่งจากแจ้งเตือนที่พยาบาลกดรับทราบในหน้า HD หลังแพทย์สั่ง = ถือว่ารับแล้ว (ไม่เตือนซ้ำ)
+⚙️ order_ack: off (ค่าเริ่ม = ข้อความ/การส่งเหมือนเดิมทุกตัวอักษร) · on
+"""
+import logging
+from datetime import datetime, timedelta, timezone
+
+logger = logging.getLogger(__name__)
+
+SQL = """
+CREATE TABLE IF NOT EXISTS hd_order_acks (
+    id SERIAL PRIMARY KEY,
+    kind VARCHAR(12),
+    ref_id INTEGER,
+    hn VARCHAR(20),
+    bed VARCHAR(10),
+    summary TEXT,
+    sent_by VARCHAR(100),
+    sent_at TIMESTAMPTZ DEFAULT NOW(),
+    relayed BOOLEAN DEFAULT FALSE,
+    ack_by VARCHAR(100),
+    ack_at TIMESTAMPTZ,
+    reminders INTEGER DEFAULT 0,
+    reminded_at TIMESTAMPTZ
+)
+"""
+KIND_TH = {"alert": "คำสั่งจากแจ้งเตือน", "esa": "ESA/เหล็ก", "lab_ap": "คำสั่งจากผลแล็บ", "dw": "น้ำหนักแห้ง"}
+REMIND_MIN = 30
+MAX_REMINDERS = 2
+_READY = {"ok": False}
+
+
+def ensure(cur):
+    if not _READY["ok"]:
+        cur.execute(SQL)
+        _READY["ok"] = True
+
+
+def enabled(get_setting):
+    try:
+        return str(get_setting("order_ack", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+    except Exception:
+        return False
+
+
+def suffix(oid):
+    return f"\n↩️ พยาบาลผู้รับ ตอบ \"รับคำสั่ง C{oid}\""
+
+
+def _thai_day_start_utc(now=None):
+    now = now or datetime.now(timezone.utc)
+    th = now + timedelta(hours=7)
+    return datetime(th.year, th.month, th.day, tzinfo=timezone.utc) - timedelta(hours=7)
+
+
+def _hhmm(ts):
+    if not ts:
+        return "-"
+    ts = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+    return (ts + timedelta(hours=7)).strftime("%H:%M")
+
+
+def relay(conn_fn, push, get_setting, kind, ref_id, hn, bed, summary, who, msg):
+    """ส่งคำสั่งเข้ากลุ่ม · push(msg) → dict {"sent": bool, ...} (เหมือน push_nurse_group)
+    สวิตช์ปิด / DB มีปัญหา → push(msg) เดิมทุกตัวอักษร"""
+    if not enabled(get_setting):
+        return push(msg)
+    oid, conn = None, None
+    try:
+        conn = conn_fn()
+        with conn.cursor() as cur:
+            ensure(cur)
+            cur.execute("""INSERT INTO hd_order_acks (kind, ref_id, hn, bed, summary, sent_by)
+                           VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        (kind[:12], ref_id, (hn or "")[:20] or None, (str(bed) if bed not in (None, "") else None),
+                         (summary or "")[:500], (who or "")[:100]))
+            oid = cur.fetchone()[0]
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("order_ack open: %s", type(e).__name__)
+        try:
+            conn and conn.rollback()
+        except Exception:
+            pass
+        oid = None
+    res = push(msg + suffix(oid) if oid else msg) or {"sent": False}
+    if oid and conn is not None:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE hd_order_acks SET relayed = %s WHERE id = %s", (bool(res.get("sent")), oid))
+            conn.commit()
+            res = dict(res, order_code=f"C{oid}")
+        except Exception as e:  # noqa: BLE001
+            logger.info("order_ack relayed flag: %s", type(e).__name__)
+    try:
+        conn and conn.close()
+    except Exception:
+        pass
+    return res
+
+
+def ack(conn, oid, who):
+    """→ ข้อความตอบใน LINE (ไม่มีชื่อ/HN)"""
+    with conn.cursor() as cur:
+        ensure(cur)
+        cur.execute("SELECT bed, summary, ack_by, ack_at FROM hd_order_acks WHERE id = %s", (oid,))
+        r = cur.fetchone()
+        if not r:
+            conn.rollback()
+            return f"❌ ไม่พบคำสั่ง C{oid}"
+        bed, summ, by, at = r
+        if at:
+            conn.rollback()
+            return f"ℹ️ คำสั่ง C{oid} มีผู้รับแล้ว ({by or '-'} {_hhmm(at)} น.)"
+        cur.execute("UPDATE hd_order_acks SET ack_by = %s, ack_at = NOW() WHERE id = %s AND ack_at IS NULL", ((who or "")[:100], oid))
+    conn.commit()
+    s = (summ or "").replace("\n", " ")
+    return f"✅ รับคำสั่ง C{oid} แล้ว" + (f" · เตียง {bed}" if bed else "") + (f"\n📝 {s[:80]}" if s else "")
+
+
+def _auto_close_alert_acks(cur, since):
+    """คำสั่งจากแจ้งเตือนที่พยาบาลกดรับทราบในหน้า HD หลังแพทย์สั่ง → ถือว่ารับแล้ว"""
+    cur.execute("""UPDATE hd_order_acks o SET ack_by = 'รับทราบในระบบ HD', ack_at = a.acknowledged_at
+                   FROM hd_clinical_alerts a
+                   WHERE o.kind = 'alert' AND o.ack_at IS NULL AND a.id = o.ref_id AND o.sent_at >= %s
+                     AND a.acknowledged_at IS NOT NULL AND a.acknowledged_at >= o.sent_at""", (since,))
+    return cur.rowcount or 0
+
+
+def run_reminders(conn, push_group, push_physician=None, now=None):
+    """เรียกทุก 5 นาที → {"closed", "reminded", "escalated"}"""
+    now = now or datetime.now(timezone.utc)
+    since = _thai_day_start_utc(now)
+    out = {"closed": 0, "reminded": 0, "escalated": 0}
+    with conn.cursor() as cur:
+        ensure(cur)
+        try:
+            cur.execute("SAVEPOINT oa_close")
+            out["closed"] = _auto_close_alert_acks(cur, since)
+            cur.execute("RELEASE SAVEPOINT oa_close")
+        except Exception as e:  # noqa: BLE001
+            try:
+                cur.execute("ROLLBACK TO SAVEPOINT oa_close")
+            except Exception:
+                pass
+            logger.info("order_ack auto close: %s", type(e).__name__)
+        cur.execute("""SELECT id, kind, bed, summary, sent_at, reminders FROM hd_order_acks
+                       WHERE relayed AND ack_at IS NULL AND sent_at >= %s AND reminders < %s
+                         AND sent_at <= %s - make_interval(mins => %s * (reminders + 1))
+                       ORDER BY id""", (since, MAX_REMINDERS, now, REMIND_MIN))
+        due = cur.fetchall()
+    conn.commit()
+    for oid, kind, bed, summ, sent_at, n in due:
+        mins = int((now - (sent_at if sent_at.tzinfo else sent_at.replace(tzinfo=timezone.utc))).total_seconds() // 60)
+        s = (summ or "").replace("\n", " ")[:100]
+        txt = (f"⏰ คำสั่งแพทย์ C{oid} ยังไม่มีผู้รับ ({mins} นาที · ส่ง {_hhmm(sent_at)} น.)\n"
+               f"{KIND_TH.get(kind, kind)}" + (f" · เตียง {bed}" if bed else "") + (f"\n📝 {s}" if s else "")
+               + f"\n↩️ ตอบ \"รับคำสั่ง C{oid}\"")
+        try:
+            r = push_group(txt) or {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning("order reminder push: %s", type(e).__name__)
+            r = {}
+        if n + 1 >= MAX_REMINDERS and push_physician is not None:
+            try:
+                push_physician(f"⚠️ คำสั่งแพทย์ C{oid}" + (f" เตียง {bed}" if bed else "")
+                               + f" ยังไม่มีพยาบาลตอบรับ {mins} นาที — โปรดติดต่อพยาบาลโดยตรง\n📝 {s}")
+                out["escalated"] += 1
+            except Exception as e:  # noqa: BLE001
+                logger.warning("order escalate: %s", type(e).__name__)
+        with conn.cursor() as cur:
+            cur.execute("UPDATE hd_order_acks SET reminders = reminders + 1, reminded_at = NOW() WHERE id = %s", (oid,))
+        conn.commit()
+        if r.get("sent"):
+            out["reminded"] += 1
+    return out
+
+
+def ack_web(conn, oid, who):
+    with conn.cursor() as cur:
+        ensure(cur)
+        cur.execute("UPDATE hd_order_acks SET ack_by = %s, ack_at = NOW() WHERE id = %s AND ack_at IS NULL RETURNING id",
+                    ((who or "")[:100], oid))
+        ok = cur.fetchone() is not None
+    conn.commit()
+    return ok
+
+
+def listing(conn, days=1, now=None):
+    """คำสั่งของวันนี้ (หรือย้อน days วัน) → [{code, kind, bed, hn, summary, sent, by, ack_by, ack_at, reminders}]"""
+    now = now or datetime.now(timezone.utc)
+    since = _thai_day_start_utc(now) - timedelta(days=max(0, days - 1))
+    with conn.cursor() as cur:
+        ensure(cur)
+        cur.execute("""SELECT id, kind, bed, hn, summary, sent_at, sent_by, relayed, ack_by, ack_at, reminders
+                       FROM hd_order_acks WHERE sent_at >= %s ORDER BY id DESC LIMIT 100""", (since,))
+        rows = cur.fetchall()
+    conn.rollback()
+    return [{"code": f"C{r[0]}", "id": r[0], "kind": r[1], "kind_th": KIND_TH.get(r[1], r[1]), "bed": r[2], "hn": r[3],
+             "summary": (r[4] or "")[:200], "sent": _hhmm(r[5]), "by": r[6], "relayed": bool(r[7]),
+             "ack_by": r[8], "ack_at": _hhmm(r[9]) if r[9] else None, "reminders": r[10] or 0} for r in rows]
