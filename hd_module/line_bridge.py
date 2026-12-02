@@ -188,8 +188,87 @@ def portal_link(hn):
         return None
 
 
+# ── F (2 ธ.ค. 2569 ระยะ 1 ข้อ 2): รับทราบแจ้งเตือน HD จาก LINE ─────────────────────
+#   ข้อความแจ้งเตือน HD มีรหัส "H<id>" · แพทย์ตอบ "รับทราบ H123" / "ไม่จำเป็น H123" / "แก้ไขแล้ว H123"
+#   → hd_clinical_alerts.acknowledged + acknowledged_at + feedback (ป้อนหน้า 🎯 คุณภาพแจ้งเตือน)
+
+ACK_RE = re.compile(r"^\s*(รับทราบ|ack|ไม่จำเป็น|แก้ไขแล้ว|resolve)\s*[Hh#]\s*(\d{1,9})\s*$", re.I)
+
+
+def parse_hd_ack(text):
+    """'รับทราบ H123' → (123, 'ack'|'not_needed'|'resolve') · ไม่ใช่ = None"""
+    m = ACK_RE.match(text or "")
+    if not m:
+        return None
+    verb = m.group(1).lower()
+    act = "not_needed" if verb == "ไม่จำเป็น" else ("resolve" if verb in ("แก้ไขแล้ว", "resolve") else "ack")
+    return int(m.group(2)), act
+
+
+def hd_alert_ack(alert_id, action="ack", who="", conn=None):
+    """→ {"ok", "text"} ข้อความตอบกลับใน LINE (ไม่มีข้อมูลผู้ป่วยเกินที่ข้อความแจ้งเตือนเดิมมี)"""
+    own = conn is None
+    try:
+        conn = conn or _db()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("hd_alert_ack db: %s", type(e).__name__)
+        return {"ok": False, "text": "❌ ระบบ HD ไม่พร้อม ลองใหม่อีกครั้ง"}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT a.id, a.title, a.alert_type, a.severity::text, a.acknowledged, s.bed_number
+                           FROM hd_clinical_alerts a LEFT JOIN hd_sessions s ON s.id = a.session_id WHERE a.id = %s""",
+                        (int(alert_id),))
+            row = cur.fetchone()
+            if not row:
+                return {"ok": False, "text": f"❌ ไม่พบแจ้งเตือน H{alert_id}"}
+            _id, title, atype, sev, acked, bed = row
+            fb = "not_needed" if action == "not_needed" else ("useful" if action == "resolve" else None)
+            try:
+                cur.execute("SAVEPOINT sp_lack")
+                cur.execute("""UPDATE hd_clinical_alerts SET acknowledged = TRUE, is_acknowledged = TRUE,
+                                      acknowledged_at = COALESCE(acknowledged_at, NOW()),
+                                      feedback = COALESCE(%s, feedback)
+                               WHERE id = %s""", (fb, _id))
+                cur.execute("RELEASE SAVEPOINT sp_lack")
+            except Exception:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_lack")
+                cur.execute("UPDATE hd_clinical_alerts SET acknowledged = TRUE, acknowledged_at = COALESCE(acknowledged_at, NOW()) WHERE id = %s", (_id,))
+            try:
+                from .audit import log_action
+                log_action(user_id=None, action="alert.ack_line", resource_type="clinical_alert", resource_id=_id,
+                           new_values={"action": action, "by": who}, ip_address="line")
+            except Exception:
+                pass
+        conn.commit()
+        head = {"not_needed": "👎 บันทึกแล้ว: ไม่จำเป็น", "resolve": "✅ แก้ไขแล้ว", "ack": "✅ รับทราบแล้ว"}[action]
+        again = " (เคยรับทราบแล้ว)" if acked else ""
+        return {"ok": True, "text": f"{head}{again}\nH{_id} · {title or atype}" + (f" · เตียง {bed}" if bed else "")}
+    except Exception as e:  # noqa: BLE001
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning("hd_alert_ack: %s", e)
+        return {"ok": False, "text": "❌ บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"}
+    finally:
+        if own:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def hd_alert_ack_line(text, who=""):
+    """ทางเข้าเดียวจาก server.py: คืนข้อความตอบ หรือ None ถ้าไม่ใช่คำสั่งนี้"""
+    p = parse_hd_ack(text)
+    if not p:
+        return None
+    return hd_alert_ack(p[0], p[1], who)["text"]
+
+
 def register(app):
     """เรียกจาก register_hd_module — ลงทะเบียน hook ทั้ง 5 ใน app.config (server.py เรียกเมื่อมี)"""
+    app.config["HD_ALERT_ACK_FN"] = hd_alert_ack_line
     app.config["HD_LAB_SYNC_FN"] = lambda doc_id=None: lab_sync_kick(app, doc_id)
     app.config["HD_HB_HISTORY_FN"] = hb_history
     app.config["HD_MED_CHANGE_FN"] = med_change

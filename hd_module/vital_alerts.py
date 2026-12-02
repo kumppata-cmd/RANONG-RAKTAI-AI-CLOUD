@@ -162,7 +162,8 @@ def build_line_message(ctx, alert, base_url):
             f"📊 {alert['message']}\n"
             f"🕒 {_thai_now_str()} น.\n"
             f"━━━━━━━━━━━━\n"
-            f"✍️ สั่งการรักษา / ดูรายละเอียด:\n{base_url}/hd/session/{ctx['session_id']}#alerts")
+            + (f"↩️ ตอบ \"รับทราบ H{alert['id']}\" · \"ไม่จำเป็น H{alert['id']}\"\n" if alert.get("id") else "")
+            + f"✍️ สั่งการรักษา / ดูรายละเอียด:\n{base_url}/hd/session/{ctx['session_id']}#alerts")
 
 
 def notify_physician(push_fn, recipients, ctx, alerts, base_url):

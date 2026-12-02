@@ -251,13 +251,15 @@ def evaluate(conn, session_id: int, trigger: str, cfg: dict, push_fn=None, log_f
             res = score_live(f)
             state = _load_state(cur, session_id)
             do_alert, reason = should_alert(state, res["score"], cfg, now)
+            _alert_id = None
             _save_state(cur, session_id, pid, res, trigger, do_alert)
             if do_alert:
                 title = f"Kidney Twin เสี่ยง IDH สูง — {name} (HN {hn}) เตียง {bed}"
                 msg = f"คะแนน {res['score']} · " + " · ".join(x["text"] for x in res["factors"][:4])
                 try:
                     cur.execute("""INSERT INTO hd_clinical_alerts (session_id, patient_id, alert_type, severity, title, message, acknowledged, auto_generated)
-                                   VALUES (%s, %s, 'idh_risk', 'warning', %s, %s, FALSE, TRUE)""", (session_id, pid, title[:200], msg[:1000]))
+                                   VALUES (%s, %s, 'idh_risk', 'warning', %s, %s, FALSE, TRUE) RETURNING id""", (session_id, pid, title[:200], msg[:1000]))
+                    _alert_id = (cur.fetchone() or [None])[0]
                 except Exception as e:  # noqa: BLE001
                     logger.info("idh twin clinical alert insert: %s", e)
                     conn.rollback()
@@ -266,7 +268,10 @@ def evaluate(conn, session_id: int, trigger: str, cfg: dict, push_fn=None, log_f
             conn.commit()
         if do_alert and cfg.get("channel", "group") == "group" and push_fn:
             try:
-                push_fn(alert_text(bed, name, hn, res, reason))
+                _txt = alert_text(bed, name, hn, res, reason)
+                if _alert_id:   # 2 ธ.ค. 2569: ตอบรับทราบในกลุ่มได้ → HD
+                    _txt += f"\n↩️ ตอบ \"รับทราบ H{_alert_id}\" · \"ไม่จำเป็น H{_alert_id}\""
+                push_fn(_txt)
             except Exception as e:  # noqa: BLE001
                 logger.warning("idh twin push: %s", e)
         if do_alert and log_fn:

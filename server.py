@@ -19502,6 +19502,32 @@ def webhook():
                         reply_message(reply_token, (_wreply or "⚖️ รับทราบน้ำหนักแล้ว")[:4900])
                         continue
 
+                # ── 2 ธ.ค. 2569 (แพทย์อนุมัติระยะ 1 ข้อ 2): รับทราบแจ้งเตือน HD จาก LINE ──
+                # ข้อความแจ้งเตือน HD มีรหัส H<id> · "รับทราบ H123" / "ไม่จำเป็น H123" / "แก้ไขแล้ว H123"
+                # แพทย์/แอดมิน (1:1) หรือในกลุ่มพยาบาล → hd_clinical_alerts · รหัส hex 8 ตัวของระบบเดิมไม่ชน (ต้องขึ้นต้น H)
+                _hd_ack_fn = app.config.get("HD_ALERT_ACK_FN")
+                if _hd_ack_fn is not None:
+                    try:
+                        from hd_module.line_bridge import parse_hd_ack as _pha
+                        _hd_ack = _pha(text)
+                    except Exception:
+                        _hd_ack = None
+                    if _hd_ack is not None:
+                        _src_k = event.get("source", {}) or {}
+                        _gid_k = _src_k.get("groupId") or _src_k.get("roomId") or ""
+                        _is_doc = user_hash in PHYSICIAN_USERS or user_hash in ADMIN_USERS
+                        _in_ng = bool(_gid_k) and _gid_k == _nurse_group_id()
+                        if not (_is_doc or _in_ng):
+                            reply_message(reply_token, "⚠️ รับทราบแจ้งเตือนได้เฉพาะแพทย์/ผู้ดูแลระบบ หรือในกลุ่มพยาบาล")
+                        else:
+                            try:
+                                _who_k = ("แพทย์" if user_hash in PHYSICIAN_USERS else ("แอดมิน" if _is_doc else "กลุ่มพยาบาล")) + f" {str(user_hash)[:6]}"
+                                _ans_k = _hd_ack_fn(text, _who_k) or "❌ ไม่สำเร็จ"
+                            except Exception as _ke:
+                                logger.warning(f"hd alert ack: {type(_ke).__name__}")
+                                _ans_k = "❌ บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"
+                            reply_message(reply_token, _ans_k[:1000])
+                        continue
                 # ── ตรวจน้ำ RO ประจำวัน: "น้ำRO H 0 F 0.1 T 0" ในกลุ่มพยาบาล ──
                 try:
                     from hd_module.water_check import parse_command as _wc_parse

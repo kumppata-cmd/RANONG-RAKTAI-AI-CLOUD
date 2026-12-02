@@ -8599,10 +8599,13 @@ def _uf_idh_alert(cur, session_id, uf):
     msg = (f"{uf['text']} · คะแนนเสี่ยง IDH {risk['score']} (สูง) — พิจารณายืดเวลา/ลดเป้า UF ก่อนเร่งอัตรา "
            f"และวัด BP ทุก 15 นาที (ข้อเสนอจากระบบ แพทย์ตัดสินใจ)")
     cur.execute("""INSERT INTO hd_clinical_alerts (session_id, severity, title, message, acknowledged)
-                   VALUES (%s, 'critical', %s, %s, FALSE)""", (session_id, f"{title_prefix} — {name} (HN {hn}) เตียง {bed}", msg))
+                   VALUES (%s, 'critical', %s, %s, FALSE) RETURNING id""", (session_id, f"{title_prefix} — {name} (HN {hn}) เตียง {bed}", msg))
+    _aid = (cur.fetchone() or [None])[0]
     try:
         from . import ops_status as ops
         line = f"🚨 เตียง {bed} {name} (HN {hn})\n{title_prefix}\n{msg}"
+        if _aid:   # 2 ธ.ค. 2569: ตอบรับทราบในกลุ่มได้ → HD
+            line += f"\n↩️ ตอบ \"รับทราบ H{_aid}\" · \"ไม่จำเป็น H{_aid}\""
         with ops.critical():
             push_nurse_group(line)
     except Exception as e:
