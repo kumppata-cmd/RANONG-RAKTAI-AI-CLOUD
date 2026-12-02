@@ -15624,17 +15624,25 @@ def process_file_async(
                         # ── Phase 2A: OCR Safety Validation ──
                         if ocr_validator is not None:
                             try:
+                                # 3 ธ.ค. 2569 (แพทย์อนุมัติข้อ 4): เดิมส่งทั้ง LabReport เข้าไป แต่ validate_report รับ
+                                # list[dict] → TypeError ทุกใบ (log "OCR validation error: TypeError") ด่านนี้จึงไม่เคยทำงาน
+                                # และอ่านคีย์ "flags" ซึ่งไม่มี (คีย์จริง report_flags / requires_review)
                                 _validation = ocr_validator.validate_report(
-                                    lab_report
+                                    [r.to_dict() for r in lab_report.results],
+                                    specimen_date=lab_report.specimen_date,
                                 )
-                                if _validation.get("flags"):
-                                    lab_report.ocr_flags = _validation[
-                                        "flags"
-                                    ]
+                                if _validation.get("requires_review"):
+                                    lab_report.ocr_flags = list(
+                                        _validation.get("report_flags") or []
+                                    )
+                                    _ocr_note = f"OCR safety: {_validation.get('summary', '')}"[:300]
+                                    if _ocr_note not in lab_report.warnings:
+                                        lab_report.warnings.append(_ocr_note)
                                     logger.info(
                                         f"OCR validation flags: "
                                         f"doc={_doc_id[:8]}, "
-                                        f"flags={len(_validation['flags'])}"
+                                        f"review={(_validation.get('stats') or {}).get('review_needed', 0)}, "
+                                        f"report_flags={len(lab_report.ocr_flags)}"
                                     )
                             except Exception as _ocr_err:
                                 logger.warning(

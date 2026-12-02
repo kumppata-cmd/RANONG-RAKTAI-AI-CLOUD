@@ -59,7 +59,7 @@ def lab_sync_kick(app, doc_id=None, delay=15):
             with app.app_context():
                 from .blueprint import run_lab_sync
                 st = run_lab_sync()
-                logger.info("lab sync (event %s): %s", (doc_id or "")[:8], {k: st.get(k) for k in ("synced", "skipped", "error") if isinstance(st, dict)})
+                logger.info("lab sync (event %s): %s", (doc_id or "")[:8], {k: st.get(k) for k in ("inserted", "skipped", "no_hn", "errors", "error") if isinstance(st, dict) and k in st})   # 3 ธ.ค. 2569: คีย์จริงของ sync_labs (เดิม "synced" = None ตลอด)
         except Exception as e:  # noqa: BLE001
             logger.warning("lab sync kick: %s", e)
         finally:
