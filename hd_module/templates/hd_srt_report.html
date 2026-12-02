@@ -124,7 +124,7 @@ async function loadReport(){
 
     // Show PDF + LINE buttons
     document.getElementById('pdfLink').style.display = '';
-    document.getElementById('pdfLink').href = '/hd/api/v1/quality-report.pdf?month='+month;
+    document.getElementById('pdfLink').href = '/hd/api/v1/quality-report.pdf?month='+month+'&token='+encodeURIComponent(getHdToken()||'');  /* 3 ธ.ค. 2569: เดิมไม่มี token → 401 */
     document.getElementById('btnPush').style.display = '';
   }catch(e){el.innerHTML='❌ '+e.message;}
 }

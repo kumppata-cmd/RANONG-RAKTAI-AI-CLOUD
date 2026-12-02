@@ -1436,7 +1436,7 @@ function renderMedPanel(d){
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'
      + '<button class="med-act" style="background:var(--accent,#1d6fb8);color:#fff" onclick="addMedForm()">➕ เพิ่มยา</button>'
      + '<button class="med-act" onclick="document.getElementById(\'medPhoto\').click()">📸 อ่านยาจากรูป (AI)</button>'
-     + '<button class="med-act" onclick="window.open(\'/hd/api/v1/patients/\'+_medHN+\'/medications/pdf\',\'_blank\')">🖨 ใบรายการยา</button>'
+     + '<button class="med-act" onclick="openMedListPdf()">🖨 ใบรายการยา</button>'
      + '<button class="med-act" onclick="syncMedPhotos()">📥 ดึงรูปยาจาก LINE</button>'
      + '<button class="med-act" onclick="window.open(\'/hd/patient-docs?hn=\'+_medHN,\'_blank\')">📁 แฟ้มเอกสาร</button>'
      + '</div><div id="medFormArea"></div><div id="medMsg" style="font-size:.8rem;margin-top:6px"></div>';
@@ -1592,17 +1592,56 @@ function applyReconcile(sameIds){
       _medDone(d, 'เทียบใบยาสำเร็จ — ยาใหม่ '+(d.new||0)+' · ปรับ '+(d.changed||0)+' · หยุด '+(d.stopped||0));
     }).catch(e=>{ document.getElementById('medMsg').innerHTML='❌ เครือข่ายขัดข้อง'; });
 }
-function syncMedPhotos(){
-  /* ดึงรูปยาหมวด rx/medication ที่ส่งเข้า LINE OA (3 วันล่าสุด ทุก HN) มาอ่านทันที
-     — ปกติระบบทำเองทุก 15 นาทีอยู่แล้ว ปุ่มนี้คือ "เอาเดี๋ยวนี้" */
-  document.getElementById('medMsg').innerHTML = '📥 กำลังดึงรูปยาจาก LINE + ให้ AI อ่าน... (อาจใช้ 10–60 วิ)';
-  hdFetch('/hd/api/v1/medications/sync-photos', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
-    .then(r=>r.json()).then(d=>{
-      if(d.error){ document.getElementById('medMsg').innerHTML = '❌ '+_esc(d.error); return; }
-      const m = 'สแกน '+(d.scanned||0)+' รูป · ได้ร่างยา '+(d.drafted||0)+' รายการ'
-              + ((d.no_hn)?' · ระบุ HN ไม่ได้ '+d.no_hn+' รูป':'');
-      _medDone(d, m);
-    }).catch(e=>{ document.getElementById('medMsg').innerHTML='❌ เครือข่ายขัดข้อง'; });
+/* 3 ธ.ค. 2569 (แพทย์แจ้ง "เปิดดูใบรายการยาไม่ได้"): เดิม window.open ตรงไป API ไม่มี token → 401
+   ใช้ ?token= แบบเดียวกับใบ worksheet/record PDF (auth รองรับอยู่แล้ว) */
+function openMedListPdf(){
+  if(!_medHN) return;
+  window.open('/hd/api/v1/patients/'+encodeURIComponent(_medHN)+'/medications/pdf?token='+encodeURIComponent(getHdToken()||''), '_blank');
+}
+/* 3 ธ.ค. 2569 (แพทย์แจ้ง "ดึงรูปยาจาก LINE ไม่ได้"): เดิมปุ่มเรียกรอบรวมทุก HN 3 วัน (ซ้ำกับรอบอัตโนมัติ 15 นาที)
+   → ได้ "สแกน 0 รูป" แล้วข้อความหายใน 0.4 วิ. ตอนนี้ส่ง HN ที่เปิดอยู่ → อ่านใบยาล่าสุดที่ยังไม่ได้อ่านของคนนี้
+   + แสดงสถานะใบยาจาก LINE ทุกใบ (ดูรูป / อ่านซ้ำได้) ค้างไว้ใต้แผงจนกว่าจะปิด */
+const _MED_ST_COLOR = {new:'#b45309', drafted:'#15803d', sheet_read:'#15803d', no_hn:'#b45309', not_image:'#b45309', fetch_fail:'#c0392b', ai_fail:'#c0392b', bad_file:'#c0392b'};
+function _medPhotoReport(d){
+  let h = '<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--bg);margin-top:4px">';
+  if(d.error) h += '<div style="color:#c0392b">❌ '+_esc(d.error)+'</div>';
+  if(d.read){
+    h += '<div>✅ อ่านใบ '+_esc(d.target)+' แล้ว: AI อ่านได้ '+(d.items_read||0)+' รายการ → <b>ร่างใหม่ '+(d.drafted||0)+' รายการ</b> (รอแพทย์ยืนยันด้านบน)'
+       + ((d.same_active)?' · ตรงกับยาที่ใช้อยู่ '+d.same_active:'') + ((d.dup_skipped)?' · ซ้ำร่างค้าง '+d.dup_skipped:'') + '</div>';
+  } else if(!d.error && d.target){
+    h += '<div style="color:#b45309">⚠️ ใบ '+_esc(d.target)+': '+_esc(d.note||'อ่านไม่สำเร็จ')+' — กด 👁 ดู เพื่อตรวจไฟล์</div>';
+  } else if(!d.error && d.found){
+    h += '<div>ℹ️ ไม่มีใบยาใหม่ที่รออ่าน — ใบยาจาก LINE ของ HN นี้อ่านไปแล้ว (เลือก 🔄 อ่านซ้ำรายใบได้)'+(d.note?' ('+_esc(d.note)+')':'')+'</div>';
+  }
+  if(!d.found && !d.error){
+    h += '<div>ℹ️ ไม่พบใบยา/รูปยาของ HN '+_esc(d.hn)+' ที่ส่งเข้า LINE ใน 120 วันที่ผ่านมา (หมวด "ใบสั่งยา")<br>'
+       + '<span style="color:var(--fg-muted)">ถ้าส่งแล้วแต่ไม่ขึ้น อาจถูกจัดเป็นหมวดอื่น/HN อื่น — ตรวจที่ <a href="/hd/doc-trace?hn='+encodeURIComponent(d.hn||'')+'" target="_blank">🔎 ตามรอยเอกสาร</a> หรือ 📁 แฟ้มเอกสาร</span></div>';
+  }
+  (d.docs||[]).forEach(x=>{
+    h += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px;font-size:.78rem">'
+       + '<span>'+(x.kind==='pdf'?'📄':'🖼')+' '+_esc(x.date)+'</span>'
+       + '<span style="color:'+(_MED_ST_COLOR[x.state]||'inherit')+'">'+_esc(x.state_th)+(x.state==='drafted'||x.state==='sheet_read'?' ('+(x.n_items||0)+' รายการ)':'')+'</span>'
+       + '<button class="med-mini" onclick="window.open(\'/hd/api/v1/documents/'+_esc(x.doc8)+'/image?token=\'+encodeURIComponent(getHdToken()||\'\'),\'_blank\')">👁 ดู</button>'
+       + '<button class="med-mini" onclick="syncMedPhotos(\''+_esc(x.doc8)+'\')">🔄 อ่านซ้ำ</button></div>';
+  });
+  return h + '</div>';
+}
+function syncMedPhotos(docId){
+  if(!_medHN) return;
+  const hn = _medHN;
+  document.getElementById('medMsg').innerHTML = '📥 กำลังดึงใบยาจาก LINE ของ HN '+_esc(hn)+' + ให้ AI อ่าน... (อาจใช้ 10–60 วิ)';
+  const body = {hn: hn}; if(docId) body.doc_id = docId;
+  hdFetch('/hd/api/v1/medications/sync-photos', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(r=>r.json().catch(()=>({error:'HTTP '+r.status}))).then(d=>{
+      const rep = _medPhotoReport(d||{});
+      if(!(d && d.read)){ document.getElementById('medMsg').innerHTML = rep; return; }
+      /* มีร่างใหม่ → โหลดแผงยาใหม่ แล้ววางรายงานกลับ (ไม่หายเอง) */
+      hdFetch('/hd/api/v1/patients/'+hn+'/medications').then(r=>r.json()).then(m=>{
+        if(_medHN !== hn) return;
+        renderMedPanel(m);
+        const el = document.getElementById('medMsg'); if(el) el.innerHTML = rep;
+      }).catch(()=>{ const el = document.getElementById('medMsg'); if(el) el.innerHTML = rep; });
+    }).catch(e=>{ document.getElementById('medMsg').innerHTML='❌ เครือข่ายขัดข้อง หรือ AI ใช้เวลานานเกิน — ลองกดใหม่อีกครั้ง'; });
 }
 function medPhotoPicked(inp){
   const f = inp.files && inp.files[0]; if(!f) return;

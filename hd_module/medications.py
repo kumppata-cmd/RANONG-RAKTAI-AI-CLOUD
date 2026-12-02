@@ -427,6 +427,227 @@ def sync_med_photos(conn, storage, doc_index, push_fn=None, days=3, max_docs=60)
     return stats
 
 
+# ── 3 ธ.ค. 2569: ปุ่ม "📥 ดึงรูปยาจาก LINE" ในแผงยาของผู้ป่วย (แพทย์แจ้ง "ดึงรูปยาจาก LINE ไม่ได้") ──
+# เดิมปุ่มเรียกรอบรวมทุก HN ย้อนหลัง 3 วัน (รอบเดียวกับ scheduler ทุก 15 นาที) → แทบทุกครั้งได้ "สแกน 0 รูป"
+# แล้วข้อความหายใน 0.4 วิ ดูเหมือนปุ่มไม่ทำงาน. ทางใหม่ (เมื่อส่ง hn มา): ดูใบยาของ HN นี้ย้อนหลัง 120 วัน
+# บอกสถานะทุกใบ อ่านใบล่าสุดที่ยังไม่เคยได้ร่าง (หรือใบที่แพทย์เลือก "อ่านซ้ำ") · ไม่ส่ง hn = ทำงานแบบเดิมทุกอย่าง
+HN_SYNC_DAYS = 120
+HN_SYNC_PDF_PAGES = 2
+HN_SYNC_BUDGET_S = 60          # gunicorn timeout 120 วิ — หยุดอ่านหน้าถัดไปเมื่อใช้เวลาเกินนี้
+
+SEEN_STATE = {-1: "no_hn", -2: "not_image", -3: "fetch_fail", -4: "ai_fail", -5: "bad_file"}
+STATE_TH = {
+    "new": "ยังไม่ได้อ่าน",
+    "drafted": "อ่านแล้ว",
+    "sheet_read": "อ่านแล้ว (Med Sheet Reader)",
+    "no_hn": "ตอนส่งยังไม่รู้ HN",
+    "not_image": "เป็น PDF — รอบอัตโนมัติข้าม",
+    "fetch_fail": "ดึงไฟล์ไม่ได้",
+    "ai_fail": "AI อ่านไม่สำเร็จ",
+    "bad_file": "เปิดไฟล์เป็นภาพไม่ได้",
+}
+
+
+def _doc_when(d):
+    return d.get("submitted_at") or d.get("received_at") or d.get("upload_date") or ""
+
+
+def _thai_when(s):
+    """เวลาส่งในดัชนีเอกสารเป็น UTC (มี +00:00 หรือ naive จากเครื่อง Render) → 'YYYY-MM-DD HH:MM' เวลาไทย"""
+    from datetime import datetime, timedelta, timezone
+    s = str(s or "")
+    if "T" not in s:
+        return s[:10]
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone(timedelta(hours=7))).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return s[:16].replace("T", " ")
+
+
+def patient_rx_docs(doc_index, hn, days=HN_SYNC_DAYS):
+    """ใบยา (หมวด rx/medication ที่ไม่ถูกซ่อน) ของ HN นี้ ย้อนหลัง `days` วัน — ใหม่สุดก่อน"""
+    from datetime import timedelta
+    from .lab_sync import _doc_hn, _thai_today
+    hn = str(hn or "").strip().upper()
+    if not hn or doc_index is None:
+        return []
+    try:
+        doc_index._ensure_fresh()
+    except Exception:
+        pass
+    try:
+        docs = list(getattr(doc_index, "_docs", []) or [])
+    except Exception:
+        return []
+    cutoff = (_thai_today() - timedelta(days=days)).isoformat()
+    out = []
+    for d in docs:
+        if d.get("category") not in ("rx", "medication") or d.get("hidden"):
+            continue
+        if not d.get("document_id") or _doc_hn(d) != hn:
+            continue
+        dd = _doc_when(d)[:10]
+        if dd and dd < cutoff:
+            continue
+        out.append(d)
+    out.sort(key=_doc_when, reverse=True)
+    return out
+
+
+def _doc_states(cur, doc_ids):
+    """{doc_id: (state, n_items)} จาก hd_med_doc_seen + hd_med_sheet_reads"""
+    st = {}
+    if not doc_ids:
+        return st
+    cur.execute(MED_SEEN_SQL)
+    cur.execute("SELECT doc_id, n_items FROM hd_med_doc_seen WHERE doc_id = ANY(%s)", (list(doc_ids),))
+    for did, n in cur.fetchall():
+        n = int(n if n is not None else 0)
+        st[did] = ("drafted", n) if n >= 0 else (SEEN_STATE.get(n, "ai_fail"), 0)
+    try:
+        cur.execute("SAVEPOINT rx_hn_reads")
+        cur.execute("SELECT source_doc, COALESCE(n_items, 0) FROM hd_med_sheet_reads WHERE source_doc = ANY(%s)",
+                    (["line:" + i[:8] for i in doc_ids],))
+        by8 = {}
+        for src, n in cur.fetchall():
+            by8[(src or "")[5:]] = by8.get((src or "")[5:], 0) + int(n or 0)
+        cur.execute("RELEASE SAVEPOINT rx_hn_reads")
+    except Exception:
+        cur.execute("ROLLBACK TO SAVEPOINT rx_hn_reads")
+        by8 = {}
+    for did in doc_ids:
+        if did[:8] in by8 and st.get(did, ("", 0))[0] != "drafted":
+            st[did] = ("sheet_read", by8[did[:8]])
+    return st
+
+
+def _photo_pages(path, raw):
+    """ภาพที่จะให้ AI อ่าน: รูป = [raw] · PDF = หน้าแรก ≤2 หน้า (แปลงเป็น JPEG) · อื่น ๆ = []"""
+    low = (path or "").lower()
+    if low.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic")) and raw[:5] != b"%PDF-":
+        return [raw]
+    if low.endswith(".pdf") or raw[:5] == b"%PDF-":
+        try:
+            from .lab_sheet_reader import pdf_pages_to_jpeg
+            return pdf_pages_to_jpeg(raw, max_pages=HN_SYNC_PDF_PAGES) or []
+        except Exception as e:  # noqa: BLE001
+            logger.info("rx hn pdf pages: %s", type(e).__name__)
+            return []
+    return [raw]
+
+
+def sync_med_photos_for_hn(conn, storage, doc_index, hn, doc_id=None, read_fn=None, clock=None):
+    """อ่านใบยาจาก LINE ของผู้ป่วย 1 คน (ปุ่มในแผงยา) → dict สำหรับหน้าเว็บ
+    - doc_id ว่าง: อ่านใบล่าสุดที่ยังไม่เคยได้ร่าง (ใบที่เคยพลาด -1/-3/-4 หรือ PDF ลองใหม่ได้)
+    - doc_id = รหัสใบ (ขึ้นต้น ≥8 ตัว): อ่านใบนั้นซ้ำ (แพทย์เลือก) · ร่างที่ซ้ำร่างค้าง/ซ้ำยาปัจจุบัน → ข้าม
+    ไม่แจ้งกลุ่มพยาบาล (คนกดเห็นผลบนจอแล้ว) · ไม่ลบอะไร"""
+    import time as _time
+    read_fn = read_fn or read_meds_photo
+    clock = clock or _time.monotonic
+    hn = str(hn or "").strip().upper()
+    out = {"hn": hn, "found": 0, "read": 0, "drafted": 0, "dup_skipped": 0, "same_active": 0, "docs": [], "target": None}
+    if storage is None or doc_index is None:
+        out["error"] = "ระบบเอกสาร LINE ยังไม่พร้อม (ลองใหม่อีกครั้ง)"
+        return out
+    docs = patient_rx_docs(doc_index, hn)
+    out["found"] = len(docs)
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM hd_patient_mapping WHERE UPPER(TRIM(hn)) = %s ORDER BY id LIMIT 1", (hn,))
+        r = cur.fetchone()
+        if not r:
+            out["error"] = f"ไม่พบ HN {hn} ในระบบ HD"
+            return out
+        pid = r[0]
+        states = _doc_states(cur, [d["document_id"] for d in docs])
+        target = None
+        want = (doc_id or "").strip()
+        if want:
+            target = next((d for d in docs if d["document_id"].startswith(want) and len(want) >= 8), None)
+            if target is None:
+                out["error"] = "ไม่พบใบยานี้ในแฟ้มของผู้ป่วย"
+        else:
+            # bad_file (เปิดเป็นภาพไม่ได้) ไม่วนลองเองทุกครั้งที่กด — อ่านซ้ำได้ด้วยปุ่ม 🔄 ของใบนั้น
+            target = next((d for d in docs if states.get(d["document_id"], ("new", 0))[0] not in ("drafted", "sheet_read", "bad_file")), None)
+        if target is not None:
+            did = target["document_id"]
+            path = target.get("gcs_object_path") or ""
+            out["target"] = did[:8]
+            try:
+                raw = storage.get(path) if path else None
+            except Exception:
+                raw = None
+            pages = _photo_pages(path, raw) if raw else []
+            if not raw:
+                out["note"] = "ดึงไฟล์จากที่เก็บไม่ได้"
+                n_mark = -3
+            elif not pages:
+                out["note"] = "เปิดไฟล์นี้เป็นภาพไม่ได้"
+                n_mark = -5
+            else:
+                conn.commit()          # อย่าถือ transaction ค้างระหว่างรอ AI
+                t0 = clock()
+                items, err, n_pages = [], None, 0
+                for img in pages:
+                    if n_pages and clock() - t0 > HN_SYNC_BUDGET_S:
+                        break
+                    its, e = read_fn(img)
+                    n_pages += 1
+                    if its is None:
+                        err = e
+                        break
+                    items.extend(its)
+                out["pages"] = n_pages
+                if err and not items:
+                    out["error"] = ("AI ไม่พร้อม (คีย์/เครดิต) — ลองใหม่ภายหลัง" if err in ("no_api_key", "no_credit")
+                                    else f"AI อ่านไม่สำเร็จ ({err}) — ลองกดใหม่อีกครั้ง")
+                    n_mark = None if (err in ("no_api_key", "no_credit") or str(err).startswith(("net:", "api:"))) else -4
+                else:
+                    out["read"] = 1
+                    for it in items:
+                        if find_pending_duplicate(cur, pid, it["drug"], it["dose"], it["frequency"]):
+                            out["dup_skipped"] += 1
+                            continue
+                        if find_active_same(cur, pid, it["drug"], it["dose"], it["frequency"]):
+                            out["same_active"] += 1
+                            continue
+                        warns = med_warnings(cur, pid, it["drug"])
+                        cur.execute("""
+                            INSERT INTO hd_medication_orders
+                                (patient_id, drug_name, dose, route, frequency, drug_category,
+                                 is_active, verify_status, source, notes, updated_at, source_doc)
+                            VALUES (%s,%s,%s,%s,%s,'other',FALSE,%s,'line_photo',%s,NOW(),%s)
+                        """, (pid, it["drug"], it["dose"], it["route"], it["frequency"],
+                              ST_AI, ("; ".join(warns))[:300] or None, did))
+                        out["drafted"] += 1
+                    out["items_read"] = len(items)
+                    n_mark = len(items)
+            if n_mark is not None:
+                cur.execute(MED_SEEN_SQL)
+                # อ่านสำเร็จ → บันทึกผลจริงทับรหัสพลาดเดิม (-1/-3/-4) · อ่านซ้ำใบที่เคยได้ร่าง → ไม่ทับจำนวนเดิมด้วยค่าติดลบ
+                cur.execute("""INSERT INTO hd_med_doc_seen (doc_id, hn, n_items) VALUES (%s,%s,%s)
+                               ON CONFLICT (doc_id) DO UPDATE SET hn = EXCLUDED.hn,
+                                   n_items = CASE WHEN EXCLUDED.n_items >= 0 THEN EXCLUDED.n_items
+                                                  WHEN hd_med_doc_seen.n_items >= 0 THEN hd_med_doc_seen.n_items
+                                                  ELSE EXCLUDED.n_items END""", (did, hn, n_mark))
+            conn.commit()
+            states = _doc_states(cur, [d["document_id"] for d in docs])
+    for d in docs[:8]:
+        did = d["document_id"]
+        stt, n = states.get(did, ("new", 0))
+        path = (d.get("gcs_object_path") or "").lower()
+        out["docs"].append({"doc8": did[:8], "date": _thai_when(_doc_when(d)),
+                            "kind": "pdf" if path.endswith(".pdf") else "img",
+                            "state": stt, "state_th": STATE_TH.get(stt, stt), "n_items": n})
+    try:
+        conn.commit()
+    except Exception:
+        pass
+    return out
+
+
 def meds_list_command(cur, body):
     """คำสั่งกลุ่มพยาบาล: 'ยา <HN>' — รายการยาปัจจุบันแบบย่อ. คืนข้อความตอบเสมอ."""
     m = re.search(r"(\d{3,9})", body or "")

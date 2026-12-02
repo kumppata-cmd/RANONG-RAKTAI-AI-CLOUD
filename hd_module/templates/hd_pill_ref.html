@@ -63,7 +63,7 @@ async function prLoad(){
     const ref = refs[s], exp = (d.expected||{})[s]||[];
     return '<div class="pr-card"><div style="font-weight:700">มื้อ'+SLOTS[s]+'</div>'
       + '<div class="pr-exp">'+(exp.length? exp.map(e=>'• '+esc(e.drug)+(e.dose?' '+esc(e.dose):'')+(e.tabs && !/เม็ด|tab/i.test(e.dose||'') ? ' — '+e.tabs+' เม็ด' : '')).join('<br>') : 'ไม่มียามื้อนี้ในรายการยาปัจจุบัน')+'</div>'
-      + (ref ? '<img src="/hd/api/v1/patients/hn/'+HN+'/pill-refs/'+ref.id+'/image" alt="" style="cursor:zoom-in" onclick="prZoom(this.src)"><div class="pr-exp">ถ่ายโดย '+esc(ref.created_by||'')+' · '+esc((ref.created_at||'').slice(0,16).replace('T',' '))+'</div>' : '<div class="pr-exp" style="color:#b45309">ยังไม่มีรูปอ้างอิง</div>')
+      + (ref ? '<img src="/hd/api/v1/patients/hn/'+HN+'/pill-refs/'+ref.id+'/image?token='+encodeURIComponent(getHdToken()||'')+'" alt="" style="cursor:zoom-in" onclick="prZoom(this.src)"><div class="pr-exp">ถ่ายโดย '+esc(ref.created_by||'')+' · '+esc((ref.created_at||'').slice(0,16).replace('T',' '))+'</div>' : '<div class="pr-exp" style="color:#b45309">ยังไม่มีรูปอ้างอิง</div>')
       + '<div style="display:flex;gap:6px;margin-top:8px"><button class="pr-btn" style="margin:0" onclick="prShoot(\''+s+'\')">📸 '+(ref?'ถ่ายใหม่':'ถ่ายรูป')+'</button>'
       + '<button class="pr-btn" style="margin:0;background:#fff;color:#0f766e;border:2px solid #0f766e" onclick="prPick(\''+s+'\')">🖼 อัปโหลด</button></div>'
       + (ref ? '<button class="pr-btn" style="background:#fff;color:#b91c1c;border:1px solid #b91c1c" onclick="prDelete(\''+s+'\','+ref.id+')">🗑 ลบรูปนี้</button>' : '')

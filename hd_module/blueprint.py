@@ -4839,6 +4839,36 @@ def medications_sync_selftest():
 @require_role("physician", "nurse", "admin")
 def medications_sync_photos_now():
     """ปุ่ม 'ดึงรูปยาจาก LINE ตอนนี้' — รัน sync ทันทีไม่ต้องรอรอบ 15 นาที."""
+    # 3 ธ.ค. 2569: ส่ง {"hn": ...} มาจากแผงยา → อ่านใบยาจาก LINE ของผู้ป่วยคนนี้ (ย้อนหลัง 120 วัน) + สถานะทุกใบ
+    # ไม่ส่ง hn = รอบรวมทุก HN แบบเดิมทุกอย่าง
+    data = request.get_json(silent=True) or {}
+    hn = str(data.get("hn") or "").strip()
+    if hn:
+        import os
+        import psycopg2
+        from flask import current_app
+        from .medications import sync_med_photos_for_hn
+        db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+        if not db_url:
+            return jsonify({"error": "no database"}), 500
+        try:
+            conn = psycopg2.connect(db_url, connect_timeout=5)
+            try:
+                st = sync_med_photos_for_hn(conn, current_app.config.get("STORAGE_OBJ"), current_app.config.get("DOC_INDEX"),
+                                            hn, doc_id=str(data.get("doc_id") or "").strip() or None)
+            finally:
+                conn.close()
+            if st.get("read"):
+                try:
+                    log_action(g.get("hd_user_id"), "med.line_photo_hn", resource_type="patient", resource_id=hn,
+                               new_values={"hn": hn, "doc": st.get("target"), "drafted": st.get("drafted"),
+                                           "dup": st.get("dup_skipped"), "same_active": st.get("same_active")})
+                except Exception:
+                    pass
+            return jsonify(st)
+        except Exception as e:
+            logger.error("med sync hn: %s", e)
+            return jsonify({"error": f"ดึงรูปยาไม่สำเร็จ: {type(e).__name__}"}), 500
     try:
         st = run_med_photo_sync()
         return jsonify(st)

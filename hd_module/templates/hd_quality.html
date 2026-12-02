@@ -69,7 +69,7 @@
 /* ⚫ ผลลัพธ์ผู้ป่วยรายปี */
 async function loadOutcomes(){
   const y = document.getElementById('ocYear').value; if(!y) return;
-  document.getElementById('ocCsv').href = '/hd/api/v1/patients/outcomes/yearly?year='+y+'&format=csv';
+  document.getElementById('ocCsv').href = '/hd/api/v1/patients/outcomes/yearly?year='+y+'&format=csv&token='+encodeURIComponent(getHdToken()||'');  /* 3 ธ.ค. 2569: เดิมไม่มี token → 401 */
   try{
     const r = await hdFetch('/hd/api/v1/patients/outcomes/yearly?year='+y); const d = await r.json();
     const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
