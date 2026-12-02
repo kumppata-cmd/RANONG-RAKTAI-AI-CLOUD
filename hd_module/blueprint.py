@@ -6380,6 +6380,8 @@ def create_session():
             # → เปิดดูย้อนหลังแล้วว่าง). แต่ละส่วนอยู่ใน SAVEPOINT — ล้มแล้วไม่กระทบการเริ่มรอบ
             if not is_schedule:
                 _save_pre_hd(cur, session_id, data)
+            if session_id and pre_w not in (None, "", 0) and data.get("pre_weight_confirmed"):
+                _mark_pre_weight_confirmed(cur, session_id)
 
             # Update VA + VA Location on patient record if provided
             # ⚠️ MUST use SAVEPOINT: if va_location column doesn't exist, a bare
@@ -6598,6 +6600,26 @@ def get_session(session_id):
                     }
                 except Exception as _pe:
                     logger.warning("session plan extra: %s", _pe)
+                # ⚖️ 2 ธ.ค. 2569: ใคร/เมื่อไรยืนยันน้ำหนักคลินิก + น้ำหนักบ้านวันนั้น (ค่าอ้างอิงเท่านั้น)
+                try:
+                    cur.execute("SAVEPOINT sp_pwg")
+                    cur.execute("SELECT pre_weight_confirmed_by, pre_weight_confirmed_at FROM hd_sessions WHERE id = %s", (session_id,))
+                    _pc = cur.fetchone()
+                    cur.execute("RELEASE SAVEPOINT sp_pwg")
+                    if _pc and _pc[1]:
+                        _plan_extra["pre_weight_confirmed_by"] = _pc[0]
+                        _plan_extra["pre_weight_confirmed_at"] = _pc[1].isoformat() + "Z"
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_pwg")
+                try:
+                    from . import home_weight as _hw
+                    _hwt = _hw.today_for(cur, [row[11]], row[2]).get(str(row[11])) if row[2] else None
+                    if _hwt:
+                        _plan_extra["home_weight_today"] = _hwt
+                        _plan_extra["home_assess"] = _hw.assess(_hwt["weight"], row[15], _hw.scale_offset(cur, row[11]),
+                                                                _plan_extra.get("duration_hours"), _home_weight_cfg())
+                except Exception as _hwe:  # noqa: BLE001
+                    logger.debug("session home weight: %s", _hwe)
         conn.close()
         if not row:
             return jsonify({"session_id": session_id, "status": "not_found"}), 404
@@ -7923,6 +7945,18 @@ def update_pre_hd(session_id):
             if updates:
                 params.append(session_id)
                 cur.execute(f"UPDATE hd_sessions SET {', '.join(updates)} WHERE id = %s", params)
+            if data.get("pre_weight") is not None and data.get("pre_weight_confirmed"):
+                _mark_pre_weight_confirmed(cur, session_id)
+            elif (data.get("pre_weight") is not None and old_vals.get("pre_weight") is not None
+                  and _vital_float(data.get("pre_weight"), 20, 250) != old_vals.get("pre_weight")):
+                # ค่าเปลี่ยนโดยไม่ได้กดยืนยัน → ล้างการยืนยันเดิม (ค่าที่ยืนยันไว้ไม่ใช่ค่านี้แล้ว)
+                cur.execute("SAVEPOINT sp_pwc0")
+                try:
+                    cur.execute("""UPDATE hd_sessions SET pre_weight_confirmed_by = NULL, pre_weight_confirmed_at = NULL
+                                   WHERE id = %s""", (session_id,))
+                    cur.execute("RELEASE SAVEPOINT sp_pwc0")
+                except Exception:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_pwc0")
             # Dry weight อยู่ที่ทะเบียนผู้ป่วย (เหมือนตอนเริ่มฟอก)
             if data.get("dry_weight") is not None:
                 dw = _vital_float(data.get("dry_weight"), 20, 250)
@@ -8489,6 +8523,37 @@ def _notes_with_plan_hours(notes, hours):
     if PLAN_HOURS_RE.search(cur):
         return PLAN_HOURS_RE.sub(tag, cur, count=1)
     return (cur + "\n" + tag).strip() if cur else tag
+
+
+def _home_weight_cfg():
+    """⚖️ เกณฑ์ป้ายน้ำหนักบ้าน (2 ธ.ค. 2569) — % ของ DW จาก ⚙️ (ค่าเริ่ม 3/5) + เพดาน UFR จาก ⚙️ เดิม"""
+    from .home_weight import WARN_PCT, ALERT_PCT, UFR_MAX
+    cfg = {"warn_pct": WARN_PCT, "alert_pct": ALERT_PCT, "ufr_max": UFR_MAX}
+    for k, key in (("warn_pct", "home_weight_warn_pct"), ("alert_pct", "home_weight_alert_pct")):
+        try:
+            v = float(get_setting_value(key, "") or 0)
+            if 0.5 <= v <= 20:
+                cfg[k] = v
+        except (TypeError, ValueError):
+            pass
+    try:
+        cfg["ufr_max"] = float(_dw_limits().get("uf_rate_max", UFR_MAX) or UFR_MAX)
+    except Exception:
+        pass
+    return cfg
+
+
+def _mark_pre_weight_confirmed(cur, session_id):
+    """⚖️ น้ำหนักก่อนฟอกที่พยาบาลกด "✔ ยืนยันน้ำหนักคลินิก" → ใคร/เมื่อไร (ไม่มีคอลัมน์ = ข้าม)"""
+    cur.execute("SAVEPOINT sp_pwc")
+    try:
+        cur.execute("""UPDATE hd_sessions SET pre_weight_confirmed_by = %s, pre_weight_confirmed_at = NOW()
+                       WHERE id = %s AND pre_weight IS NOT NULL""",
+                    ((g.get("hd_username") or str(g.get("hd_user_id") or ""))[:80], session_id))
+        cur.execute("RELEASE SAVEPOINT sp_pwc")
+    except Exception as e:  # noqa: BLE001
+        cur.execute("ROLLBACK TO SAVEPOINT sp_pwc")
+        logger.debug("pre weight confirm: %s", e)
 
 
 def _uf_watch_limits():
@@ -10839,13 +10904,20 @@ def get_patient_last_clinical(hn):
                 cur.execute("ROLLBACK TO SAVEPOINT sp_lc_machine")
                 logger.debug("last-clinical machine: %s", e)
 
-            # 💧 29 พ.ย. 2569 (ปรับปรุง, สวิตช์ uf_rate_guard): น้ำหนักที่ผู้ป่วยส่งเองวันนี้ → เติมช่องน้ำหนักก่อนฟอก
+            # ⚖️ 2 ธ.ค. 2569 (แพทย์สั่ง): น้ำหนักบ้าน = ค่าอ้างอิง/เตือนล่วงหน้าเท่านั้น — ไม่เติมช่องน้ำหนักก่อนฟอกแล้ว
+            #    UF คำนวณจากน้ำหนักที่ชั่งที่คลินิกและพยาบาลกดยืนยันเท่านั้น
             try:
-                if get_setting_value("uf_rate_guard", "off") == "on":
-                    from .uf_guard import home_weight_today
-                    hw = home_weight_today(cur, hn, _thai_today())
-                    if hw:
-                        result["home_weight_today"] = hw
+                from . import home_weight as _hw
+                hw = _hw.today_for(cur, [hn], _thai_today()).get(str(hn))
+                if hw:
+                    result["home_weight_today"] = hw
+                    off = _hw.scale_offset(cur, hn)
+                    dwv = result.get("dry_weight")
+                    if dwv is None:
+                        cur.execute("SELECT dry_weight FROM hd_patient_mapping WHERE hn = %s", (hn,))
+                        _r = cur.fetchone()
+                        dwv = float(_r[0]) if _r and _r[0] is not None else None
+                    result["home_assess"] = _hw.assess(hw["weight"], dwv, off, None, _home_weight_cfg())
             except Exception as e:  # noqa: BLE001
                 logger.debug("last-clinical home weight: %s", e)
 
@@ -11206,6 +11278,41 @@ def _bed_dashboard_impl():
                         except Exception:
                             pass
 
+                # ⚖️ 2 ธ.ค. 2569: น้ำหนักบ้านวันนี้บนการ์ดเตียง (ค่าเตือนล่วงหน้า · คู่กับน้ำหนักคลินิกที่ยืนยัน)
+                try:
+                    from . import home_weight as _hw
+                    _bhn = [b.get("patient_hn") for b in beds if b.get("patient_hn") and b.get("session_id")]
+                    _hws = _hw.today_for(cur, _bhn, _thai_today()) if _bhn else {}
+                    if _hws:
+                        cur.execute("SELECT hn, dry_weight FROM hd_patient_mapping WHERE hn = ANY(%s::text[])", (list(_hws.keys()),))
+                        _dws = {str(r[0]): r[1] for r in cur.fetchall()}
+                        _cfg = _home_weight_cfg()
+                        for b in beds:
+                            _h = _hws.get(str(b.get("patient_hn") or ""))
+                            if _h and b.get("session_id"):
+                                b["home"] = _hw.assess(_h["weight"], _dws.get(str(b["patient_hn"])),
+                                                       _hw.scale_offset(cur, b["patient_hn"]), None, _cfg)
+                                b["home"]["via"] = _h["via"]
+                    if _bhn:
+                        _hw._sp(cur, "SAVEPOINT sp_bed_ci")
+                        try:
+                            cur.execute("""SELECT hn, symptoms, flagged, meds_taken, weight_home FROM hd_prehd_checkins
+                                           WHERE checkin_date = %s AND hn = ANY(%s::text[])""", (_thai_today(), _bhn))
+                            _bci = {str(r[0]): {"symptoms": r[1], "flagged": bool(r[2]), "meds": r[3],
+                                                "weight_home": float(r[4]) if r[4] is not None else None} for r in cur.fetchall()}
+                            _hw._sp(cur, "RELEASE SAVEPOINT sp_bed_ci")
+                            for b in beds:
+                                if b.get("session_id") and str(b.get("patient_hn") or "") in _bci:
+                                    b["checkin"] = _bci[str(b["patient_hn"])]
+                        except Exception:
+                            _hw._sp(cur, "ROLLBACK TO SAVEPOINT sp_bed_ci")
+                except Exception as _hw_e:  # noqa: BLE001
+                    logger.warning("bed home weight: %s", _hw_e)
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+
                 # ว้าว #1: IDH risk score for active sessions (advisory only)
                 try:
                     from .idh_predictor import features_for, score as idh_score
@@ -11405,15 +11512,30 @@ def _bed_dashboard_impl():
                         logger.warning("noshow badge query: %s", _ns_e)
                     # 🌅 Pre-HD Check-in ของวันนี้ (additive — ล้มได้ไม่กระทบ)
                     try:
-                        cur.execute("""SELECT hn, weight_home, symptoms, flagged
+                        cur.execute("""SELECT hn, weight_home, symptoms, flagged, meds_taken
                                        FROM hd_prehd_checkins WHERE checkin_date = %s""", (_thai_today(),))
                         _ci = {r[0]: {"weight_home": float(r[1]) if r[1] is not None else None,
-                                      "symptoms": r[2], "flagged": bool(r[3])} for r in cur.fetchall()}
+                                      "symptoms": r[2], "flagged": bool(r[3]), "meds": r[4]} for r in cur.fetchall()}
                         for tp in today_patients:
                             if tp["hn"] in _ci:
                                 tp["checkin"] = _ci[tp["hn"]]
                     except Exception as _ci_e:
                         logger.warning("checkin badge query: %s", _ci_e)
+                    # ⚖️ 2 ธ.ค. 2569: น้ำหนักบ้านวันนี้ → ป้ายเตือนล่วงหน้า (ไม่ใช่ค่าที่ใช้คำนวณ UF)
+                    try:
+                        from . import home_weight as _hw
+                        _hws = _hw.today_for(cur, [tp["hn"] for tp in today_patients], _thai_today())
+                        if _hws:
+                            cur.execute("SELECT hn, dry_weight FROM hd_patient_mapping WHERE hn = ANY(%s::text[])", (list(_hws.keys()),))
+                            _dws = {str(r[0]): r[1] for r in cur.fetchall()}
+                            _cfg = _home_weight_cfg()
+                            for tp in today_patients:
+                                _h = _hws.get(str(tp["hn"]))
+                                if _h:
+                                    tp["home"] = _hw.assess(_h["weight"], _dws.get(str(tp["hn"])), _hw.scale_offset(cur, tp["hn"]), None, _cfg)
+                                    tp["home"]["via"] = _h["via"]
+                    except Exception as _hw_e:  # noqa: BLE001
+                        logger.warning("home weight badge: %s", _hw_e)
                     # 💊 แผนที่ยาต่อ HN (additive — ล้มได้ไม่กระทบ): ใช้กับแท็บ "ยา" บนแดชบอร์ด
                     try:
                         cur.execute("""

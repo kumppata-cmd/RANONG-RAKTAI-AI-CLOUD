@@ -331,7 +331,10 @@ def _run_hd_migrations():
             fixes.append("ALTER TABLE hd_vital_signs ADD COLUMN IF NOT EXISTS source VARCHAR(24)")
             fixes.append("ALTER TABLE hd_uf_records ADD COLUMN IF NOT EXISTS source VARCHAR(24)")
             fixes.append("ALTER TABLE hd_ocr_samples ADD COLUMN IF NOT EXISTS filled BOOLEAN")
-            fixes.append("ALTER TABLE hd_clinical_alerts ADD COLUMN IF NOT EXISTS feedback VARCHAR(12)")   # ช 1 ธ.ค.: ทีมกด มีประโยชน์/ไม่จำเป็น   # ฉ 1 ธ.ค.: AI ใส่ช่องเอง vs แค่แนะนำ
+            fixes.append("ALTER TABLE hd_clinical_alerts ADD COLUMN IF NOT EXISTS feedback VARCHAR(12)")
+            # ⚖️ 2 ธ.ค. 2569: น้ำหนักก่อนฟอกที่ใช้คำนวณ UF ต้องเป็นค่าคลินิกที่พยาบาลยืนยัน
+            fixes.append("ALTER TABLE hd_sessions ADD COLUMN IF NOT EXISTS pre_weight_confirmed_by VARCHAR(80)")
+            fixes.append("ALTER TABLE hd_sessions ADD COLUMN IF NOT EXISTS pre_weight_confirmed_at TIMESTAMP")   # ช 1 ธ.ค.: ทีมกด มีประโยชน์/ไม่จำเป็น   # ฉ 1 ธ.ค.: AI ใส่ช่องเอง vs แค่แนะนำ
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_intra_submissions (
                     id SERIAL PRIMARY KEY,

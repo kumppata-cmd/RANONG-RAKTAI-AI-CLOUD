@@ -65,6 +65,7 @@
 <div id="historyBanner" class="card" style="display:none;margin-bottom:12px;border-left:4px solid var(--success);"></div>
 
 <!-- Tabs -->
+<style>@media (max-width: 640px){ .tabs[data-tab-group="session"]{ flex-wrap: wrap; overflow-x: visible; } .tabs[data-tab-group="session"] .tab{ padding: 10px 12px; font-size: .88rem; } }</style>
 <div class="tabs" data-tab-group="session">
   <button class="tab active" data-tab="pre" onclick="switchTab('session','pre')">📋 Pre-HD</button>
   <button class="tab" data-tab="intra" onclick="switchTab('session','intra')">💉 Intra-HD</button>
@@ -133,7 +134,13 @@
     <div class="grid-3">
       <div class="vital-input">
         <label>น้ำหนักก่อนฟอก (kg)</label>
-        <input type="number" class="form-control" id="preWeight" inputmode="decimal" step="0.1" placeholder="-" oninput="calcIDWG()">
+        <input type="number" class="form-control" id="preWeight" inputmode="decimal" step="0.1" placeholder="ชั่งที่คลินิก" oninput="pwOnInput()">
+        <!-- ⚖️ 2 ธ.ค. 2569: UF คำนวณจากน้ำหนักคลินิกที่พยาบาลยืนยันเท่านั้น · น้ำหนักบ้าน = ค่าอ้างอิง -->
+        <div id="pwConfirmBox" style="margin-top:6px;display:none">
+          <button type="button" class="btn btn-success" id="pwConfirmBtn" onclick="confirmPreWeight()" style="font-size:.85rem;padding:6px 10px">✔ ยืนยันน้ำหนักคลินิก</button>
+        </div>
+        <div id="pwConfirmStatus" style="margin-top:4px;font-size:.78rem"></div>
+        <div id="homeWeightRef" style="margin-top:4px;font-size:.78rem;color:#9a3412;display:none"></div>
       </div>
       <div class="vital-input">
         <label>Dry Weight (kg)</label>
@@ -1090,19 +1097,8 @@ function fillLastClinical(hn){
         document.getElementById('prevPostWeight').value = d.prev_post_weight;
         autoFilled = true;
       }
-      /* 💧 29 พ.ย. 2569 (uf_rate_guard): น้ำหนักที่ผู้ป่วยส่งเองวันนี้ → เติมช่องน้ำหนักก่อนฟอกถ้ายังว่าง → UF Planner คำนวณทันที */
-      if(d.home_weight_today && d.home_weight_today.weight){
-        const pw = document.getElementById('preWeight');
-        if(pw && !pw.value){
-          pw.value = d.home_weight_today.weight;
-          pw.style.background = '#fff7ed';
-          let hw = document.getElementById('homeWeightHint');
-          if(!hw){ hw = document.createElement('div'); hw.id='homeWeightHint'; hw.style.cssText='margin-top:4px;font-size:.8rem;color:#9a3412;'; pw.parentElement && pw.parentElement.appendChild(hw); }
-          hw.textContent = '⚖️ น้ำหนักที่ผู้ป่วยส่งทาง '+(d.home_weight_today.via==='checkin'?'เช็คอินเช้า':'LINE')+' วันนี้ '+d.home_weight_today.weight+' กก. — ชั่งที่คลินิกแล้วแก้ได้';
-          try{ calcIDWG(); }catch(e){}
-          autoFilled = true;
-        }
-      }
+      /* ⚖️ 2 ธ.ค. 2569 (แพทย์สั่ง): น้ำหนักบ้าน = ค่าอ้างอิงใต้ช่อง ไม่เติมช่องน้ำหนักก่อนฟอกแล้ว (UF ใช้น้ำหนักคลินิกที่ยืนยันเท่านั้น) */
+      if(d.home_weight_today && d.home_weight_today.weight){ try{ pwShowHomeRef(d.home_weight_today, d.home_assess); }catch(e){} }
       /* เครื่องฟอก (Machine) ที่ผูกเตียง */
       if(d.machine){
         const ml = (d.machine.brand||'')+' '+(d.machine.model||'');
@@ -1122,6 +1118,64 @@ function fillLastClinical(hn){
 
 function toggleCheck(el){ el.closest('.symptom-check').classList.toggle('checked', el.checked); }
 
+/* ── ⚖️ น้ำหนักคลินิก (ยืนยันโดยพยาบาล) vs น้ำหนักบ้าน (ค่าอ้างอิง) — 2 ธ.ค. 2569 ── */
+var _pwConf = {val: null, by: '', at: '', legacy: false};
+window._homeAssess = null;
+function pwCur(){ const v = parseFloat((document.getElementById('preWeight')||{}).value); return isFinite(v) && v > 0 ? Math.round(v*10)/10 : null; }
+function pwConfirmed(){ const c = pwCur(); return c != null && _pwConf.val != null && Math.abs(c - _pwConf.val) < 0.05; }
+function pwRender(){
+  const c = pwCur(), box = document.getElementById('pwConfirmBox'), st = document.getElementById('pwConfirmStatus');
+  if(!box || !st) return;
+  const ro = !!(document.getElementById('preWeight')||{}).readOnly || !!(document.getElementById('preWeight')||{}).disabled;
+  if(c == null){ box.style.display = 'none'; st.innerHTML = ''; return; }
+  if(pwConfirmed()){
+    box.style.display = 'none';
+    const t = _pwConf.at ? new Date(_pwConf.at).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}) : '';
+    st.innerHTML = '<span style="color:var(--success);font-weight:700">✔ น้ำหนักคลินิกยืนยันแล้ว</span>' +
+      (_pwConf.legacy ? ' <span style="color:var(--fg-muted)">(บันทึกไว้ก่อนมีขั้นยืนยัน)</span>'
+                      : (_pwConf.by || t ? ' <span style="color:var(--fg-muted)">' + [_pwConf.by, t].filter(Boolean).join(' · ') + '</span>' : ''));
+  } else {
+    box.style.display = ro ? 'none' : 'block';
+    st.innerHTML = ro ? '' : '<span style="color:#b45309">ชั่งที่คลินิกแล้วกดยืนยัน — UF จะคำนวณจากค่านี้เท่านั้น</span>';
+  }
+  pwRenderCompare();
+}
+function pwRenderCompare(){
+  const a = window._homeAssess, el = document.getElementById('homeWeightRef'); if(!el || !a) return;
+  let h = el.dataset.base || '';
+  const c = pwCur();
+  if(c != null && pwConfirmed() && a.home){
+    const d = Math.round((c - a.home)*10)/10;
+    h += '<br>🏥 คลินิก ' + c + ' / 🏠 บ้าน ' + a.home + ' (ต่าง ' + (d >= 0 ? '+' : '') + d + ' กก.)';
+  }
+  el.innerHTML = h;
+}
+function pwShowHomeRef(hw, a){
+  window._homeAssess = a || {home: hw.weight};
+  const el = document.getElementById('homeWeightRef'); if(!el) return;
+  const via = hw.via === 'checkin' ? 'เช็คอินเช้า' : 'LINE';
+  let base = '🏠 น้ำหนักบ้านวันนี้ ' + hw.weight + ' กก. (ทาง' + via + ') — <b>ค่าอ้างอิง ไม่ใช้คำนวณ UF</b>';
+  if(a && a.gain_kg != null){
+    base += '<br>ขึ้นจาก DW ประมาณ ' + (a.gain_kg >= 0 ? '+' : '') + a.gain_kg + ' กก. (' + a.gain_pct + '%)' +
+            (a.offset ? ' · ปรับตามเครื่องชั่งบ้าน ' + (a.offset > 0 ? '+' : '') + a.offset + ' กก. (' + a.offset_n + ' ครั้ง)' : '');
+  }
+  el.dataset.base = base; el.style.display = 'block';
+  pwRenderCompare();
+}
+function pwOnInput(){ pwRender(); calcIDWG(); }
+function confirmPreWeight(){
+  const c = pwCur();
+  if(c == null || c < 20 || c > 250){ showToast('น้ำหนักต้องอยู่ระหว่าง 20–250 กก.','warning'); return; }
+  const a = window._homeAssess;
+  const ref = a ? (a.est_clinic != null ? a.est_clinic : a.home) : null;
+  if(ref != null && Math.abs(c - ref) > 1.5){
+    if(!confirm('น้ำหนักคลินิก ' + c + ' กก. ต่างจากที่ประมาณจากน้ำหนักบ้าน (' + ref + ' กก.) เกิน 1.5 กก.\n\nชั่งซ้ำ/ตรวจตัวเลขแล้วใช่ไหม?')) return;
+  }
+  _pwConf = {val: c, by: (window.HD_USER && (HD_USER.full_name || HD_USER.username)) || '', at: new Date().toISOString(), legacy: false};
+  pwRender(); calcIDWG();
+  showToast('✔ ยืนยันน้ำหนักคลินิก ' + c + ' กก. — คำนวณ UF จากค่านี้','success');
+}
+
 function calcIDWG(){
   const w = parseFloat(document.getElementById('preWeight').value);
   const dw = parseFloat(document.getElementById('dryWeight').value);
@@ -1134,6 +1188,15 @@ function calcIDWG(){
     const valEl = document.getElementById('idwgValue');
     valEl.className = 'value ' + (pct > 4 ? 'idwg-high' : 'idwg-normal');
     el.style.display = 'block';
+    /* ⚖️ 2 ธ.ค. 2569: ยังไม่ยืนยันน้ำหนักคลินิก → ไม่คำนวณ UF (แสดง IDWG ได้ แต่ไม่ตั้งเป้า/ไม่เปิด UF Planner) */
+    if(!pwConfirmed()){
+      let wn = document.getElementById('pwWaitNote');
+      if(!wn){ wn = document.createElement('div'); wn.id = 'pwWaitNote'; wn.style.cssText = 'margin-top:4px;font-size:.8rem;color:#b45309;font-weight:700'; el.appendChild(wn); }
+      wn.textContent = '⏳ กด "✔ ยืนยันน้ำหนักคลินิก" ก่อน — ระบบจึงคำนวณ UF';
+      const up = document.getElementById('ufPlan'); if(up) up.style.display = 'none';
+      return;
+    }
+    { const wn = document.getElementById('pwWaitNote'); if(wn) wn.remove(); }
     /* Auto-calculate UF Goal = (pre_weight - dry_weight) × 1000 mL */
     const ufGoal = Math.round(idwg * 1000);
     /* 25 พ.ย. 2569: รอบที่เริ่มแล้ว เป้าในระบบอาจเป็นค่าที่ตั้งเอง — ไม่ทับด้วยสูตร นอกจากกำลังแก้ Pre-HD และยังไม่ตั้งเอง */
@@ -1151,7 +1214,7 @@ let _ufTimer = null;
 function ufPlanRefresh(fromSim){
   const w = parseFloat(document.getElementById('preWeight').value), dw = parseFloat(document.getElementById('dryWeight').value);
   const box = document.getElementById('ufPlan');
-  if(!(w && dw && dw > 0)){ box.style.display = 'none'; return; }
+  if(!(w && dw && dw > 0) || !pwConfirmed()){ box.style.display = 'none'; return; }
   box.style.display = 'block';
   const hours = parseFloat(document.getElementById('ufHours').value) || 4;
   const simEl = document.getElementById('ufSim');
@@ -1255,6 +1318,12 @@ function startSession(){
   if(!bed){ showToast('กรุณาเลือกเตียง','warning'); return; }
   sessionData.pre_weight = parseFloat(document.getElementById('preWeight').value) || 0;
   sessionData.dry_weight = parseFloat(document.getElementById('dryWeight').value) || 0;
+  /* ⚖️ 2 ธ.ค. 2569: กรอกน้ำหนักแล้วต้องยืนยันก่อนเริ่ม (UF มาจากค่านี้) */
+  if(sessionData.pre_weight > 0 && !pwConfirmed()){
+    showToast('กรุณากด "✔ ยืนยันน้ำหนักคลินิก" ก่อนเริ่มฟอก','warning');
+    try{ switchTab('session','pre'); document.getElementById('preWeight').scrollIntoView({block:'center'}); }catch(e){}
+    return;
+  }
 
   /* UF Goal จากน้ำหนัก: pre = DW → เป้า 0 (ไม่ดึงน้ำ) — ห้ามเด้งเป็น 2000 (บั๊ก 22 พ.ย. 2569) */
   const _manualUf = ufPlannerManualMl();   /* 25 พ.ย. 2569: ค่าที่พยาบาลตั้งเองใน UF Planner ชนะสูตร */
@@ -1274,6 +1343,7 @@ function startSession(){
     pre_spo2: parseInt(document.getElementById('preSpo2').value) || null,
     pre_symptoms: Array.from(document.querySelectorAll('input[name="pre_symptom"]:checked')).map(el=>el.value),
     pre_weight: sessionData.pre_weight,
+    pre_weight_confirmed: sessionData.pre_weight > 0 && pwConfirmed(),
     dry_weight: sessionData.dry_weight,
     uf_goal: calcUfGoal,
     plan_hours: _planHours,           /* ชั่วโมงที่เลือกใน UF Planner (เก็บเป็น [แผนฟอก X ชม.]) */
@@ -1540,6 +1610,10 @@ function loadExistingSession(sid){
       /* Fill Pre-HD vitals if available */
       if(d.pre_weight) document.getElementById('preWeight').value = d.pre_weight;
       if(d.dry_weight) document.getElementById('dryWeight').value = d.dry_weight;
+      /* ⚖️ น้ำหนักที่บันทึกในรอบนี้แล้ว = ยืนยันแล้ว (รอบก่อน 2 ธ.ค. ไม่มีผู้ยืนยัน → ถือว่าบันทึกโดยพยาบาลแล้ว ไม่ล็อกกลางทาง) */
+      if(d.pre_weight){ _pwConf = {val: Math.round(Number(d.pre_weight)*10)/10, by: d.pre_weight_confirmed_by || '', at: d.pre_weight_confirmed_at || '', legacy: !d.pre_weight_confirmed_at}; }
+      if(d.home_weight_today){ try{ pwShowHomeRef(d.home_weight_today, d.home_assess); }catch(e){} }
+      try{ pwRender(); }catch(e){}
       /* Auto-fill prev post weight + machine from last-clinical */
       if(d.patient_hn) fillLastClinical(d.patient_hn);
       /* Status */
@@ -1711,12 +1785,18 @@ function fillPreHd(d){
   if(d.heparin){ _setSelect('hepProtocol', d.heparin.protocol); _setVal('hepBolus', d.heparin.bolus); _setVal('hepMaintenance', d.heparin.maintenance); }
   if(d.pre_weight) _setVal('preWeight', d.pre_weight);
   if(d.dry_weight) _setVal('dryWeight', d.dry_weight);
-  try{ calcIDWG(); }catch(e){}
+  /* ⚖️ ค่าที่บันทึกในรอบแล้ว = ค่าคลินิกที่ยืนยันแล้ว (ไม่ล็อก UF ของรอบที่เริ่มไปแล้ว) */
+  if(d.pre_weight && (_pwConf.val == null || Math.abs(_pwConf.val - Number(d.pre_weight)) >= 0.05)){
+    _pwConf = {val: Math.round(Number(d.pre_weight)*10)/10, by: d.pre_weight_confirmed_by || _pwConf.by || '',
+               at: d.pre_weight_confirmed_at || _pwConf.at || '', legacy: false};
+  }
+  try{ calcIDWG(); pwRender(); }catch(e){}
 }
 /* รอบที่เริ่มแล้ว: แท็บ Pre-HD เป็นข้อมูลที่บันทึกไปแล้ว → อ่านอย่างเดียว + ซ่อนปุ่มเริ่มฟอก/จอง (กันเริ่มซ้ำ) */
 function lockPreHd(note){
   const pre = document.querySelector('[data-tab-content="pre"]'); if(!pre) return;
   pre.querySelectorAll('input, select, textarea').forEach(el=>{ el.disabled = true; });
+  try{ pwRender(); }catch(e){}
   /* 24 พ.ย. 2569: ปุ่มเริ่มฟอกไม่ซ่อน แต่กลายเป็นสีอ่อน+กดไม่ได้ ให้รู้ชัดว่าคนไข้เริ่มฟอกแล้ว */
   pre.querySelectorAll('button[onclick^="startSession"]').forEach(b=>{
     b.disabled = true; b.style.opacity = '.45'; b.style.pointerEvents = 'none';
@@ -1744,6 +1824,7 @@ function preEditStart(){
   const t = document.getElementById('preEditStartTime'); t.disabled = false; t.value = _hhmm(sessionData.start_time);
   const note = document.getElementById('preLockNote'); if(note) note.textContent = '✏️ กำลังแก้ไขข้อมูลก่อนฟอก — กด "บันทึกการแก้ไข" เมื่อเสร็จ';
   try{ switchTab('session','pre'); }catch(e){}
+  try{ pwRender(); }catch(e){}
 }
 function preEditCancel(){
   _preEditOn = false;
@@ -1756,7 +1837,7 @@ function _preEditPayload(){
   const v = id => document.getElementById(id) ? document.getElementById(id).value : '';
   const preW = parseFloat(v('preWeight')) || null, dw = parseFloat(v('dryWeight')) || null;
   const p = {
-    pre_weight: preW, dry_weight: dw,
+    pre_weight: preW, dry_weight: dw, pre_weight_confirmed: !!(preW && pwConfirmed()),
     pre_sbp: parseInt(v('preSbp')) || null, pre_dbp: parseInt(v('preDbp')) || null, pre_hr: parseInt(v('preHr')) || null,
     pre_temp: parseFloat(v('preTemp')) || null, pre_spo2: parseInt(v('preSpo2')) || null,
     pre_symptoms: Array.from(document.querySelectorAll('input[name="pre_symptom"]:checked')).map(el=>el.value),
@@ -1780,6 +1861,8 @@ function _conflictAsk(d){
 }
 function preEditSave(force){
   if(!sessionData.session_id){ showToast('ยังไม่มีรอบฟอก','warning'); return; }
+  { const _w = parseFloat(document.getElementById('preWeight').value) || 0;
+    if(_w > 0 && !pwConfirmed()){ showToast('น้ำหนักเปลี่ยน — กด "✔ ยืนยันน้ำหนักคลินิก" ก่อนบันทึก','warning'); return; } }
   const p = _preEditPayload();
   if(sessionData.updated_at) p.expected_updated_at = sessionData.updated_at;
   if(force) p.force = true;

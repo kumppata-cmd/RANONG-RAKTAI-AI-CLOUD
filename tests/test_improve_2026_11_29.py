@@ -140,7 +140,9 @@ class SwitchGuardTest(unittest.TestCase):
             self.assertIn(f'"{key}"', self.src)   # allowed_keys
 
     def test_hooks_wrapped(self):
-        for marker in ("from . import lab_guard as _lg", "from .uf_guard import rate_check", "from .uf_guard import home_weight_today",
+        for marker in ("from . import lab_guard as _lg", "from .uf_guard import rate_check",
+                       # 2 ธ.ค. 2569 (แพทย์สั่ง): น้ำหนักบ้านไม่เติมช่องน้ำหนักก่อนฟอกแล้ว → home_weight (ค่าอ้างอิง) แทน uf_guard.home_weight_today
+                       "from . import home_weight as _hw",
                        "from .quality_report import target_scorecard"):
             i = self.src.find(marker)
             self.assertGreater(i, 0, marker)

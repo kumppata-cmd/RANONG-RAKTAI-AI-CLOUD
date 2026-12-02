@@ -477,7 +477,55 @@ function checklist(b){
   if(!(b.status==='active'||b.status==='warning'||b.status==='critical')) return '';
   const esa = b.esa_given===true ? '<span class="ok">✓ESA</span>' : (b.patient&&b.patient.esa_drug ? '<span class="no">⏳ESA</span>' : '');
   const w = b.pre_weight_recorded ? '<span class="ok">✓นน.</span>' : '<span class="no">✗นน.</span>';
-  return `<div class="bed-chk">${w} ${esa}</div>`;
+  return `<div class="bed-chk">${w} ${esa}</div>` + hwBadges(b.home, b.checkin, b.patient_hn || '', b.patient_name || '');
+}
+
+/* ── ⚖️ น้ำหนักบ้าน + เช็คอินเช้า (2 ธ.ค. 2569): ป้ายเตือนล่วงหน้า · แตะดูรายละเอียด (ใช้ได้บนมือถือ) ──
+   น้ำหนักบ้าน = ค่าอ้างอิงเท่านั้น · UF คำนวณจากน้ำหนักคลินิกที่พยาบาลยืนยัน */
+window._hwStore = window._hwStore || {};
+function _hwEsc(t){ return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function hwBadges(h, ci, hn, name){
+  if(!h && !ci) return '';
+  const key = 'k' + Object.keys(window._hwStore).length;
+  window._hwStore[key] = {h, ci, hn, name};
+  let out = '';
+  if(h){
+    const col = h.level === 'alert' ? ['rgba(231,76,60,.15)','var(--danger)'] : (h.level === 'warn' ? ['rgba(230,126,34,.15)','#c2410c'] : ['rgba(39,174,96,.12)','var(--success)']);
+    const txt = '⚖️ บ้าน ' + h.home + (h.gain_kg != null ? ' · ' + (h.gain_kg >= 0 ? '+' : '') + h.gain_kg + ' (' + h.gain_pct + '%)' : '');
+    out += `<span class="hw-badge" onclick="event.stopPropagation();hwShow('${key}')" style="display:inline-block;margin:3px 4px 0 0;font-size:.68rem;background:${col[0]};color:${col[1]};padding:2px 8px;border-radius:8px;font-weight:700;cursor:pointer">${_hwEsc(txt)}${h.ufr_over ? ' ⚠️' : ''}</span>`;
+  }
+  if(ci){
+    out += ci.flagged
+      ? `<span class="hw-badge" onclick="event.stopPropagation();hwShow('${key}')" style="display:inline-block;margin:3px 4px 0 0;font-size:.68rem;background:rgba(231,76,60,.15);color:var(--danger);padding:2px 8px;border-radius:8px;font-weight:700;cursor:pointer">🚨 แจ้งอาการ</span>`
+      : `<span class="hw-badge" onclick="event.stopPropagation();hwShow('${key}')" style="display:inline-block;margin:3px 4px 0 0;font-size:.68rem;background:rgba(39,174,96,.12);color:var(--success);padding:2px 8px;border-radius:8px;font-weight:700;cursor:pointer">✅ เช็คอิน</span>`;
+  }
+  return `<div>${out}</div>`;
+}
+function hwShow(key){
+  const x = window._hwStore[key]; if(!x) return;
+  const h = x.h, ci = x.ci;
+  let html = '<div style="font-weight:800;margin-bottom:6px">' + _hwEsc(x.hn) + ' ' + _hwEsc(x.name) + '</div>';
+  if(ci){
+    html += '<div style="margin-bottom:6px"><b>🌅 เช็คอินเช้า</b><br>อาการ: ' + _hwEsc(ci.symptoms || '-') +
+            '<br>ยาเช้า: ' + _hwEsc(ci.meds || '-') + (ci.flagged ? '<br><span style="color:var(--danger);font-weight:700">🚨 มีอาการที่ต้องเฝ้าระวัง</span>' : '') + '</div>';
+  }
+  if(h){
+    html += '<div><b>⚖️ น้ำหนักบ้าน (ค่าอ้างอิง — ไม่ใช้คำนวณ UF)</b><br>บ้าน ' + h.home + ' กก.' + (h.via === 'checkin' ? ' (เช็คอิน)' : ' (LINE)');
+    if(h.offset) html += '<br>เครื่องชั่งบ้านต่างจากคลินิกเฉลี่ย ' + (h.offset > 0 ? '+' : '') + h.offset + ' กก. (' + h.offset_n + ' ครั้ง) → ประมาณที่คลินิก ' + h.est_clinic + ' กก.';
+    if(h.gain_kg != null) html += '<br>ขึ้นจาก DW ' + h.dw + ' ประมาณ <b>' + (h.gain_kg >= 0 ? '+' : '') + h.gain_kg + ' กก. (' + h.gain_pct + '%)</b>' +
+                                  ' · เกณฑ์ ' + h.warn_pct + '% / ' + h.alert_pct + '%';
+    if(h.est_ufr != null) html += '<br>ประมาณการ: UF ~' + h.est_uf_l + ' L ถ้าฟอก ' + h.hours + ' ชม. → UFR ~' + h.est_ufr + ' mL/kg/h' +
+                                  (h.ufr_over ? ' <span style="color:var(--danger);font-weight:700">เกิน ' + h.ufr_max + ' — พิจารณายืดเวลา/แจ้งแพทย์</span>' : '');
+    html += '<div style="margin-top:6px;font-size:.75rem;color:var(--fg-muted)">ใช้วางแผนล่วงหน้าเท่านั้น — ชั่งที่คลินิกแล้วกด "✔ ยืนยันน้ำหนักคลินิก" ในหน้ารอบฟอก</div></div>';
+  }
+  let pop = document.getElementById('hwPop');
+  if(!pop){
+    pop = document.createElement('div'); pop.id = 'hwPop';
+    pop.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1500;max-width:92vw;width:420px;background:var(--card,#fff);color:var(--fg,#222);border:1px solid var(--border);border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.35);padding:14px 16px;font-size:.88rem;line-height:1.55';
+    document.body.appendChild(pop);
+  }
+  pop.innerHTML = html + '<div style="text-align:right;margin-top:10px"><button class="btn btn-primary" style="font-size:.85rem" onclick="document.getElementById(\'hwPop\').style.display=\'none\'">ปิด</button></div>';
+  pop.style.display = 'block';
 }
 
 /* ── Alert Center (B3) ── */
@@ -989,9 +1037,7 @@ function fetchBeds(){
           + data.today_patients.map(p=>
             '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.85rem;">'
             + '<span>'+p.hn+' — '+p.name+((p.noshow_90d||0)>=2?' <span style="font-size:.62rem;background:rgba(231,76,60,.12);color:var(--danger);padding:2px 8px;border-radius:8px;font-weight:700" title="ขาดฟอก (no-show) '+p.noshow_90d+' ครั้งใน 90 วัน — ควรโทรยืนยันก่อน">🙅 ขาดบ่อย '+p.noshow_90d+'</span>':'')
-            + (p.checkin ? (p.checkin.flagged
-                ? ' <span style="font-size:.62rem;background:rgba(231,76,60,.15);color:var(--danger);padding:2px 8px;border-radius:8px;font-weight:700" title="'+((p.checkin.symptoms||'')+(p.checkin.weight_home?' · นน.บ้าน '+p.checkin.weight_home+' กก.':''))+'">🚨 แจ้งอาการ</span>'
-                : ' <span style="font-size:.62rem;background:rgba(39,174,96,.12);color:var(--success);padding:2px 8px;border-radius:8px;font-weight:700" title="เช็คอินแล้ว'+(p.checkin.weight_home?' · นน.บ้าน '+p.checkin.weight_home+' กก.':'')+'">✅ เช็คอิน'+(p.checkin.weight_home?' '+p.checkin.weight_home:'')+'</span>') : '')
+            + (function(){ const ci = p.checkin ? {symptoms: p.checkin.symptoms, meds: p.checkin.meds, flagged: p.checkin.flagged} : null; const b = hwBadges(p.home, ci, p.hn, p.name); return b ? b.replace(/^<div>/,' <span>').replace(/<\/div>$/,'</span>') : ''; })()
             +(p.va?' <span class="bed-access '+(function(v){var u=(v||'').toUpperCase();if(u.includes('AVF'))return'bed-access-avf';if(u.includes('AVG'))return'bed-access-avg';if(u.includes('DLC')||u.includes('CVC'))return'bed-access-dlc';return'bed-access-avf'})(p.va)+'">'+p.va+'</span>':' <span style="font-size:.65rem;color:var(--fg-muted);">ไม่ระบุ VA</span>')+'</span>'
             + '<a href="/hd/session/new?hn='+encodeURIComponent(p.hn)+'&shift='+currentShift+'" style="font-size:.8rem;color:var(--success);font-weight:600;text-decoration:none;">▶ เริ่มฟอก</a>'
             + '</div>'
