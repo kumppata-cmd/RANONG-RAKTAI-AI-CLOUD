@@ -360,7 +360,7 @@ def format_alert_for_line(
     if bed:
         lines.append(f"🛏️ เตียง {bed}")
     lines.append(f"\n{alert.message_th}")
-    lines.append(f"\n🕐 {datetime.now(timezone.utc).strftime('%H:%M')}")
+    lines.append(f"\n🕐 {(datetime.now(timezone.utc) + timedelta(hours=7)).strftime('%H:%M')} น.")   # 2 ธ.ค. 2569: เดิมเป็นเวลา UTC
 
     rule = RULES_BY_ID.get(alert.rule_id)
     if rule and rule.requires_approval:

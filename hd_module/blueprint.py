@@ -11945,8 +11945,8 @@ def session_uf_coach(session_id):
             cur.execute("""SELECT sbp, dbp, heart_rate, recorded_at
                            FROM hd_vital_signs WHERE session_id = %s AND sbp > 0
                            ORDER BY recorded_at DESC LIMIT 5""", (session_id,))
-            vitals = [{"sbp": r[0], "dbp": r[1], "hr": r[2],
-                       "time": r[3].strftime("%H:%M") if r[3] else ""} for r in cur.fetchall()]
+            vitals = [{"sbp": r[0], "dbp": r[1], "hr": r[2],   # 2 ธ.ค. 2569: เวลาไทย (เดิม UTC)
+                       "time": (r[3].replace(tzinfo=None) + timedelta(hours=7)).strftime("%H:%M") if r[3] else ""} for r in cur.fetchall()]
             vitals.reverse()  # oldest first
 
             # Latest flowsheet UF
@@ -17587,12 +17587,15 @@ def morning_brief_data():
                 cur.execute("""
                     SELECT title, severity, created_at
                     FROM hd_clinical_alerts
-                    WHERE DATE(created_at) = %s AND acknowledged = FALSE
+                    WHERE created_at >= %s AND created_at < %s AND acknowledged = FALSE
                     ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END
                     LIMIT 10
-                """, (today.isoformat(),))
+                """, (datetime(today.year, today.month, today.day) - timedelta(hours=7),
+                      datetime(today.year, today.month, today.day) + timedelta(hours=17)))
+                # 2 ธ.ค. 2569: created_at เก็บ UTC — เดิมกรองวันแบบ UTC (ตี 0–7 น. ไทยตกวันก่อน) และแสดงเวลา UTC
                 result["alerts"] = [{"title": r[0], "severity": r[1],
-                                     "time": r[2].strftime("%H:%M") if r[2] else ""} for r in cur.fetchall()]
+                                     "time": (r[2].replace(tzinfo=None) + timedelta(hours=7)).strftime("%H:%M") if r[2] else ""}
+                                    for r in cur.fetchall()]
             except Exception:
                 pass
 

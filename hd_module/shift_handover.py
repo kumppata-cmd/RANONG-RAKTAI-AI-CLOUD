@@ -6,9 +6,18 @@
 
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
+
+
+_TH_MONTHS = ["", "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
+
+
+def _thai_now_text(now=None):
+    """→ '18:05 น. · 2 ธ.ค. 2569' (เวลาไทย)"""
+    t = (now or datetime.now(timezone.utc)).astimezone(timezone.utc) + timedelta(hours=7)
+    return f"{t.strftime('%H:%M')} น. · {t.day} {_TH_MONTHS[t.month]} {t.year + 543}"
 
 
 def generate_handover_summary(db_url: str, shift: str = "morning") -> dict:
@@ -115,7 +124,8 @@ def generate_handover_summary(db_url: str, shift: str = "morning") -> dict:
         shift_names = {"morning": "เช้า", "afternoon": "บ่าย", "evening": "ค่ำ"}
         msg_lines = [
             f"📋 สรุปส่งต่อเวร{shift_names.get(shift, shift)}",
-            f"⏰ {datetime.now(timezone.utc).strftime('%H:%M')} UTC",
+            # 2 ธ.ค. 2569: เดิมแสดงเวลา UTC (18:05 ไทย ขึ้นเป็น "11:05 UTC") → เวลาไทย
+            f"⏰ {_thai_now_text()}",
             "",
         ]
 
