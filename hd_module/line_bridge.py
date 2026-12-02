@@ -37,6 +37,13 @@ def _db():
 
 # ── A: ซิงก์แล็บทันทีหลัง LINE อ่านใบแล็บเสร็จ ─────────────────────────────────
 
+def _db_or_none():
+    try:
+        return _db()
+    except Exception:
+        return None
+
+
 def lab_sync_kick(app, doc_id=None, delay=15):
     """Debounced: หลาย doc ติดกัน → รัน run_lab_sync ครั้งเดียวหลัง delay วิ (รอให้ doc index อัปเดตก่อน)"""
     if not _on("lab_sync_on_event"):
@@ -269,6 +276,17 @@ def hd_alert_ack_line(text, who=""):
 def register(app):
     """เรียกจาก register_hd_module — ลงทะเบียน hook ทั้ง 5 ใน app.config (server.py เรียกเมื่อมี)"""
     app.config["HD_ALERT_ACK_FN"] = hd_alert_ack_line
+    # ระยะ 1 ข้อ 1 (2 ธ.ค. 2569): ทะเบียนเดียว — ผู้ป่วยจำหน่ายใน HD ไม่ได้รับ LINE · แก้ชื่อใน LINE เขียน HD
+    from . import registry_sync as _rs
+
+    def _active(hn):
+        return _rs.is_patient_active(hn, _db_or_none)
+
+    app.config["HD_PATIENT_ACTIVE_FN"] = _active
+    # ระยะ 1 ข้อ 3 (2 ธ.ค. 2569): คำสั่งรายงานใน LINE ตอบจาก HD (คืน None = ทางเดิม)
+    from .line_reports import make_report_fn
+    app.config["HD_LINE_REPORT_FN"] = make_report_fn(app)
+    app.config["HD_REGISTRY_EDIT_FN"] = lambda hn, new_name="", new_hospital_hn="": _rs.edit_from_line(_db_or_none, hn, new_name, new_hospital_hn)
     app.config["HD_LAB_SYNC_FN"] = lambda doc_id=None: lab_sync_kick(app, doc_id)
     app.config["HD_HB_HISTORY_FN"] = hb_history
     app.config["HD_MED_CHANGE_FN"] = med_change

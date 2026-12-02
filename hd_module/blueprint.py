@@ -444,6 +444,12 @@ def hd_alert_quality_page():
     return render_template("hd_alert_quality.html")
 
 
+@hd_web.route("/link-health")
+def hd_link_health_page():
+    """🔗 สุขภาพการเชื่อม LINE ↔ HD (2 ธ.ค. 2569 ระยะ 1 ข้อ 4)"""
+    return render_template("hd_link_health.html")
+
+
 @hd_web.route("/blackbox/quality")
 def hd_blackbox_quality_page():
     from .blackbox import enabled as _bb_on
@@ -3720,6 +3726,101 @@ def ops_status_api():
     s = ops.snapshot()
     s["text"] = ops.line_text(s)
     return jsonify(s)
+
+
+def _registry_sync_mode():
+    from .registry_sync import MODES
+    m = str(get_setting_value("registry_sync", "shadow") or "shadow").strip().lower()
+    return m if m in MODES else "shadow"
+
+
+def run_registry_sync(mode=None):
+    """👥 ระยะ 1 ข้อ 1 (2 ธ.ค. 2569): ทะเบียน HD (ตัวหลัก) → ทะเบียนเอกสาร LINE
+    shadow (ค่าเริ่ม) = เทียบ + บันทึกรายงาน ไม่เขียน · on = เพิ่ม/แก้ชื่อ/HN รพ. ตาม HD (ไม่ลบ ไม่เปลี่ยนรูปแบบ HN) · off = ไม่ทำ"""
+    import os
+    import psycopg2
+    from flask import current_app
+    from . import registry_sync as rs
+    mode = mode or _registry_sync_mode()
+    if mode == "off":
+        return {"mode": "off"}
+    master = current_app.config.get("MASTER_REGISTRY")
+    if master is None:
+        return {"error": "no master registry"}
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        return {"error": "no database"}
+    conn = psycopg2.connect(db_url, connect_timeout=5)
+    try:
+        rep = rs.run(conn, master, mode=mode,
+                     save_report=lambda k, v: _set_setting(k, v, None, "👥 รายงานทะเบียน HD↔LINE ล่าสุด (อัตโนมัติ)"))
+    finally:
+        conn.close()
+    c = rep.get("counts") or {}
+    return {"mode": rep.get("mode"), "applied": rep.get("applied"), "error": rep.get("error"),
+            **{k: c.get(k) for k in ("add", "name", "hospital_hn", "hn_fill", "hn_format", "only_line", "inactive")}}
+
+
+def _registry_report():
+    import json as _json
+    try:
+        return _json.loads(get_setting_value("registry_sync_last", "") or "{}")
+    except Exception:
+        return {}
+
+
+@hd_bp.route("/link-health", methods=["GET"])
+@require_role("physician", "admin")
+def link_health_api():
+    """🔗 ระยะ 1 ข้อ 4: สุขภาพการเชื่อม LINE ↔ HD — อ่านอย่างเดียว ?days=30"""
+    import os
+    from flask import current_app
+    from . import link_health as lh, ops_status as ops
+    days = min(max(_safe_int(request.args.get("days")) or 30, 1), 90)
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    if not db_url:
+        return jsonify({"error": "no database"}), 500
+    try:
+        import psycopg2
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        try:
+            rep = lh.build(conn, doc_index=current_app.config.get("DOC_INDEX"), ops_snap=ops.snapshot(),
+                           registry_report=_registry_report(), registry_mode=_registry_sync_mode(), days=days)
+        finally:
+            conn.close()
+        return jsonify(rep)
+    except Exception as e:
+        logger.warning("link health: %s", type(e).__name__)
+        return jsonify({"error": "โหลดไม่สำเร็จ"}), 500
+
+
+@hd_bp.route("/link-health/registry", methods=["POST"])
+@require_role("physician", "admin")
+def link_health_registry():
+    """👥 ตั้งโหมดทะเบียน (off/shadow/on) และ/หรือ "รันเดี๋ยวนี้" — บันทึก audit"""
+    from . import registry_sync as rs
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "").strip().lower()
+    uid = g.get("hd_user_id")
+    if mode:
+        if mode not in rs.MODES:
+            return jsonify({"error": "mode ต้องเป็น off/shadow/on"}), 400
+        old = _registry_sync_mode()
+        _set_setting("registry_sync", mode, uid, "👥 ทะเบียนเดียว HD → LINE: off/shadow/on")
+        try:
+            log_action(user_id=uid, action="registry_sync.mode", resource_type="settings",
+                       old_values={"mode": old}, new_values={"mode": mode})
+        except Exception:
+            pass
+    out = {"mode": _registry_sync_mode()}
+    if data.get("run_now"):
+        try:
+            out["result"] = run_registry_sync()
+        except Exception as e:
+            logger.warning("registry run now: %s", type(e).__name__)
+            return jsonify({"error": "รันไม่สำเร็จ", **out}), 500
+    out["report"] = _registry_report()
+    return jsonify(out)
 
 
 @hd_bp.route("/ops/status/test-line", methods=["POST"])
@@ -13333,6 +13434,8 @@ def update_settings():
         "lab_anti_error", "uf_rate_guard", "quality_targets", "rx_timeline",   # 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงจากโปรแกรมอื่น (อนุมัติ 1–4)
         "mm_idh_nadir_min",                                           # 30 พ.ย. 2569: Auto-M&M — SBP ต่ำสุด ≥ ค่านี้ (ไม่มีอาการ) = ความดันลดมาก ไม่ใช่ IDH
         "uf_goal_allowance_ml",                                       # 30 พ.ย. 2569: UF Watch — เผื่อน้ำล้าง/กินระหว่างฟอก (ค่าเริ่มต้น 300)
+        "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
+        "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400

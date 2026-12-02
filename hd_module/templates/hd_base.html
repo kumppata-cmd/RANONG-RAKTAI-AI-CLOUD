@@ -321,6 +321,7 @@ function hdFetch(url, opts={}){
     <details class="nav-group" data-group="system">
       <summary>⚙️ ระบบ</summary>
       <a href="/hd/settings" class="{% block nav_settings %}{% endblock %}" data-roles="physician,admin"><span class="icon">⚙️</span> ตั้งค่าระบบ</a>
+      <a href="/hd/link-health" data-roles="physician,admin"><span class="icon">🔗</span> สุขภาพการเชื่อม LINE↔HD</a>
       <a href="/hd/water-ro" class="{% block nav_water %}{% endblock %}"><span class="icon">💧</span> ตรวจน้ำ RO</a>
     </details>
     {# ซ่อนเมนูซ้ำซ้อนตามมติ 21 พ.ย. 2026 — โค้ด/หน้าไม่ถูกลบ ยังเข้าผ่าน URL ตรงได้: /hd/bedmap (ซ่อมแล้ว 29 พ.ย.) /hd/calculator /hd/radar #}

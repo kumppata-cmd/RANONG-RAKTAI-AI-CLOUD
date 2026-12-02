@@ -78,6 +78,10 @@ class HdKpiReport:
     # HD/week distribution
     hd_per_week_distribution: dict = field(default_factory=dict)
 
+    # 2 ธ.ค. 2569: แหล่งข้อมูลผู้ป่วย ("hd" = hd_patient_mapping active · "registry" = ทะเบียนเอกสาร LINE)
+    source: str = "registry"
+    inactive_patients: int = 0
+
     def to_dict(self) -> dict:
         return {
             "report_date": self.report_date,
@@ -87,6 +91,8 @@ class HdKpiReport:
                 "active_patients": self.active_patients,
                 "schedule_distribution": self.schedule_distribution,
                 "hd_per_week": self.hd_per_week_distribution,
+                "inactive_patients": self.inactive_patients,
+                "source": self.source,
             },
             "esa": {
                 "total_on_esa": self.total_on_esa,
@@ -144,13 +150,90 @@ class KpiEngine:
             period=period,
         )
 
-        # 1. Patient demographics from GCS registry
-        self._calc_demographics(report)
+        # 1. Patient demographics — 2 ธ.ค. 2569 (ระยะ 1 ข้อ 3): ผู้ป่วย active ใน HD เป็นหลัก
+        #    (ทะเบียนเอกสาร LINE นับรวมผู้ป่วยนอก HD/จำหน่ายแล้ว) · DB ไม่พร้อม = ทะเบียนเดิม
+        if not self._calc_demographics_hd(report):
+            self._calc_demographics(report)
 
         # 2. Alert + Session stats from PostgreSQL
         self._calc_db_stats(report, days)
 
+        # 3. Hb ในเป้า (ค่าล่าสุดต่อคน 90 วัน จาก hd_labs — รวมค่าที่กรอกใน HD + ใบแล็บจาก LINE)
+        self._calc_hb_hd(report)
+
         return report
+
+    def _connect(self):
+        import psycopg2
+        return psycopg2.connect(self._db_url, connect_timeout=5)
+
+    def _calc_demographics_hd(self, report: HdKpiReport) -> bool:
+        if not self._db_url:
+            return False
+        try:
+            conn = self._connect()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("""SELECT COALESCE(schedule_days, ''), COALESCE(esa_drug, ''), COALESCE(vascular_access, '')
+                                   FROM hd_patient_mapping WHERE is_active = TRUE""")
+                    rows = cur.fetchall()
+                    cur.execute("SELECT COUNT(*) FROM hd_patient_mapping")
+                    total = cur.fetchone()[0] or 0
+                conn.rollback()
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001
+            logger.info("KPI demographics (HD): %s", type(e).__name__)
+            return False
+        if not rows:
+            return False
+        report.total_patients = len(rows)
+        report.active_patients = len(rows)
+        report.inactive_patients = max(0, total - len(rows))
+        sched, per_wk, esa, va = Counter(), Counter(), Counter(), Counter()
+        for sd, drug, acc in rows:
+            sd = sd.strip()
+            if sd:
+                sched[sd] += 1
+                n = len([x for x in sd.replace(",", "/").split("/") if x.strip()])
+                if n:
+                    per_wk[str(n)] += 1
+            if drug.strip():
+                esa[drug.strip()] += 1
+                report.total_on_esa += 1
+            va[acc.strip() or "ไม่ระบุ"] += 1
+        report.schedule_distribution = dict(sched.most_common(10))
+        report.hd_per_week_distribution = dict(per_wk.most_common(5))
+        report.esa_distribution = dict(esa.most_common(10))
+        report.vascular_access_distribution = dict(va.most_common(10))
+        report.source = "hd"
+        return True
+
+    def _calc_hb_hd(self, report: HdKpiReport, lookback_days: int = 90):
+        if not self._db_url:
+            return
+        try:
+            conn = self._connect()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("""SELECT DISTINCT ON (l.patient_id) l.hb FROM hd_labs l
+                                   JOIN hd_patient_mapping p ON p.id = l.patient_id
+                                   WHERE p.is_active = TRUE AND l.hb IS NOT NULL AND l.hb > 0
+                                     AND l.lab_date >= CURRENT_DATE - %s
+                                     AND (l.verified_status IS DISTINCT FROM 'rejected')
+                                   ORDER BY l.patient_id, l.lab_date DESC""", (lookback_days,))
+                    vals = [float(r[0]) for r in cur.fetchall()]
+                conn.rollback()
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001
+            logger.info("KPI Hb (HD): %s", type(e).__name__)
+            return
+        report.hb_checked = len(vals)
+        report.hb_in_target = sum(1 for v in vals if self.HB_TARGET_MIN <= v <= self.HB_TARGET_MAX)
+        report.hb_below_target = sum(1 for v in vals if v < self.HB_TARGET_MIN)
+        report.hb_above_target = sum(1 for v in vals if v > self.HB_TARGET_MAX)
+        report.hb_target_rate = (report.hb_in_target / len(vals) * 100) if vals else 0.0
 
     def _calc_demographics(self, report: HdKpiReport):
         """Calculate patient demographics from MasterPatientRegistry."""
@@ -211,12 +294,14 @@ class KpiEngine:
 
             # Alert stats
             with conn.cursor() as cur:
+                # 2 ธ.ค. 2569: หน้าแจ้งเตือน/LINE ตั้ง acknowledged (ไม่ใช่ is_acknowledged) · alert ส่วนใหญ่ใช้ alert_type
                 cur.execute("""
-                    SELECT severity, rule_id, is_acknowledged, triggered_at,
-                           acknowledged_at
+                    SELECT severity::text, COALESCE(rule_id, alert_type),
+                           (COALESCE(acknowledged, FALSE) OR COALESCE(is_acknowledged, FALSE)),
+                           COALESCE(triggered_at, created_at), acknowledged_at
                     FROM hd_clinical_alerts
-                    WHERE triggered_at >= %s
-                """, (cutoff,))
+                    WHERE COALESCE(triggered_at, created_at) >= %s
+                """, (cutoff.replace(tzinfo=None),))
                 rows = cur.fetchall()
 
             report.total_alerts = len(rows)
@@ -235,7 +320,7 @@ class KpiEngine:
                 if is_acked:
                     report.alerts_acknowledged += 1
                     if triggered_at and acked_at:
-                        delta = (acked_at - triggered_at).total_seconds() / 60
+                        delta = (acked_at.replace(tzinfo=None) - triggered_at.replace(tzinfo=None)).total_seconds() / 60
                         if delta > 0:
                             ack_times.append(delta)
 
@@ -337,7 +422,8 @@ def format_kpi_for_line(report: HdKpiReport) -> str:
         f"━━━━━━━━━━━━━━━━━━━━",
         f"📅 {report.report_date} ({report.period})",
         "",
-        f"👥 ผู้ป่วยทั้งหมด: {report.total_patients} คน",
+        (f"👥 ผู้ป่วยฟอกเลือด (active ใน HD): {report.total_patients} คน" if report.source == "hd"
+         else f"👥 ผู้ป่วยทั้งหมด: {report.total_patients} คน"),
         f"💊 ใช้ยา ESA: {report.total_on_esa} คน",
     ]
 
@@ -384,6 +470,12 @@ def format_kpi_for_line(report: HdKpiReport) -> str:
         lines.append(
             f"  ≥1.2: {report.ktv_adequate}/{report.ktv_checked} "
             f"({report.ktv_rate:.0f}%)")
+
+    # Hb (2 ธ.ค. 2569: จาก hd_labs ค่าล่าสุดต่อคน 90 วัน)
+    if report.hb_checked > 0:
+        lines.append("\n🩸 Hb ในเป้า 10–12 g/dL:")
+        lines.append(f"  {report.hb_in_target}/{report.hb_checked} ({report.hb_target_rate:.0f}%)"
+                     f" · ต่ำ {report.hb_below_target} · สูง {report.hb_above_target}")
 
     lines.append("\n⚕️ รายงานสถิติรวม — ไม่ใช่ข้อมูลเฉพาะบุคคล")
     return "\n".join(lines)

@@ -873,6 +873,16 @@ def _start_daily_reminder_scheduler(app):
                                         + "\n👉 เปิด 🗂 กล่องรอหมอ เพื่อยืนยัน")
                                 except Exception as _le:
                                     logger.warning("lab alert push: %s", _le)
+                # 👥 ทุก 15 นาที (2 ธ.ค. 2569 ระยะ 1 ข้อ 1): ทะเบียนเดียว — HD → ทะเบียนเอกสาร LINE
+                #    ⚙️ registry_sync: shadow (ค่าเริ่ม: เทียบ+รายงาน ไม่เขียน) · on (ซิงก์) · off
+                #    รอบเหลื่อมกับรูปยา (lab_tick % 3 == 1) ไม่ให้งานหนักชนกัน
+                try:
+                    if lab_tick % 3 == 1:
+                        with app.app_context():
+                            from .blueprint import run_registry_sync
+                            ops.run_guarded("registry_sync", run_registry_sync, timeout=120)
+                except Exception as _rse:  # noqa: BLE001
+                    logger.warning("registry sync tick: %s", _rse)
                 # 💊 ทุก 15 นาที: รูปยาจาก LINE → AI อ่าน → ร่างยารอแพทย์ยืนยัน (22 พ.ย. 2569)
                 if lab_tick % 3 == 0:
                     with app.app_context():

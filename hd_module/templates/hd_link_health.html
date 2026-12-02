@@ -1,0 +1,160 @@
+{% extends "hd_base.html" %}
+{% block title %}🔗 สุขภาพการเชื่อม LINE ↔ HD{% endblock %}
+{% block extra_css %}
+<style>
+.lh-wrap{max-width:1050px;margin:0 auto;padding:10px}
+.lh-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.lh-h{font-weight:800;margin-bottom:6px;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:center}
+.lh-table{width:100%;border-collapse:collapse;font-size:.78rem} .lh-table th,.lh-table td{padding:5px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+.lh-pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff}
+.lh-ok{background:var(--success,#27ae60)} .lh-err{background:var(--danger,#c0392b)} .lh-warn{background:#e67e22} .lh-unk{background:#7f8c8d}
+.lh-sub{font-size:.72rem;color:var(--fg-muted)}
+.lh-top{padding:10px 12px;border-radius:10px;margin-top:10px;font-weight:700}
+.lh-boxes{display:flex;flex-wrap:wrap;gap:8px}
+.lh-box{flex:1;min-width:120px;background:var(--bg,transparent);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
+.lh-big{font-size:1.3rem;font-weight:800}
+.lh-modes button{margin:2px}
+.lh-modes button.on{outline:3px solid var(--primary,#2980b9)}
+details.lh-more summary{cursor:pointer;font-size:.8rem;margin-top:6px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="lh-wrap">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+    <h2 style="margin:0">🔗 สุขภาพการเชื่อม LINE ↔ HD</h2>
+    <div>
+      <select id="lhDays" class="form-control" style="width:auto;display:inline-block" onchange="lhLoad()">
+        <option value="7">7 วัน</option><option value="30" selected>30 วัน</option><option value="90">90 วัน</option>
+      </select>
+      <button class="btn btn-secondary btn-sm" onclick="lhLoad()">🔄</button>
+    </div>
+  </div>
+  <div id="lhTop" class="lh-top">กำลังโหลด…</div>
+  <div id="lhJobs" class="lh-card"></div>
+  <div id="lhReg" class="lh-card"></div>
+  <div id="lhLab" class="lh-card"></div>
+  <div id="lhRx" class="lh-card"></div>
+  <div id="lhHn" class="lh-card"></div>
+  <div id="lhLine" class="lh-card"></div>
+  <div id="lhAlerts" class="lh-card"></div>
+  <div class="lh-sub" style="margin-top:8px;line-height:1.6">
+    หน้านี้อ่านอย่างเดียว ยกเว้นปุ่มโหมดทะเบียน · ทะเบียนผู้ป่วย: <b>HD เป็นตัวหลัก</b> — โหมด <b>เทียบอย่างเดียว</b> (ค่าเริ่ม) แสดงจุดต่างโดยไม่เขียน ·
+    <b>ซิงก์</b> = เพิ่มผู้ป่วยใหม่/แก้ชื่อ/HN รพ. ในทะเบียน LINE ตาม HD (ไม่ลบใคร ไม่เปลี่ยนรูปแบบ HN เดิม) ·
+    ผู้ป่วยที่ <b>จำหน่ายแล้ว</b> ใน HD จะไม่ได้รับข้อความ LINE อัตโนมัติอีก
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const lhEsc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const lhPill = st => {
+  const m = {ok: ['lh-ok', 'ปกติ'], error: ['lh-err', 'ผิดพลาด'], stuck: ['lh-err', 'ค้าง'], unknown: ['lh-unk', 'ยังไม่รัน']}[st] || ['lh-unk', st];
+  return '<span class="lh-pill ' + m[0] + '">' + m[1] + '</span>';
+};
+function lhTime(iso){
+  if (!iso) return '-';
+  try { const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z');
+        return d.toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}); } catch (e) { return iso; }
+}
+function lhTable(head, rows){
+  if (!rows.length) return '';
+  return '<div style="overflow-x:auto"><table class="lh-table"><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr>' +
+    rows.map(r => '<tr>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</table></div>';
+}
+function lhMore(title, html){ return html ? '<details class="lh-more"><summary>' + title + '</summary>' + html + '</details>' : ''; }
+const REG_LABEL = {add: 'มีใน HD แต่ไม่มีในทะเบียน LINE', name: 'ชื่อไม่ตรง', hospital_hn: 'HN รพ. ไม่ตรง', hn_fill: 'ทะเบียน LINE มีแต่ HN รพ. (จะเติม HN คลินิก)',
+                   hn_format: 'HN เขียนต่างรูปแบบ (ไม่แก้อัตโนมัติ)', only_line: 'มีเฉพาะทะเบียน LINE (ไม่ลบ)', inactive: 'จำหน่ายแล้วใน HD (งดส่ง LINE)'};
+function lhRegRows(k, list){
+  return (list || []).map(x => {
+    if (k === 'name') return [lhEsc(x.hn), 'HD: ' + lhEsc(x.hd), 'LINE: ' + lhEsc(x.line)];
+    if (k === 'hospital_hn') return [lhEsc(x.hn), 'HD: ' + lhEsc(x.hd), 'LINE: ' + lhEsc(x.line)];
+    if (k === 'hn_format') return ['HD: ' + lhEsc(x.hd), 'LINE: ' + lhEsc(x.line), lhEsc(x.name)];
+    if (k === 'hn_fill') return [lhEsc(x.hn), 'HN รพ. ' + lhEsc(x.hospital_hn), lhEsc(x.name)];
+    return [lhEsc(x.hn), lhEsc(x.name), lhEsc(x.hospital_hn || '')];
+  });
+}
+function lhRender(d){
+  const S = d.sections || {};
+  const P = d.problems || [];
+  const top = document.getElementById('lhTop');
+  top.style.background = P.length ? '#fdecea' : '#e8f8ef';
+  top.style.color = P.length ? '#922b21' : '#1e8449';
+  top.innerHTML = P.length ? '⚠️ พบ ' + P.length + ' เรื่อง:<ul style="margin:4px 0 0 18px;font-weight:600">' + P.map(p => '<li>' + lhEsc(p) + '</li>').join('') + '</ul>'
+                           : '✅ LINE ↔ HD เชื่อมครบ ไม่พบเอกสารหลุด (' + d.days + ' วัน)';
+  // jobs
+  document.getElementById('lhJobs').innerHTML = '<div class="lh-h">⚙️ งานซิงก์อัตโนมัติ</div>' +
+    lhTable(['งาน', 'สถานะ', 'รันล่าสุด', 'ผลรอบล่าสุด'], (S.jobs || []).map(j => [lhEsc(j.label), lhPill(j.status), lhTime(j.last_run) + (j.duration_s != null ? ' <span class="lh-sub">(' + j.duration_s + ' วิ)</span>' : ''), '<span class="lh-sub">' + lhEsc(j.detail) + '</span>']));
+  // registry
+  const R = S.registry || {}; const rep = R.report || {}; const c = rep.counts || {};
+  const modes = [['shadow', '👀 เทียบอย่างเดียว'], ['on', '🔄 ซิงก์ HD → LINE'], ['off', '⏸ ปิด']];
+  let reg = '<div class="lh-h"><span>👥 ทะเบียนผู้ป่วย (HD = ตัวหลัก)</span><span class="lh-modes">' +
+    modes.map(m => '<button class="btn btn-sm ' + (R.mode === m[0] ? 'btn-primary on' : 'btn-secondary') + '" onclick="lhMode(\'' + m[0] + '\')">' + m[1] + '</button>').join('') +
+    ' <button class="btn btn-sm btn-secondary" onclick="lhRunNow()">▶ เทียบเดี๋ยวนี้</button></span></div>';
+  if (!rep.at) reg += '<div class="lh-sub">ยังไม่มีรายงาน — กด "เทียบเดี๋ยวนี้" หรือรอรอบอัตโนมัติ (ทุก 15 นาที)</div>';
+  else {
+    reg += '<div class="lh-sub">รอบล่าสุด ' + lhTime(rep.at) + ' · โหมด ' + lhEsc(rep.mode) + (rep.applied ? ' · เขียนแล้ว ' + rep.applied + ' จุด' : '') +
+           (rep.error ? ' · <span style="color:var(--danger)">ผิดพลาด ' + lhEsc(rep.error) + '</span>' : '') + ' · HD ' + (c.hd || 0) + ' คน · ทะเบียน LINE ' + (c.line || 0) + ' คน</div>';
+    reg += '<div class="lh-boxes" style="margin-top:6px">' + Object.keys(REG_LABEL).map(k =>
+      '<div class="lh-box"><div class="lh-big" style="color:' + ((c[k] || 0) && ['add', 'name', 'hospital_hn', 'hn_fill'].includes(k) ? '#e67e22' : 'inherit') + '">' + (c[k] || 0) + '</div><div class="lh-sub">' + REG_LABEL[k] + '</div></div>').join('') + '</div>';
+    Object.keys(REG_LABEL).forEach(k => { reg += lhMore(REG_LABEL[k] + ' (' + (c[k] || 0) + ')', lhTable(['HN', '', ''], lhRegRows(k, rep[k]))); });
+  }
+  document.getElementById('lhReg').innerHTML = reg;
+  // lab
+  const L = S.lab || {};
+  document.getElementById('lhLab').innerHTML = '<div class="lh-h">🧪 ใบแล็บจาก LINE → HD</div>' +
+    '<div class="lh-boxes"><div class="lh-box"><div class="lh-big">' + (L.total || 0) + '</div><div class="lh-sub">ใบแล็บใน ' + d.days + ' วัน</div></div>' +
+    '<div class="lh-box"><div class="lh-big" style="color:var(--success)">' + (L.in_hd || 0) + '</div><div class="lh-sub">เข้า HD แล้ว</div></div>' +
+    '<div class="lh-box"><div class="lh-big" style="color:' + (L.missing_n ? 'var(--danger)' : 'inherit') + '">' + (L.missing_n || 0) + '</div><div class="lh-sub">ยังไม่เข้า HD</div></div>' +
+    '<div class="lh-box"><div class="lh-big" style="color:' + (L.no_hn ? '#e67e22' : 'inherit') + '">' + (L.no_hn || 0) + '</div><div class="lh-sub">ไม่รู้ HN (ต้องผูกในทะเบียนเอกสาร)</div></div></div>' +
+    lhMore('รายการที่ยังไม่เข้า HD', lhTable(['เอกสาร', 'วันที่', 'HN', 'สถานะอ่านซ้ำ'], (L.missing || []).map(x => [lhEsc(x.doc), lhEsc(x.date), '<a href="/hd/patient-docs?hn=' + encodeURIComponent(x.hn) + '">' + lhEsc(x.hn) + '</a>', lhEsc(x.rescue)])));
+  // rx
+  const X = S.rx || {};
+  const rs = X.rescue_status || {};
+  document.getElementById('lhRx').innerHTML = '<div class="lh-h">💊 ใบยาจาก LINE → HD</div>' +
+    '<div class="lh-boxes"><div class="lh-box"><div class="lh-big">' + (X.total || 0) + '</div><div class="lh-sub">ใบยาใน ' + d.days + ' วัน</div></div>' +
+    '<div class="lh-box"><div class="lh-big" style="color:' + (X.unread_n ? 'var(--danger)' : 'inherit') + '">' + (X.unread_n || 0) + '</div><div class="lh-sub">ยังไม่ได้อ่านเข้า HD</div></div>' +
+    '<div class="lh-box"><div class="lh-big" style="color:' + (X.no_hn ? '#e67e22' : 'inherit') + '">' + (X.no_hn || 0) + '</div><div class="lh-sub">ไม่รู้ HN</div></div></div>' +
+    (Object.keys(rs).length ? '<div class="lh-sub" style="margin-top:4px">ตัวอ่านซ้ำ: ' + Object.keys(rs).map(k => lhEsc(k) + ' ' + rs[k]).join(' · ') + '</div>' : '') +
+    lhMore('รายการที่ยังไม่ได้อ่าน', lhTable(['เอกสาร', 'วันที่', 'HN', 'สถานะ'], (X.unread || []).map(x => [lhEsc(x.doc), lhEsc(x.date), '<a href="/hd/patient-docs?hn=' + encodeURIComponent(x.hn) + '">' + lhEsc(x.hn) + '</a>', lhEsc(x.rescue)])));
+  // hn mismatch
+  const H = S.hn || {}; const un = H.unassigned || {};
+  document.getElementById('lhHn').innerHTML = '<div class="lh-h">🔎 เอกสารที่ HN ไม่ตรงทะเบียน HD</div>' +
+    (H.mismatch_n ? '<div style="color:var(--danger);font-weight:700">' + H.mismatch_n + ' ใบ — อาจพิมพ์ HN ผิด/ผู้ป่วยยังไม่มีใน HD</div>' : '<div class="lh-sub">ไม่มี ✅</div>') +
+    (Object.keys(un).length ? '<div class="lh-sub">ไม่มี HN: ' + Object.keys(un).map(k => lhEsc(k) + ' ' + un[k]).join(' · ') + '</div>' : '') +
+    lhMore('รายการ', lhTable(['เอกสาร', 'วันที่', 'HN ในเอกสาร', 'หมวด'], (H.mismatch || []).map(x => [lhEsc(x.doc), lhEsc(x.date), lhEsc(x.hn), lhEsc(x.category)])));
+  // line
+  const N = S.line || {}; const q = N.quota || {};
+  document.getElementById('lhLine').innerHTML = '<div class="lh-h">📨 LINE</div>' +
+    '<div class="lh-sub" style="line-height:1.8">ส่งสำเร็จล่าสุด ' + lhTime(N.last_ok) +
+    (N.last_error ? ' · <span style="color:var(--danger)">ผิดพลาดล่าสุด ' + lhTime(N.last_error_at) + ': ' + lhEsc(N.last_error) + '</span>' : '') +
+    (q.value ? '<br>โควตาเดือนนี้ ใช้ ' + (q.used == null ? '?' : q.used) + ' / ' + q.value : '') +
+    (N.patient_msgs_7d != null ? '<br>ข้อความถึงผู้ป่วย 7 วัน: ' + N.patient_msgs_7d + ' · ถูกงบกัน ' + (N.suppressed_7d || 0) : '') + '</div>';
+  // alerts
+  const A = (S.alerts || {}).unacked || [];
+  document.getElementById('lhAlerts').innerHTML = '<div class="lh-h">🚨 แจ้งเตือน HD วันนี้ที่ยังไม่รับทราบ (&gt;30 นาที)</div>' +
+    (A.length ? lhTable(['รหัส', 'เวลา', 'ชนิด', 'ระดับ'], A.map(a => ['H' + a.id, lhEsc(a.at), lhEsc(a.type), lhEsc(a.severity)])) +
+      '<div class="lh-sub">ตอบใน LINE ได้: "รับทราบ H…" · หรือเปิด <a href="/hd/alerts">หน้าแจ้งเตือน</a></div>' : '<div class="lh-sub">ไม่มี ✅</div>');
+}
+function lhLoad(){
+  const days = document.getElementById('lhDays').value;
+  document.getElementById('lhTop').textContent = 'กำลังโหลด…';
+  hdFetch('/hd/api/v1/link-health?days=' + days).then(r => r.json()).then(d => {
+    if (d.error) { document.getElementById('lhTop').textContent = d.error; return; }
+    lhRender(d);
+  }).catch(() => { document.getElementById('lhTop').textContent = 'โหลดไม่สำเร็จ'; });
+}
+function lhPost(body){
+  return hdFetch('/hd/api/v1/link-health/registry', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+    .then(r => r.json()).then(d => { if (d.error) alert(d.error); lhLoad(); return d; })
+    .catch(() => alert('บันทึกไม่สำเร็จ'));
+}
+function lhMode(m){
+  const msg = {on: 'เปิดซิงก์ทะเบียน HD → LINE?\n\nระบบจะเพิ่มผู้ป่วยใหม่ และแก้ชื่อ/HN รพ. ในทะเบียน LINE ให้ตรงกับ HD\n(ไม่ลบใคร · ไม่เปลี่ยนรูปแบบ HN เดิม)',
+               shadow: 'กลับเป็นโหมดเทียบอย่างเดียว (ไม่เขียนทะเบียน)?', off: 'ปิดการเทียบทะเบียน?'}[m];
+  if (!confirm(msg)) return;
+  lhPost({mode: m, run_now: m !== 'off'});
+}
+function lhRunNow(){ document.getElementById('lhTop').textContent = 'กำลังเทียบทะเบียน…'; lhPost({run_now: true}); }
+lhLoad();
+</script>
+{% endblock %}

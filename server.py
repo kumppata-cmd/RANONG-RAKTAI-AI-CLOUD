@@ -2894,6 +2894,14 @@ def api_master_registry_update():
         new_clinic_hn=new_clinic_hn,
         new_hospital_hn=new_hospital_hn,
     )
+    if success and (new_name or new_hospital_hn):   # 2 ธ.ค. 2569 (ระยะ 1 ข้อ 1): เขียน HD ด้วย
+        try:
+            _ed = app.config.get("HD_REGISTRY_EDIT_FN")
+            _edm = _ed(hn, new_name, new_hospital_hn) if _ed else ""
+            if _edm:
+                msg = f"{msg}\n{_edm}"
+        except Exception as _ede:
+            logger.warning(f"registry edit → HD: {type(_ede).__name__}")
     return jsonify({"success": success, "message": msg}), 200 if success else 400
 
 
@@ -8921,6 +8929,9 @@ def handle_search_command(
 
     # ── KPI HD Dashboard (Phase 5) ───────────────────────────
     if text_stripped in ("kpihd", "kpi hd", "kpi ไตเทียม", "สถิติฟอก", "สถิติhd"):
+        _hd_rep = _hd_line_report("kpi", user_hash=user_hash)   # 2 ธ.ค. 2569 ระยะ 1 ข้อ 3: ตอบจาก HD (None = ทางเดิม)
+        if _hd_rep:
+            return _hd_rep
         try:
             from hd_module.kpi_engine import KpiEngine, format_kpi_for_line
             _hd_db = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
@@ -8934,6 +8945,9 @@ def handle_search_command(
     # ── HA Quality Report (Phase 8) ─────────────────────────
     if text_stripped in ("ha report", "ha", "คุณภาพhd", "คุณภาพ hd",
                           "quality", "ตัวชี้วัด", "ตัวชี้วัดhd"):
+        _hd_rep = _hd_line_report("ha", user_hash=user_hash)   # 2 ธ.ค. 2569 ระยะ 1 ข้อ 3: ตอบจาก HD (None = ทางเดิม)
+        if _hd_rep:
+            return _hd_rep
         try:
             from hd_module.bi_reporting import BiReportEngine, format_ha_report_for_line
             _hd_db = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
@@ -8947,6 +8961,9 @@ def handle_search_command(
     # ── รายงาน HD ประจำเดือน (Phase 7.2) ───────────────────
     if text_stripped in ("รายงานhd", "รายงาน hd", "hd report", "สรุปเดือน",
                           "สรุปเดือนhd", "monthly report"):
+        _hd_rep = _hd_line_report("monthly", user_hash=user_hash)   # 2 ธ.ค. 2569 ระยะ 1 ข้อ 3: ตอบจาก HD (None = ทางเดิม)
+        if _hd_rep:
+            return _hd_rep
         try:
             from hd_module.monthly_report import generate_monthly_report
             _hd_db = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
@@ -10210,6 +10227,9 @@ def handle_search_command(
                 "  แนวโน้มแล็บ ปี"
             )
 
+        _hd_rep = _hd_line_report("lab_trend", period, user_hash=user_hash)   # 2 ธ.ค. 2569 ระยะ 1 ข้อ 3: ตอบจาก HD (None = ทางเดิม)
+        if _hd_rep:
+            return _hd_rep
         # รวบรวมผลแล็บทั้งหมดของผู้ใช้จาก GCS
         try:
             from lab_tracker import analyze_trends, PERIOD_DAYS
@@ -10929,6 +10949,9 @@ def handle_search_command(
     if parsed.command_type == CommandType.NEPHROLOGY_KPI or text_stripped in (
         "KPIไต", "kpiไต", "เป้าหมายไต", "dashboard"
     ):
+        _hd_rep = _hd_line_report("nephro", user_hash=user_hash)   # 2 ธ.ค. 2569 ระยะ 1 ข้อ 3: ตอบจาก HD (None = ทางเดิม)
+        if _hd_rep:
+            return _hd_rep
         if generate_nephrology_dashboard is None:
             return "ขออภัย ฟีเจอร์ KPI ไตยังไม่พร้อมใช้งาน"
 
@@ -12212,6 +12235,9 @@ except Exception as _ap_err:  # pragma: no cover
 def _patient_line_id_for_hn(clinic_hn: str) -> str:
     """HN → LINE userId ของผู้ป่วยที่ผูกบัญชีแล้วเท่านั้น ("" ถ้าไม่มี)"""
     try:
+        _act = app.config.get("HD_PATIENT_ACTIVE_FN")   # 2 ธ.ค. 2569: จำหน่ายใน HD → ไม่ส่งเตือนนัด
+        if _act is not None and _act(clinic_hn or "") is False:
+            return ""
         _p = hn_registry.get_by_clinic_hn(clinic_hn)
         if not _p or not getattr(_p, "owner_hash", ""):
             return ""
@@ -13264,10 +13290,27 @@ def _water_handle_command(parsed: dict, text: str, user_hash: str, line_user_id:
     return msg
 
 
+def _hd_line_report(kind, arg=None, user_hash=""):
+    """2 ธ.ค. 2569 (ระยะ 1 ข้อ 3): คำสั่งรายงาน LINE → ตัวเลขชุดเดียวกับหน้า HD + ลิงก์ · None = ใช้ทางเดิม
+    เฉพาะแพทย์/แอดมิน (allowlist มีผู้ป่วยด้วย — ผู้ใช้อื่นได้คำตอบทางเดิมเหมือนก่อน)"""
+    try:
+        if not (is_admin_user(user_hash) or is_physician_user(user_hash)):
+            return None
+        _fn = app.config.get("HD_LINE_REPORT_FN")
+        return _fn(kind, arg) if _fn else None
+    except Exception as _e:
+        logger.warning("hd line report %s: %s", kind, type(_e).__name__)
+        return None
+
+
 def _hd_patient_line_id(hn: str) -> str:
     """HN คลินิก → LINE userId ของผู้ป่วยที่ผูกบัญชีไว้ (อ่านอย่างเดียว; "" ถ้าไม่ได้ผูก).
     ใช้เส้นทางเดิม: HNRegistry (clinic_hn → owner_hash) → _enrolled_ids (owner_hash → userId)."""
     try:
+        # 2 ธ.ค. 2569 (ระยะ 1 ข้อ 1): ผู้ป่วยที่จำหน่าย/เสียชีวิต/ย้ายใน HD → ไม่ส่ง LINE ถึงผู้ป่วย
+        _act = app.config.get("HD_PATIENT_ACTIVE_FN")
+        if _act is not None and _act(hn or "") is False:
+            return ""
         rec = hn_registry.get_by_clinic_hn(hn or "")
         if not rec:
             return ""
@@ -20561,6 +20604,15 @@ def webhook():
                             _ok, _msg = master_registry.update_patient(
                                 hn=_hn, new_name=_new_name,
                             )
+                            # 2 ธ.ค. 2569 (ระยะ 1 ข้อ 1): ทะเบียนเดียว — แก้ชื่อใน LINE เขียน HD ด้วย
+                            if _ok:
+                                try:
+                                    _ed = app.config.get("HD_REGISTRY_EDIT_FN")
+                                    _edm = _ed(_hn, _new_name) if _ed else ""
+                                    if _edm:
+                                        _msg = f"{_msg}\n{_edm}"
+                                except Exception as _ede:
+                                    logger.warning(f"registry edit → HD: {type(_ede).__name__}")
                             reply_message(reply_token, _msg)
 
                 elif text.strip().lower() in ("สถานะ", "status"):
