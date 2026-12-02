@@ -1706,5 +1706,13 @@ document.addEventListener('visibilitychange', function() {
     if(_viewMode === 'all') fetchAllRounds(); else fetchBeds();
   }
 });
+
+/* 💊 2 ธ.ค. 2569: เปิดหน้าต่างยาของผู้ป่วยจากหน้าอื่น (/hd/dashboard?med=<HN>) — ไม่ต้องมีการ์ดเตียงหรือเป็นวันฟอก */
+(function(){
+  try{
+    const hn = new URLSearchParams(location.search).get('med');
+    if(hn && /^[A-Za-z0-9\-]{1,20}$/.test(hn)) setTimeout(() => openMedPanel(hn), 300);
+  }catch(e){}
+})();
 </script>
 {% endblock %}

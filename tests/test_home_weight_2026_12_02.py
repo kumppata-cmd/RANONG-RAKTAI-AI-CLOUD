@@ -43,3 +43,10 @@ def test_dashboard_badges():
     d = T("hd_dashboard.html")
     assert "function hwBadges(" in d and "function hwShow(" in d and "hwBadges(b.home, b.checkin" in d
     assert "hwBadges(p.home, ci, p.hn, p.name)" in d
+
+
+def test_med_panel_deep_link():
+    d = T("hd_dashboard.html")
+    assert "new URLSearchParams(location.search).get('med')" in d and "openMedPanel(hn)" in d
+    pd = T("hd_patient_detail.html")
+    assert '/hd/dashboard?med={{ patient_hn | urlencode }}' in pd
