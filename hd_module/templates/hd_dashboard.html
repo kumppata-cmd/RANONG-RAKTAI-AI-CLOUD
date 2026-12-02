@@ -1421,6 +1421,13 @@ function renderMedPanel(d){
        + ' <button class="med-mini" style="background:#7c3aed;color:#fff" onclick="openReconcile()">🔀 เทียบกับรายการปัจจุบัน</button></div>';
     drafts.forEach(o=>{ h += medRow(o, true); });
   }
+  /* 🔍 2 ธ.ค. 2569: ยาที่ใช้อยู่ซ้ำกันเอง (ชื่อเรียกต่างกัน เช่น CaCO3 = Calcium carbonate) */
+  (d.dup_groups || []).forEach(g=>{
+    h += '<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:7px 10px;margin:6px 0;font-size:.8rem">'
+       + '🔍 <b style="color:#c2410c">อาจเป็นยาเดียวกัน ('+g.length+' รายการ)</b> — ตรวจแล้วกด ⏸ หยุด รายการที่ไม่ใช้'
+       + g.map(x=>'<div style="margin-top:3px">• '+_esc(x.drug)+' '+_esc(x.dose||'')+' '+_esc(x.frequency||'')
+         +' <button class="med-mini" onclick="stopMed('+x.id+')">⏸ หยุด</button></div>').join('') + '</div>';
+  });
   h += '<div style="font-weight:700;font-size:.85rem;margin:8px 0 4px">รายการยา ('+rest.filter(o=>o.active).length+')</div>';
   if(!rest.length) h += '<div style="color:var(--fg-dim);font-size:.8rem">ยังไม่มี</div>';
   rest.forEach(o=>{ h += medRow(o, false); });

@@ -182,6 +182,32 @@ def build(conn, doc_index=None, ops_snap=None, registry_report=None, registry_mo
                                               "at": (r[3] + timedelta(hours=7)).strftime("%H:%M") if r[3] else ""} for r in un]}
     if un:
         out["problems"].append(f"แจ้งเตือน HD ยังไม่รับทราบ {len(un)} รายการ (เกิน 30 นาที)")
+    # 9) 🔍 ยาที่ใช้อยู่ซ้ำกันเอง (ชื่อเรียกต่างกัน) — 2 ธ.ค. 2569
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+    try:
+        from .medications import active_duplicates
+        pats = _q(cur, "lh_medp", """SELECT DISTINCT p.id, p.hn FROM hd_patient_mapping p
+                                     JOIN hd_medication_orders o ON o.patient_id = p.id AND o.is_active = TRUE
+                                     WHERE p.is_active = TRUE ORDER BY p.hn""") or []
+        dups = []
+        for pid, hn in pats:
+            _sp(cur, "SAVEPOINT lh_dup")
+            try:
+                g = active_duplicates(cur, pid)
+                _sp(cur, "RELEASE SAVEPOINT lh_dup")
+            except Exception:  # noqa: BLE001
+                _sp(cur, "ROLLBACK TO SAVEPOINT lh_dup")
+                g = []
+            for x in g:
+                dups.append({"hn": hn, "drugs": [i["drug"] for i in x["items"]]})
+        out["sections"]["med_dups"] = {"items": dups[:MAX_LIST], "n": len(dups)}
+        if dups:
+            out["problems"].append(f"ยาซ้ำในรายการยาปัจจุบัน {len(dups)} จุด (ชื่อเรียกต่างกัน)")
+    except Exception as e:  # noqa: BLE001
+        logger.info("link health med dups: %s", type(e).__name__)
     # 8) ✍️ คำสั่งแพทย์วันนี้ที่ยังไม่มีผู้รับ (ระยะ 2 ข้อ 5 · มีเมื่อเปิด order_ack แล้วเท่านั้น)
     try:
         conn.rollback()

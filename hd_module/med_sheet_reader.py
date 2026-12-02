@@ -245,7 +245,11 @@ def analyze(raw: dict) -> dict:
         })
     seen = {}
     for it in items_out:
-        k = it["canonical"] or it["drug"].lower()
+        try:   # 2 ธ.ค. 2569: ชื่อเรียกอื่นที่ FORMULARY ไม่รู้จัก (เช่น Lasix/Furosemide) ก็นับซ้ำ
+            from .drug_synonyms import canon as _syn
+            k = it["canonical"] or _syn(it["drug"]) or it["drug"].lower()
+        except Exception:  # noqa: BLE001
+            k = it["canonical"] or it["drug"].lower()
         if k in seen:
             it["flags"].append("duplicate")
         seen[k] = True

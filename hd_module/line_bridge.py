@@ -130,6 +130,12 @@ def med_change(hn, action, drug_name, old_value="", new_value="", reason="", who
             rows = cur.fetchall()
             k = _drugkey(drug)
             match = [x for x in rows if k and (k in _drugkey(x[1]) or _drugkey(x[1]) in k)] if k else []
+            if not match and k:      # 2 ธ.ค. 2569: "หยุด Sodamint" เจอ "Sodium bicarbonate" (ชื่อเรียกอื่นของยาเดียวกัน)
+                try:
+                    from .drug_synonyms import same_drug as _sd
+                    match = [x for x in rows if _sd(drug, x[1])]
+                except Exception:  # noqa: BLE001
+                    match = []
             done, ids = "", []
             if action == "stop":
                 for x in match:

@@ -79,7 +79,9 @@ def find_active_same(cur, patient_id, drug, dose, frequency):
         return m[0] if m else None
     k, fk = _norm(drug), _freqkey(frequency)
     for rid, dn, ds, fq in cur.fetchall():
-        if _norm(dn) != k or _freqkey(fq) != fk:
+        if _freqkey(fq) != fk:
+            continue
+        if _norm(dn) != k and not same_name(drug, dn):     # 2 ธ.ค. 2569: ชื่อเรียกอื่น + ขนาดเท่ากัน = ยาเดียวกัน
             continue
         n1, n2 = _dnum(dose), _dnum(ds)
         if (n1 is not None and n2 is not None and float(n1) == float(n2)) or (n1 is None and n2 is None and _dosekey(dose) == _dosekey(ds)):
@@ -111,7 +113,16 @@ def dedup_pending_drafts(cur, patient_id=None, who="system"):
 
 
 def _drugkey(s):
-    """ชื่อยาแบบตัดขนาด/หน่วยทิ้ง — ให้ 'Amlodipine 5 mg' ชนกับ 'Amlodipine 10 mg' ได้."""
+    """ชื่อยาแบบตัดขนาด/หน่วยทิ้ง — ให้ 'Amlodipine 5 mg' ชนกับ 'Amlodipine 10 mg' ได้.
+    2 ธ.ค. 2569: ชื่อเรียกอื่นของยาเดียวกัน (CaCO3 = Calcium carbonate · Sodamint = Sodium bicarbonate · Lasix = Furosemide)
+    → คีย์เดียวกัน (drug_synonyms) · ไม่รู้จัก = วิธีเดิม"""
+    try:
+        from .drug_synonyms import canon
+        c = canon(s)
+        if c:
+            return re.sub(r"[^a-zก-๙]+", "", c)
+    except Exception:  # noqa: BLE001
+        pass
     s = (s or "").lower()
     s = re.sub(r"\d+(\.\d+)?", " ", s)
     s = re.sub(r"\b(mg|mcg|g|ml|iu|u|unit|units|tab|tabs|cap|caps)\b", " ", s)
@@ -244,6 +255,30 @@ def _norm_txt(s):
     return re.sub(r"\s+", " ", (s or "").strip().lower())
 
 
+def same_name(a, b):
+    """ชื่อเดียวกัน: ข้อความตรงกัน หรือ ชื่อเรียกอื่นของยาเดียวกัน + ขนาดในชื่อเท่ากัน (CaCO3 1500 = Calcium carbonate 1500 mg)"""
+    if _norm_txt(a) == _norm_txt(b):
+        return True
+    try:
+        from .drug_synonyms import same_drug, strengths
+        return same_drug(a, b) and strengths(a) == strengths(b)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def active_duplicates(cur, patient_id):
+    """🔍 ยาที่ใช้อยู่ (is_active) ซ้ำกันเอง — รวมชื่อเรียกต่างกัน → [{"key", "items": [{id, drug, dose, frequency}]}]"""
+    cur.execute("""SELECT id, drug_name, dose, frequency FROM hd_medication_orders
+                   WHERE patient_id = %s AND is_active = TRUE AND COALESCE(verify_status, 'confirmed') NOT IN ('rejected', 'merged')
+                   ORDER BY id""", (patient_id,))
+    groups = {}
+    for oid, dn, ds, fq in cur.fetchall():
+        k = _drugkey(dn)
+        if k:
+            groups.setdefault(k, []).append({"id": oid, "drug": dn, "dose": ds or "", "frequency": fq or ""})
+    return [{"key": k, "items": v} for k, v in groups.items() if len(v) > 1]
+
+
 def reconcile(cur, patient_id):
     """ข้อ 2 (แพทย์สั่ง): เทียบ 'ร่างยาจากใบใหม่ (ai_draft)' กับ 'รายการปัจจุบัน'
     คืน {new, changed, same, missing} — จับคู่ด้วยชื่อยาแบบตัดขนาด (_drugkey)."""
@@ -272,7 +307,7 @@ def reconcile(cur, patient_id):
         matched_ids.add(c["id"])
         if _norm_txt(d["dose"]) == _norm_txt(c["dose"]) and \
                 _norm_txt(d["frequency"]) == _norm_txt(c["frequency"]) and \
-                _norm_txt(d["drug"]) == _norm_txt(c["drug"]):
+                same_name(d["drug"], c["drug"]):
             out["same"].append({"draft": d, "current": c})
         else:
             out["changed"].append({"draft": d, "current": c})

@@ -4555,6 +4555,33 @@ def _med_hard_flag(notes):
     return ("⚠️" in rest) or ("🚨" in rest) or ("หยุด" in rest) or ("hold" in rest.lower())
 
 
+@hd_bp.route("/medications/duplicates", methods=["GET"])
+@require_role("physician", "admin")
+def medications_duplicates_all():
+    """🔍 ตรวจยาซ้ำทั้งคลินิก (2 ธ.ค. 2569): ผู้ป่วย active ที่มียาใช้อยู่ซ้ำกันเอง (รวมชื่อเรียกต่างกัน) — อ่านอย่างเดียว"""
+    from .medications import active_duplicates
+    out = []
+    try:
+        conn = _hd_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT DISTINCT p.id, p.hn, p.patient_name FROM hd_patient_mapping p
+                               JOIN hd_medication_orders o ON o.patient_id = p.id AND o.is_active = TRUE
+                               WHERE p.is_active = TRUE ORDER BY p.hn""")
+                pats = cur.fetchall()
+                for pid, hn, name in pats:
+                    g = active_duplicates(cur, pid)
+                    if g:
+                        out.append({"hn": hn, "name": name or "", "groups": [x["items"] for x in g]})
+            conn.rollback()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("med duplicates all: %s", type(e).__name__)
+        return jsonify({"patients": [], "error": "โหลดไม่สำเร็จ"}), 500
+    return jsonify({"patients": out, "n": len(out)})
+
+
 @hd_bp.route("/patients/<hn>/medications/<int:oid>/smart-accept", methods=["POST"])
 @require_role("physician", "admin")
 def medication_smart_accept(hn, oid):
@@ -15420,7 +15447,20 @@ def get_patient_medications(hn):
                 conn.close()
             except Exception:
                 allergies = None
-        return jsonify({"orders": orders, "allergies": allergies or "",
+        # 🔍 2 ธ.ค. 2569: ยาที่ใช้อยู่ซ้ำกันเอง (รวมชื่อเรียกต่างกัน เช่น CaCO3 = Calcium carbonate)
+        dup_groups = []
+        try:
+            from .medications import _drugkey as _dk
+            _g = {}
+            for o in orders:
+                if o["active"] and o["verify_status"] not in ("rejected", "merged", "ai_draft"):
+                    k = _dk(o["drug"])
+                    if k:
+                        _g.setdefault(k, []).append({"id": o["id"], "drug": o["drug"], "dose": o["dose"], "frequency": o["frequency"]})
+            dup_groups = [v for v in _g.values() if len(v) > 1]
+        except Exception as _dge:  # noqa: BLE001
+            logger.info("med dup groups: %s", type(_dge).__name__)
+        return jsonify({"orders": orders, "allergies": allergies or "", "dup_groups": dup_groups,
                         "pending": sum(1 for o in orders if o["verify_status"] in ("pending", "ai_draft"))})
     except Exception as e:
         logger.error("get_medications error: %s", e)
