@@ -17,6 +17,9 @@ class _Cur:
             raise RuntimeError("relation does not exist")
         if "COUNT(*) FROM hd_patient_mapping" in sql:
             self.rows = [(59,)]
+        elif "SELECT schedule_days FROM hd_patient_mapping" in sql:
+            # 2 ธ.ค. 2569: นับแบบแยกคำวัน — 12 พ.ย. 2569 = วันพฤหัส: 59 คน 'อ/พฤ/ส' + 7 คน 'จ/พ/ศ' (เดิม LIKE '%พฤ%' ไม่ชน แต่ '%พ%' ของวันพุธชน)
+            self.rows = [("อ/พฤ/ส",)] * 59 + [("จ/พ/ศ",)] * 7
         elif "GROUP BY 1" in sql:
             self.rows = [("morning", 20), ("afternoon", 18)]
         elif "hd_clinical_alerts a" in sql:

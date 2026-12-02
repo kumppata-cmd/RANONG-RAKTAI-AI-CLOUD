@@ -11730,13 +11730,17 @@ def _bed_dashboard_impl():
             if today_th:
                 conn2 = psycopg2.connect(db_url, connect_timeout=5)
                 with conn2.cursor() as cur:
+                    # 2 ธ.ค. 2569: แยกคำวัน (เดิม ILIKE '%พ%' ติดคนนัดวันพฤหัส · '%อ%' ติดวันอาทิตย์)
+                    from .schedule_days import on_day as _on_day
                     cur.execute("""
                         SELECT hn, patient_name, vascular_access, schedule_days
                         FROM hd_patient_mapping
-                        WHERE is_active = TRUE AND schedule_days ILIKE %s
+                        WHERE is_active = TRUE AND schedule_days IS NOT NULL
                         ORDER BY hn
-                    """, (f"%{today_th}%",))
+                    """)
                     for row in cur.fetchall():
+                        if not _on_day(row[3], target_date.weekday()):
+                            continue
                         today_patients.append({
                             "hn": row[0], "name": row[1],
                             "va": row[2], "schedule": row[3],
@@ -11834,7 +11838,8 @@ def _bed_dashboard_impl():
             reg = current_app.config["MASTER_REGISTRY"]
             for p in reg.list_all():
                 sched = getattr(p, "dialysis_schedule", "") or ""
-                if today_th and today_th in sched:
+                from .schedule_days import on_day as _on_day
+                if today_th and _on_day(sched, target_date.weekday()):
                     today_count += 1
         except Exception:
             pass
@@ -13864,20 +13869,23 @@ def auto_assign_beds():
 
         # วันนี้ภาษาไทย
         day_map = {0: "จ", 1: "อ", 2: "พ", 3: "พฤ", 4: "ศ", 5: "ส", 6: "อา"}
-        today_th = day_map.get(_thai_today().weekday(), "")
+        _wd_auto = _thai_today().weekday()
+        today_th = day_map.get(_wd_auto, "")
         if not today_th:
             conn.close()
             return jsonify({"assigned": 0, "message": "ไม่มีรอบฟอกวันนี้"})
 
         # ดึงผู้ป่วยที่มีตารางวันนี้
         with conn.cursor() as cur:
+            # 2 ธ.ค. 2569: แยกคำวัน (เดิม ILIKE จัดเตียงให้คนนัดวันพฤหัสในวันพุธ / คนนัดวันอาทิตย์ในวันอังคาร)
+            from .schedule_days import on_day as _on_day
             cur.execute("""
-                SELECT id, hn, patient_name, vascular_access
+                SELECT id, hn, patient_name, vascular_access, schedule_days
                 FROM hd_patient_mapping
-                WHERE is_active = TRUE AND schedule_days ILIKE %s
+                WHERE is_active = TRUE AND schedule_days IS NOT NULL
                 ORDER BY hn
-            """, (f"%{today_th}%",))
-            patients = cur.fetchall()
+            """)
+            patients = [r[:4] for r in cur.fetchall() if _on_day(r[4], _wd_auto)]
 
         # ดึงเตียงที่ถูกใช้แล้ว
         with conn.cursor() as cur:
@@ -17527,11 +17535,12 @@ def morning_brief_data():
             day_map = {0: "จ", 1: "อ", 2: "พ", 3: "พฤ", 4: "ศ", 5: "ส", 6: "อา"}
             today_th = day_map.get(today.weekday(), "")
             if today_th:
+                from .schedule_days import on_day as _on_day
                 cur.execute("""
-                    SELECT COUNT(*) FROM hd_patient_mapping
-                    WHERE is_active = TRUE AND schedule_days ILIKE %s
-                """, (f"%{today_th}%",))
-                result["today_patients"] = cur.fetchone()[0]
+                    SELECT schedule_days FROM hd_patient_mapping
+                    WHERE is_active = TRUE AND schedule_days IS NOT NULL
+                """)
+                result["today_patients"] = sum(1 for r in cur.fetchall() if _on_day(r[0], today.weekday()))
 
             # Pending alerts
             try:

@@ -45,10 +45,10 @@ def collect(conn, today=None):
            "no_order": [], "dialyzer": [], "low_hb": [], "water_overdue": None,
            "expiring": [], "incidents_open": 0}
     with conn.cursor() as cur:
-        letter = DAY_LETTER[today.weekday()]
-        r = _q(cur, "SELECT COUNT(*) FROM hd_patient_mapping WHERE is_active = TRUE AND schedule_days ILIKE %s",
-               (f"%{letter}%",))
-        out["today_patients"] = r[0][0] if r else 0
+        # 2 ธ.ค. 2569: แยกคำวัน (เดิม ILIKE '%พ%' นับคนนัดวันพฤหัสรวมในวันพุธ)
+        from .schedule_days import on_day as _on_day
+        r = _q(cur, "SELECT schedule_days FROM hd_patient_mapping WHERE is_active = TRUE AND schedule_days IS NOT NULL")
+        out["today_patients"] = sum(1 for x in r if _on_day(x[0], today.weekday()))
         for row in _q(cur, """SELECT COALESCE(shift,'morning'), COUNT(*) FROM hd_sessions
                               WHERE session_date = %s AND status IN ('scheduled','in_progress','completed')
                               GROUP BY 1""", (today.isoformat(),)):

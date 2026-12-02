@@ -7,14 +7,11 @@
 ⚙️ nurse_morning_brief: off (ค่าเริ่ม) · on
 """
 import logging
-import re
 
 logger = logging.getLogger(__name__)
 
 THAI_DAYS = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"]
 THAI_MONTHS = ["", "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
-DAY_TOKENS = {"จ": 0, "อ": 1, "พ": 2, "พฤ": 3, "ศ": 4, "ส": 5, "อา": 6,
-              "จันทร์": 0, "อังคาร": 1, "พุธ": 2, "พฤหัส": 3, "พฤหัสบดี": 3, "ศุกร์": 4, "เสาร์": 5, "อาทิตย์": 6}
 MAX_LIST = 12
 
 
@@ -34,12 +31,9 @@ def brief_hour(get_setting):
 
 
 def schedule_weekdays(text):
-    """'จ/พ/ศ' → {0, 2, 4} (แยกคำ — 'พ' ไม่ชน 'พฤ', 'อ' ไม่ชน 'อา')"""
-    out = set()
-    for p in re.split(r"[/,\-\s.]+", str(text or "").strip()):
-        if p in DAY_TOKENS:
-            out.add(DAY_TOKENS[p])
-    return out
+    """'จ/พ/ศ' → {0, 2, 4} (แยกคำ — 'พ' ไม่ชน 'พฤ', 'อ' ไม่ชน 'อา') · ใช้ตัวอ่านกลาง schedule_days"""
+    from .schedule_days import weekdays
+    return weekdays(text)
 
 
 def _sp(cur, name, sql, params=None):

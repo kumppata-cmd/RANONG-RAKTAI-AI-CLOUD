@@ -98,9 +98,11 @@ def _today(cur, day, label="วันนี้"):
 
 def _tomorrow(cur, today):
     tm = today + timedelta(days=1)
-    letter = DAY_LETTER[tm.weekday()]
-    rows = _q(cur, """SELECT patient_name, hn, vascular_access FROM hd_patient_mapping
-                      WHERE is_active = TRUE AND schedule_days ILIKE %s ORDER BY patient_name""", (f"%{letter}%",))
+    # 2 ธ.ค. 2569: แยกคำวัน (เดิม ILIKE '%พ%' ติดคนนัดวันพฤหัส)
+    from .schedule_days import on_day as _on_day
+    rows = [r[:3] for r in _q(cur, """SELECT patient_name, hn, vascular_access, schedule_days FROM hd_patient_mapping
+                                     WHERE is_active = TRUE AND schedule_days IS NOT NULL ORDER BY patient_name""")
+            if _on_day(r[3], tm.weekday())]
     if not rows:
         return f"📅 พรุ่งนี้ (วัน{DAY_TH[tm.weekday()]}) ยังไม่มีผู้ป่วยที่ตั้งตารางไว้"
     L = [f"📅 พรุ่งนี้ วัน{DAY_TH[tm.weekday()]} {tm.day}/{tm.month} — {len(rows)} คน (ตามตารางประจำ)"]

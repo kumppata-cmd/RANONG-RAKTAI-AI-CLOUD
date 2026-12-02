@@ -236,17 +236,16 @@ def send_prehd_checkins(push_fn, db_url, get_setting=None):
     from .blueprint import _resolve_patient_line_id
     out = {"sent": 0, "no_line": 0, "blocked": 0}
     today = datetime.now(_THAI_TZ).date()
-    day_letter = _DAY_LETTER[today.weekday()]
     day_str = today.strftime("%Y%m%d")
     conn = psycopg2.connect(db_url, connect_timeout=5)
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
-            cur.execute("""SELECT hn, patient_name FROM hd_patient_mapping
-                           WHERE is_active = TRUE AND schedule_days IS NOT NULL
-                             AND schedule_days LIKE %s ORDER BY patient_name""",
-                        (f"%{day_letter}%",))
-            roster = cur.fetchall()
+            # 2 ธ.ค. 2569: เดิม LIKE '%พ%' → วันพุธได้คนนัดวันพฤหัส · วันอังคารได้คนนัดวันอาทิตย์ — แยกคำวันแทน
+            from .schedule_days import on_day as _on_day
+            cur.execute("""SELECT hn, patient_name, schedule_days FROM hd_patient_mapping
+                           WHERE is_active = TRUE AND schedule_days IS NOT NULL ORDER BY patient_name""")
+            roster = [(r[0], r[1]) for r in cur.fetchall() if _on_day(r[2], today.weekday())]
             # กันส่งซ้ำ: ใครเช็คอินแล้ววันนี้ ข้าม
             cur.execute("SELECT hn FROM hd_prehd_checkins WHERE checkin_date = %s", (today,))
             done = {r[0] for r in cur.fetchall()}
