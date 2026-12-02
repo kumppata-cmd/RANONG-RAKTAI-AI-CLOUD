@@ -19,3 +19,12 @@ def test_no_utc_label_in_line_texts():
     assert "timedelta(hours=7)).strftime('%H:%M')} น." in c
     b = open(os.path.join(ROOT, "hd_module", "blueprint.py"), encoding="utf-8").read()
     assert "WHERE DATE(created_at) = %s AND acknowledged = FALSE" not in b
+
+
+def test_handover_alert_line_and_day_start():
+    from hd_module.shift_handover import _thai_day_start_utc_naive, alert_line
+    a = {"title": "งด ESA ไม่ระบุเหตุผล — นายเหรา จิตรภักดี (HN 1)", "patient": "นายเหรา จิตรภักดี", "bed": 5, "severity": "warning"}
+    assert alert_line(a) == "งด ESA ไม่ระบุเหตุผล — นายเหรา จิตรภักดี (HN 1) — เตียง 5"          # ชื่อไม่ซ้ำ
+    assert alert_line({"title": "ความดันตก (IDH)", "patient": "นายก", "bed": 12}) == "ความดันตก (IDH) — นายก เตียง 12"
+    assert _thai_day_start_utc_naive(datetime(2026, 12, 2, 11, 5, tzinfo=timezone.utc)) == datetime(2026, 12, 1, 17, 0)
+    assert _thai_day_start_utc_naive(datetime(2026, 12, 2, 17, 30, tzinfo=timezone.utc)) == datetime(2026, 12, 2, 17, 0)

@@ -934,10 +934,11 @@ function openShiftSummary(){
       '<div style="display:flex;gap:10px;margin-bottom:10px;font-size:.9rem;font-weight:700">' +
         '<span style="color:var(--accent)">กำลังฟอก ' + act.length + '</span>' +
         '<span style="color:var(--success)">เสร็จแล้ว ' + comp.length + '</span>' +
-        '<span style="color:var(--danger)">Alert ค้าง ' + al.length + '</span></div>' +
+        '<span style="color:var(--danger)">Alert วันนี้ค้าง ' + al.length + '</span></div>' +
       '<b style="font-size:.85rem">💉 กำลังฟอก</b>' + li(act, bedTxt) +
       '<b style="font-size:.85rem">✅ เสร็จแล้ว</b>' + li(comp, bedTxt) +
-      '<b style="font-size:.85rem">🚨 Alert ที่ยังไม่ได้รับทราบ</b>' + li(al, a=>'<li>'+(a.title||a.text||a)+'</li>') +
+      '<b style="font-size:.85rem">🚨 Alert วันนี้ที่ยังไม่ได้รับทราบ</b>' + li(al, a=>'<li>'+(a.title||a.text||a)+'</li>') +
+      (d.older_unacked ? '<div style="font-size:.8rem;margin:-4px 0 10px">🗂 ค้างจากวันก่อน '+d.older_unacked+' รายการ — <a href="/hd/alerts">เปิดหน้าแจ้งเตือน</a></div>' : '') +
       '<div style="display:flex;gap:8px;margin-top:12px">' +
         '<button class="btn btn-outline" style="flex:1" onclick="document.getElementById(\'shiftSumOverlay\').style.display=\'none\'">ปิด</button>' +
         '<button class="btn btn-primary" style="flex:1;background:var(--success);border:none" onclick="document.getElementById(\'shiftSumOverlay\').style.display=\'none\';shiftHandover()">📤 ส่ง LINE ต่อเวร</button></div>';

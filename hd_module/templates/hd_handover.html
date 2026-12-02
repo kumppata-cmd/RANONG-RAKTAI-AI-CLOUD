@@ -70,12 +70,16 @@ async function loadShift(shift){
 
     // Pending alerts
     if(d.pending_alerts && d.pending_alerts.length){
-      h += `<div class="card" style="margin-bottom:12px;padding:12px;border-left:4px solid var(--danger,red)"><h3 style="margin:0 0 8px">🚨 Alert ยังไม่ตอบรับ (${d.pending_alerts.length})</h3>`;
+      h += `<div class="card" style="margin-bottom:12px;padding:12px;border-left:4px solid var(--danger,red)"><h3 style="margin:0 0 8px">🚨 วันนี้ยังไม่ตอบรับ (${d.pending_alerts.length})</h3>`;
       d.pending_alerts.forEach(a=>{
         const em = a.severity==='critical'?'🔴':'⚠️';
-        h += `<div style="padding:4px 0">${em} ${a.title} — ${a.patient} เตียง ${a.bed}</div>`;
+        const nm = (a.patient && String(a.title||'').indexOf(a.patient) < 0) ? a.patient + ' ' : '';
+        h += `<div style="padding:4px 0">${em} ${a.title} — ${nm}เตียง ${a.bed}</div>`;
       });
       h += '</div>';
+    }
+    if(d.older_unacked){
+      h += `<div class="card" style="margin-bottom:12px;padding:10px 12px">🗂 ค้างจากวันก่อน ${d.older_unacked} รายการ — <a href="/hd/alerts">เปิดหน้าแจ้งเตือน</a></div>`;
     }
 
     el.innerHTML = h || '<div style="text-align:center;color:var(--fg-muted)">ไม่มีข้อมูล</div>';

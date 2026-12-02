@@ -20,6 +20,28 @@ def _thai_now_text(now=None):
     return f"{t.strftime('%H:%M')} น. · {t.day} {_TH_MONTHS[t.month]} {t.year + 543}"
 
 
+MAX_ALERT_LINES = 10
+
+
+def _thai_day_start_utc_naive(now=None):
+    """เที่ยงคืนวันนี้ (ไทย) เป็นเวลา UTC แบบ naive — ตรงกับ created_at ที่เก็บใน DB"""
+    t = (now or datetime.now(timezone.utc)).astimezone(timezone.utc) + timedelta(hours=7)
+    return datetime(t.year, t.month, t.day) - timedelta(hours=7)
+
+
+def alert_line(a):
+    """'⚠️ title — ชื่อ เตียง N' · ถ้าชื่อผู้ป่วยอยู่ใน title แล้ว ไม่ใส่ซ้ำ (2 ธ.ค. 2569)"""
+    title = (a.get("title") or "").strip()
+    name = (a.get("patient") or "").strip()
+    who = "" if (not name or name in title) else f"{name} "
+    return f"{title} — {who}เตียง {a.get('bed') if a.get('bed') is not None else '-'}"
+
+
+def _base_url():
+    return (os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("BASE_URL")
+            or "https://ranong-raktai-ai-cloud.onrender.com").rstrip("/")
+
+
 def generate_handover_summary(db_url: str, shift: str = "morning") -> dict:
     """สร้างสรุปส่งต่อเวร
 
@@ -102,21 +124,25 @@ def generate_handover_summary(db_url: str, shift: str = "morning") -> dict:
                     "actual_uf": r[3], "notes": r[4] or "",
                 })
 
-        # Unacknowledged alerts
+        # Unacknowledged alerts — 2 ธ.ค. 2569 (แพทย์อนุมัติ): แยก "วันนี้" (รายละเอียดครบ) กับ "ค้างจากวันก่อน" (จำนวน + ลิงก์)
+        #   เดิมรวมทุกวัน LIMIT 10 → ตัวเลขปนของเก่า เวรถัดไปไม่รู้ว่าอันไหนเป็นงานวันนี้ · ไม่ซ่อนอะไร
+        day_start = _thai_day_start_utc_naive()
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT a.severity, a.title, p.patient_name, s.bed_number
+                SELECT a.severity::text, a.title, p.patient_name, s.bed_number
                 FROM hd_clinical_alerts a
                 JOIN hd_sessions s ON s.id = a.session_id
                 JOIN hd_patient_mapping p ON p.id = s.patient_id
-                WHERE a.acknowledged = FALSE
-                ORDER BY a.created_at DESC LIMIT 10
-            """)
+                WHERE a.acknowledged = FALSE AND a.created_at >= %s
+                ORDER BY CASE a.severity::text WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, a.created_at DESC
+            """, (day_start,))
             for r in cur.fetchall():
                 result["pending_alerts"].append({
                     "severity": r[0], "title": r[1],
                     "patient": r[2], "bed": r[3],
                 })
+            cur.execute("SELECT COUNT(*) FROM hd_clinical_alerts WHERE acknowledged = FALSE AND created_at < %s", (day_start,))
+            result["older_unacked"] = int(cur.fetchone()[0] or 0)
 
         conn.close()
 
@@ -153,10 +179,15 @@ def generate_handover_summary(db_url: str, shift: str = "morning") -> dict:
             msg_lines.append(f"\n✅ เสร็จแล้ว {len(result['completed_beds'])} เตียง")
 
         if result["pending_alerts"]:
-            msg_lines.append(f"\n🚨 Alert ยังไม่ ack: {len(result['pending_alerts'])} รายการ")
-            for a in result["pending_alerts"][:3]:
+            pa = result["pending_alerts"]
+            msg_lines.append(f"\n🚨 วันนี้ยังไม่ ack: {len(pa)} รายการ")
+            for a in pa[:MAX_ALERT_LINES]:
                 emoji = "🔴" if a["severity"] == "critical" else "⚠️"
-                msg_lines.append(f"  {emoji} {a['title']} — {a['patient']} เตียง {a['bed']}")
+                msg_lines.append(f"  {emoji} {alert_line(a)}")
+            if len(pa) > MAX_ALERT_LINES:
+                msg_lines.append(f"  …และอีก {len(pa) - MAX_ALERT_LINES} รายการ")
+        if result.get("older_unacked"):
+            msg_lines.append(f"\n🗂 ค้างจากวันก่อน: {result['older_unacked']} รายการ → {_base_url()}/hd/alerts")
 
         result["line_message"] = "\n".join(msg_lines)
         return result
