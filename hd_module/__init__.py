@@ -747,12 +747,19 @@ def _auto_backup_hd_tables():
                         len(tables), bucket_name, blob_path)
 
             # Cleanup old backups (keep last 7)
-            prefix = "backups/hd_backup_"
-            blobs = sorted(bucket.list_blobs(prefix=prefix),
-                           key=lambda b: b.name, reverse=True)
-            for old_blob in blobs[7:]:
-                old_blob.delete()
-                logger.info("HD backup: deleted old backup %s", old_blob.name)
+            # 3 ธ.ค. 2569: แยกจากการอัปโหลด — บัญชีบริการไม่มีสิทธิ์ลบ (403) → เดิม log ว่า "upload failed" ทั้งที่อัปโหลดสำเร็จ
+            #   และเขียนไฟล์สำรองซ้ำลง /tmp · ตอนนี้: ลบไม่ได้ = แจ้งครั้งเดียว แล้วหยุดลอง (ไฟล์ใหม่ปลอดภัยอยู่แล้ว)
+            try:
+                prefix = "backups/hd_backup_"
+                blobs = sorted(bucket.list_blobs(prefix=prefix),
+                               key=lambda b: b.name, reverse=True)
+                for old_blob in blobs[7:]:
+                    old_blob.delete()
+                    logger.info("HD backup: deleted old backup %s", old_blob.name)
+            except Exception as cl_err:  # noqa: BLE001
+                logger.info("HD backup: saved OK · cleanup of old backups skipped (%s) — "
+                            "ต้องการให้ลบไฟล์เก่าอัตโนมัติ: เพิ่มสิทธิ์ storage.objects.delete ให้บัญชีบริการ",
+                            type(cl_err).__name__)
         except Exception as gcs_err:
             logger.warning("HD backup: GCS upload failed: %s", gcs_err)
             # Fallback: save to /tmp

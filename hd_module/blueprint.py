@@ -5868,7 +5868,7 @@ def hd_login():
 
         if not row:
             conn.close()
-            log_action(action="login.failed", resource_type="auth",
+            log_action(user_id=None, action="login.failed", resource_type="auth",   # 3 ธ.ค. 2569: เดิมขาด user_id → TypeError → 500
                        new_values={"username": username, "reason": "not_found"},
                        ip_address=request.remote_addr or "")
             return jsonify({"error": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"}), 401
@@ -5911,7 +5911,7 @@ def hd_login():
                 """, (new_fails, lock_until, user_id))
                 conn.commit()
             conn.close()
-            log_action(action="login.failed", resource_type="auth",
+            log_action(user_id=None, action="login.failed", resource_type="auth",   # 3 ธ.ค. 2569: เดิมขาด user_id → TypeError → 500
                        new_values={"username": username, "reason": "bad_password"},
                        ip_address=request.remote_addr or "")
             return jsonify({"error": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"}), 401
@@ -7239,26 +7239,32 @@ def _auto_worksheet_on_complete(session_id):
     result = {"ok": True, "filename": fname}
 
     # Upload to GCS (HD-Records/WorkSheets/YYYY-MM/)
+    # 3 ธ.ค. 2569 (แพทย์อนุมัติ): เดิม import _gcs_upload_bytes / _send_line_to_nurse_group ที่ไม่มีอยู่ → ไม่เคยทำงาน
+    #   → ใช้ตัวอัปโหลดเดียวกับสำเนา HD-Records (StorageGCS ที่ยืนยันตัวตนแล้ว)
     try:
-        from . import _gcs_upload_bytes
-        now = _thai_now()
-        gcs_path = f"HD-Records/WorkSheets/{now.strftime('%Y-%m')}/{fname}"
-        url = _gcs_upload_bytes(pdf_bytes, gcs_path, content_type="application/pdf")
-        if url:
-            result["gcs_url"] = url
+        from flask import current_app
+        from .daily_records import gcs_upload_fn
+        up = gcs_upload_fn(current_app.config.get("STORAGE_OBJ"))
+        if up is None:
+            result["gcs"] = "no storage"
+        else:
+            now = _thai_now()
+            gcs_path = f"HD-Records/WorkSheets/{now.strftime('%Y-%m')}/{fname}"
+            up(gcs_path, pdf_bytes, "application/pdf")
+            result["gcs_path"] = gcs_path
             logger.info("worksheet uploaded: %s", gcs_path)
     except Exception as e:
-        logger.warning("worksheet GCS upload: %s", e)
+        logger.warning("worksheet GCS upload: %s", type(e).__name__)
 
-    # LINE notify nurse group (ข้อ 4)
+    # LINE แจ้งกลุ่มพยาบาลทุกเตียงที่จบรอบ (~50 ข้อความ/วัน) → ⚙️ worksheet_line_notify ค่าเริ่ม off
     try:
-        base_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ranong-raktai-ai-cloud.onrender.com")
-        ws_url = f"{base_url}/hd/sessions/{session_id}/worksheet.pdf"
-        from . import _send_line_to_nurse_group
-        _send_line_to_nurse_group(f"📋 Work Sheet พร้อมแล้ว\n{fname}\n{ws_url}")
-        result["line_sent"] = True
+        if str(get_setting_value("worksheet_line_notify", "off") or "off").strip().lower() in ("on", "true", "1", "yes"):
+            base_url = os.environ.get("RENDER_EXTERNAL_URL", "https://ranong-raktai-ai-cloud.onrender.com")
+            ws_url = f"{base_url}/hd/sessions/{session_id}/worksheet.pdf"
+            r = push_nurse_group(f"📋 Work Sheet พร้อมแล้ว\n{fname}\n{ws_url}", fallback_recipients=False) or {}
+            result["line_sent"] = bool(r.get("sent"))
     except Exception as e:
-        logger.warning("worksheet LINE notify: %s", e)
+        logger.warning("worksheet LINE notify: %s", type(e).__name__)
 
     return result
 
@@ -8607,6 +8613,10 @@ def record_vital(session_id):
     _dup = _idem_check_conn(session_id, _ikey)
     if _dup:
         return jsonify(_dup), 201
+    from .record_core import vital_range_error as _vre   # 3 ธ.ค. 2569: นอกช่วง = บอกพยาบาล (เดิมล้มเงียบ)
+    _verr = _vre(data.get("sbp"), data.get("dbp"), data.get("hr"))
+    if _verr:
+        return jsonify({"error": _verr}), 400
 
     log_action(
         user_id=g.get("hd_user_id"),
@@ -13632,6 +13642,7 @@ def update_settings():
         "patient_absent_report",                                      # 2 ธ.ค. 2569 ระยะ 2 ข้อ 6: เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (default off)
         "nurse_morning_brief", "nurse_brief_hour",                    # 2 ธ.ค. 2569 ระยะ 2 ข้อ 8: สรุปเช้ากลุ่มพยาบาล (default off · 08)
         "hd_docs_to_line",                                            # 2 ธ.ค. 2569 ระยะ 2 ข้อ 7: ค้นหา/ขอไฟล์ PDF รอบฟอก HD จาก LINE (default off)
+        "worksheet_line_notify",                                      # 3 ธ.ค. 2569: แจ้งกลุ่มพยาบาลเมื่อ Work Sheet พร้อม (ทุกเตียง · default off)
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400
@@ -14896,6 +14907,12 @@ def save_flowsheet_row(session_id):
     _dup = _idem_check_conn(session_id, _ikey)
     if _dup:
         return jsonify(_dup), 201
+    # (หลังเช็คส่งซ้ำ: คำขอซ้ำคืนผลเดิมเสมอ)
+    # 3 ธ.ค. 2569: ค่า BP/PR นอกช่วงที่ฐานข้อมูลรับ → แจ้งพยาบาลทันที (เดิมบันทึก Sheet ได้แต่ BP ไม่เข้าไทม์ไลน์/แจ้งเตือน แบบเงียบ)
+    from .record_core import vital_range_error as _vre
+    _verr = _vre(data.get("sbp"), data.get("dbp"), data.get("pr"))
+    if _verr:
+        return jsonify({"error": _verr}), 400
 
     try:
         import psycopg2
@@ -16694,7 +16711,7 @@ def quick_vital_entry(session_id):
             if vital_id is None:
                 conn.rollback()
                 conn.close()
-                return jsonify({"error": "บันทึกไม่สำเร็จ (ค่าอยู่นอกช่วงที่รับได้?)"}), 400
+                return jsonify({"error": _rv.get("error") or "บันทึกไม่สำเร็จ (ค่าอยู่นอกช่วงที่รับได้?)"}), 400
 
             # Evaluate alert rules (shared with the session page) + LINE physician
             new_alerts = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp, hr=hr) if _rv["created"] else []

@@ -25,6 +25,19 @@ BOOT_SQL = [
 ]
 
 
+# ช่วงที่ฐานข้อมูลยอมรับ (CHECK constraints ของ hd_vital_signs) — 3 ธ.ค. 2569: ตรวจก่อนถึง DB
+# เดิมค่าเกินช่วง (เช่น พิมพ์ SBP 1100) → INSERT ล้มเงียบ (log "record_vital failed") พยาบาลเห็น "บันทึกสำเร็จ"
+VITAL_LIMITS = (("sbp", "SBP", 30, 300), ("dbp", "DBP", 20, 200), ("hr", "PR", 20, 250))
+
+
+def vital_range_error(sbp=None, dbp=None, hr=None):
+    """→ ข้อความภาษาคน ถ้ามีค่านอกช่วง · None = ผ่าน"""
+    vals = {"sbp": _num(sbp), "dbp": _num(dbp), "hr": _num(hr)}
+    bad = [f"{label} {vals[k]} (ต้องอยู่ระหว่าง {lo}–{hi})" for k, label, lo, hi in VITAL_LIMITS
+           if vals[k] is not None and not lo <= vals[k] <= hi]
+    return ("ค่านอกช่วงที่บันทึกได้: " + " · ".join(bad) + " — ตรวจตัวเลขอีกครั้ง") if bad else None
+
+
 def norm_source(s):
     s = (s or "unknown").strip().lower()
     return s if s in SOURCES else "unknown"
@@ -51,6 +64,11 @@ def record_vital(cur, session_id, phase="intra", sbp=None, dbp=None, hr=None, te
     src = norm_source(source)
     out = {"id": None, "created": False, "duplicate_of": None, "source": src}
     if all(v is None for v in (sbp, dbp, hr, temp, spo2, rr)) and not symptoms:
+        return out
+    err = vital_range_error(sbp, dbp, hr)
+    if err:
+        out["error"] = err
+        logger.info("record_vital rejected (%s): out of range", src)
         return out
     ts = recorded_at or datetime.utcnow()
     cur.execute("SAVEPOINT rc_v")
@@ -89,6 +107,8 @@ def record_vital(cur, session_id, phase="intra", sbp=None, dbp=None, hr=None, te
 
 def update_vital(cur, vital_id, session_id, sbp=None, dbp=None, hr=None, temp=None, spo2=None, source=None):
     """แก้แถวเดิม (ช่องเวลา Sheet เดิม / แก้ Pre-HD) — COALESCE เฉพาะค่าที่ส่งมา · คืน True เมื่อแก้ได้"""
+    if vital_range_error(sbp, dbp, hr):
+        return False
     cur.execute("SAVEPOINT rc_vu")
     try:
         cur.execute("""UPDATE hd_vital_signs SET sbp = COALESCE(%s, sbp), dbp = COALESCE(%s, dbp), heart_rate = COALESCE(%s, heart_rate),

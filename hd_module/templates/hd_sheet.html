@@ -469,7 +469,7 @@ function saveEntry(){
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify(data)
   })
-  .then(r=>{if(!r.ok){ const err = new Error('HTTP '+r.status); err.http = r.status; throw err; } return r.json();})
+  .then(async r=>{if(!r.ok){ let m=''; try{ m=(await r.json()).error||''; }catch(_){} const err = new Error(m||('HTTP '+r.status)); err.http = r.status; throw err; } return r.json();})
   .then(d=>{
     if(d.error){ showToast('❌ '+d.error,'danger'); btn.disabled=false; btn.textContent='💾 บันทึก'; return; }
     /* Update local data */
@@ -494,7 +494,7 @@ function saveEntry(){
   .catch(e=>{
     /* network error (ไม่มี HTTP status) หรือ 5xx → เข้าคิว offline · 4xx = ข้อมูลผิด แจ้งตามเดิม */
     if(!e.http || e.http >= 500){ _queueIt(e.http ? 'server ขัดข้อง ('+e.http+')' : 'เน็ตหลุด'); return; }
-    showToast('❌ บันทึกไม่สำเร็จ: '+e.message,'danger');
+    showToast('❌ บันทึกไม่สำเร็จ: '+e.message,'danger', 8000);
     btn.disabled=false; btn.textContent='💾 บันทึก';
   });
 }

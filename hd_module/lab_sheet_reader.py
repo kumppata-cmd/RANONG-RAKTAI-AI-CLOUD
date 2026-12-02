@@ -416,7 +416,7 @@ def merge_passes(p1, p2):
 
 
 # ── เรียก Claude Vision ──────────────────────────────────────────────────────────────────────────
-VISION_TIMEOUT_S = 40
+VISION_TIMEOUT_S = 55   # 3 ธ.ค. 2569: max_tokens 12000 (รุ่นใหม่ "คิด" ก่อนตอบ) ใช้เวลานานขึ้น · 2 รอบยังต่ำกว่า gunicorn 120 วิ
 
 
 def _jpeg(img_bytes, max_side=2000):
@@ -469,7 +469,7 @@ def read_once(img_jpeg, api_key, ai_model_id, variant=0, post_fn=None):
     if not api_key:
         return None
     body = json.dumps({
-        "model": ai_model_id, "max_tokens": 6000,
+        "model": ai_model_id, "max_tokens": 12000,
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                          "data": base64.b64encode(img_jpeg).decode()}},
@@ -495,7 +495,7 @@ def read_once(img_jpeg, api_key, ai_model_id, variant=0, post_fn=None):
     txt = "".join(x.get("text", "") for x in (rj.get("content") or []) if x.get("type") == "text").strip()
     raw = mo.extract_json(txt)
     if raw is None:
-        logger.warning("lab-sheet claude: no JSON (stop=%s, len=%s)", rj.get("stop_reason"), len(txt))
+        logger.warning("lab-sheet claude: no JSON (stop=%s, len=%s, out_tokens=%s)", rj.get("stop_reason"), len(txt), (rj.get("usage") or {}).get("output_tokens"))
         return None
     return analyze(raw)
 

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
-VISION_TIMEOUT_S = 45
+VISION_TIMEOUT_S = 55   # 3 ธ.ค. 2569: max_tokens 12000 (รุ่นใหม่ "คิด" ก่อนตอบ) ใช้เวลานานขึ้น · 2 รอบยังต่ำกว่า gunicorn 120 วิ
 
 # ── พจนานุกรมยาของหน่วย: canonical → (aliases, class, unit ที่ถูก, ช่วงขนาดต่อครั้งที่สมเหตุสมผล) ──
 FORMULARY = {
@@ -318,7 +318,7 @@ def read_once(img_jpeg: bytes, api_key: str, ai_model_id: str, variant: int = 0,
     from . import machine_ocr as mo
     if not api_key:
         return None
-    body = json.dumps({"model": ai_model_id, "max_tokens": 6000,
+    body = json.dumps({"model": ai_model_id, "max_tokens": 12000,
                        "messages": [{"role": "user", "content": [
                            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(img_jpeg).decode()}},
                            {"type": "text", "text": build_prompt(variant)}]}]}).encode("utf-8")
@@ -340,7 +340,7 @@ def read_once(img_jpeg: bytes, api_key: str, ai_model_id: str, variant: int = 0,
     txt = "".join(x.get("text", "") for x in (rj.get("content") or []) if x.get("type") == "text").strip()
     raw = mo.extract_json(txt)
     if not isinstance(raw, dict):
-        logger.warning("med-sheet claude: no JSON (stop=%s, len=%s)", rj.get("stop_reason"), len(txt))
+        logger.warning("med-sheet claude: no JSON (stop=%s, len=%s, out_tokens=%s)", rj.get("stop_reason"), len(txt), (rj.get("usage") or {}).get("output_tokens"))
         return None
     return analyze(raw)
 
