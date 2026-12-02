@@ -351,6 +351,16 @@
   </div>
 </div>
 
+<!-- 3 ธ.ค. 2569 (แพทย์อนุมัติ): ตอบกลับ LINE ล้ม → ส่ง push แทน -->
+<div class="card setting-card">
+  <div class="card-header"><span>📨 ตอบกลับ LINE ไม่สำเร็จ → ส่งแบบ push แทน</span><button class="btn btn-primary save-btn" onclick="saveSetting('line_reply_fallback_push')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_line_reply_fallback_push"><option value="on">เปิด — ถ้า LINE แจ้งว่า reply token ใช้ไม่ได้ (ตอบช้า/ตอบซ้ำ) ส่งข้อความเดิมแบบ push ถึงผู้ส่งหรือกลุ่มเดิม (ค่าเริ่มต้น)</option><option value="off">ปิด — ตอบกลับล้มแล้วไม่ส่งซ้ำ (แบบเดิม)</option></select>
+    <div class="setting-desc">ข้อความ push นับในโควตาข้อความรายเดือนของ LINE OA (ประมาณ 9 ข้อความ/วัน จาก log 2 ธ.ค.) · log บันทึกเหตุผลที่ LINE ตอบทุกครั้ง</div>
+    <div class="setting-status" id="status_line_reply_fallback_push"></div>
+  </div>
+</div>
+
 <!-- 29 พ.ย. 2569 ค่ำ: ชุดปรับปรุงฟีเจอร์เดิม 4 ข้อ (จุดแข็งจาก Nephro-M / NEXADIA / NephroFlow) — อนุมัติ 29 พ.ย. -->
 <div class="card setting-card">
   <div class="card-header"><span>🛡 Lab Anti-Error — ด่านตรวจค่าแล็บก่อนบันทึก</span><button class="btn btn-primary save-btn" onclick="saveSetting('lab_anti_error')">💾 บันทึก</button></div>

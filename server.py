@@ -9284,11 +9284,9 @@ def handle_search_command(
                 # Push LINE ไปเจ้าหน้าที่ทุกคน
                 try:
                     _staff_ids = _staff_line_ids()
-                    _patient_name = ""
-                    if master_registry:
-                        _pr = master_registry.find_by_line_hash(user_hash)
-                        if _pr:
-                            _patient_name = f" ({_pr.get('name', '')} HN {_pr.get('hn', '')})"
+                    # 3 ธ.ค. 2569 (แพทย์อนุมัติ "แก้จุดที่ 1"): เดิมเรียก master_registry.find_by_line_hash ซึ่งไม่มีอยู่จริง
+                    # → AttributeError ก่อนถึง push → เจ้าหน้าที่ไม่เคยได้รับเลย · ใช้ตัวผูก LINE↔HN (hn_registry) แทน
+                    _patient_name = _contact_staff_patient_label(user_hash)
                     _notif_text = (
                         f"📢 ผู้ป่วยติดต่อ{_patient_name}\n"
                         f"━━━━━━━━━━━━━━\n"
@@ -9296,13 +9294,19 @@ def handle_search_command(
                         f"ความเร่งด่วน: {esc.get('urgency', 'ปกติ')}\n"
                         f"เวลา: {esc.get('created_at', '')[:16]}"
                     )
+                    _n_sent = 0
                     for _sid in _staff_ids:
                         try:
-                            push_message(_sid, _notif_text)
+                            if push_message(_sid, _notif_text):
+                                _n_sent += 1
                         except Exception:
                             pass
+                    if _n_sent:
+                        logger.info(f"ติดต่อเจ้าหน้าที่: แจ้งเจ้าหน้าที่แล้ว {_n_sent}/{len(_staff_ids)} คน")
+                    else:
+                        logger.warning(f"ติดต่อเจ้าหน้าที่: ส่งไม่ถึงเจ้าหน้าที่ (ผู้รับ {len(_staff_ids)} คน) — ตรวจ alert_recipients")
                 except Exception as _notif_err:
-                    logger.warning(f"Staff notification error: {_notif_err}")
+                    logger.warning(f"Staff notification error: {type(_notif_err).__name__}: {_notif_err}")
                 return format_escalation_confirmation(esc)
         except ImportError:
             logger.warning("Feature 6: line_patient_assistant module not available")
@@ -12258,6 +12262,28 @@ def _patient_name_for_hn(clinic_hn: str) -> str:
         return ""
 
 
+def _contact_staff_patient_label(user_hash: str) -> str:
+    """' (ชื่อ HN xxx)' ของผู้ป่วยที่ผูก LINE ไว้ — ไม่รู้/ผิดพลาด = '' (ยังส่งแจ้งเจ้าหน้าที่ต่อได้เสมอ) · 3 ธ.ค. 2569"""
+    try:
+        _p = hn_registry.get_by_owner(user_hash) if user_hash else None
+        if not _p:
+            return ""
+        _hn = getattr(_p, "clinic_hn", "") or getattr(_p, "hospital_hn", "") or ""
+        _name = getattr(_p, "display_name", "") or ""
+        if master_registry and _hn:
+            try:
+                _mp = master_registry.match_hn(_hn)
+                if _mp and getattr(_mp, "patient_name", ""):
+                    _name = _mp.patient_name
+            except Exception:
+                pass
+        if not (_name or _hn):
+            return ""
+        return f" ({_name}{' ' if _name and _hn else ''}{'HN ' + _hn if _hn else ''})"
+    except Exception:
+        return ""
+
+
 def _staff_line_ids() -> list[str]:
     """รวม LINE IDs ของเจ้าหน้าที่ทุก group (physician + admin + nurse)
 
@@ -13366,6 +13392,92 @@ except Exception as _hd_vr_err:
     logger.warning("HD Vital Recorder: init failed — %s", _hd_vr_err)
 
 
+# ── 3 ธ.ค. 2569 (แพทย์อนุมัติ "แก้จุดที่ 1 และ 2"): ตอบกลับ LINE ล้ม 400 ~9 ครั้ง/วัน ──
+# เดิม: reply ล้ม = ผู้ส่งเงียบ ไม่รู้สาเหตุ (log มีแค่ status) · ส่วนใหญ่ reply token หมดอายุ (ตอบช้าหลัง AI อ่านรูป)
+# หรือใช้ token เดียวตอบ 2 ครั้ง. แก้: (1) log ข้อความที่ LINE ตอบ (ไม่มีข้อมูลผู้ป่วย) (2) ถ้า LINE บอกว่า
+# reply token ใช้ไม่ได้ → ส่งข้อความเดิมแบบ push ไปยังผู้ส่ง/กลุ่มเดิมแทน · ⚙️ line_reply_fallback_push = off → เหมือนเดิม
+_REPLY_TARGETS: dict = {}
+_REPLY_TARGETS_LOCK = threading.Lock()
+_REPLY_TARGETS_MAX = 2000
+_REPLY_TARGETS_TTL_S = 30 * 60
+
+
+def _remember_reply_target(reply_token, source) -> None:
+    """จำว่า reply token นี้มาจากใคร (userId · groupId · roomId) เพื่อส่ง push แทนเมื่อ reply ล้ม — เก็บในหน่วยความจำ ≤30 นาที"""
+    try:
+        if not reply_token or not isinstance(source, dict):
+            return
+        target = source.get("groupId") or source.get("roomId") or source.get("userId") or ""
+        if not target:
+            return
+        now = time.time()
+        with _REPLY_TARGETS_LOCK:
+            _REPLY_TARGETS[reply_token] = (target, now)
+            if len(_REPLY_TARGETS) > _REPLY_TARGETS_MAX:
+                for _k in [k for k, v in _REPLY_TARGETS.items() if now - v[1] > _REPLY_TARGETS_TTL_S]:
+                    _REPLY_TARGETS.pop(_k, None)
+                while len(_REPLY_TARGETS) > _REPLY_TARGETS_MAX:
+                    _REPLY_TARGETS.pop(next(iter(_REPLY_TARGETS)), None)
+    except Exception:
+        pass
+
+
+def _reply_fallback_target(reply_token) -> str:
+    try:
+        with _REPLY_TARGETS_LOCK:
+            v = _REPLY_TARGETS.get(reply_token)
+        if v and time.time() - v[1] <= _REPLY_TARGETS_TTL_S:
+            return v[0]
+    except Exception:
+        pass
+    return ""
+
+
+def _reply_fallback_enabled() -> bool:
+    try:
+        _fn = app.config.get("HD_SETTING_FN")
+        v = _fn("line_reply_fallback_push", "on") if _fn else "on"
+        return str(v or "on").strip().lower() not in ("off", "false", "0", "no")
+    except Exception:
+        return True
+
+
+def _line_error_message(e) -> str:
+    """ข้อความ error ที่ LINE ส่งกลับ (เช่น 'Invalid reply token') — ไม่มีเนื้อหาข้อความ/ข้อมูลผู้ป่วย"""
+    try:
+        r = getattr(e, "response", None)
+        if r is None:
+            return ""
+        try:
+            return str((r.json() or {}).get("message") or "")[:120]
+        except Exception:
+            return (r.text or "")[:120]
+    except Exception:
+        return ""
+
+
+def _reply_failed(e, kind: str, reply_token: str, messages: list) -> bool:
+    """log สาเหตุที่ reply ล้ม + ส่ง push แทนเมื่อ token ใช้ไม่ได้ → True = ส่งแทนสำเร็จ"""
+    status = getattr(getattr(e, "response", None), "status_code", "-")
+    line_msg = _line_error_message(e)
+    logger.error(f"ตอบกลับ LINE ไม่สำเร็จ ({kind}): {type(e).__name__} (status={status}) line={line_msg or '-'}")
+    if status != 400 or "reply token" not in line_msg.lower():
+        return False
+    if not _reply_fallback_enabled():
+        return False
+    target = _reply_fallback_target(reply_token)
+    if not target:
+        logger.info("reply fallback: ไม่รู้ผู้รับของ token นี้ — ไม่ส่งแทน")
+        return False
+    try:
+        ok = push_messages(target, list(messages)[:5])
+    except Exception as _pe:  # noqa: BLE001
+        logger.warning("reply fallback push: %s", type(_pe).__name__)
+        ok = False
+    logger.info(f"reply fallback ({kind}): ส่งแทนด้วย push {'สำเร็จ' if ok else 'ไม่สำเร็จ'}")
+    return bool(ok)
+
+
 def reply_message(reply_token: str, text: str):
     """ส่งข้อความตอบกลับไปยัง LINE."""
     if IS_TESTING and not IS_TESTING_DOCS:
@@ -13395,10 +13507,7 @@ def reply_message(reply_token: str, text: str):
         logger.info(f"ตอบกลับ LINE สำเร็จ (status={resp.status_code})")
     except Exception as e:
         # ไม่ log str(e) — exception ของ requests อาจมี URL และบริบทของ request
-        status = getattr(getattr(e, "response", None), "status_code", "-")
-        logger.error(
-            f"ตอบกลับ LINE ไม่สำเร็จ: {type(e).__name__} (status={status})"
-        )
+        _reply_failed(e, "text", reply_token, [{"type": "text", "text": text[:5000]}])
 
 
 def reply_line_message(reply_token: str, message: dict):
@@ -13433,10 +13542,7 @@ def reply_line_message(reply_token: str, message: dict):
         resp.raise_for_status()
         logger.info(f"ตอบกลับ LINE (flex) สำเร็จ (status={resp.status_code})")
     except Exception as e:
-        status = getattr(getattr(e, "response", None), "status_code", "-")
-        logger.error(
-            f"ตอบกลับ LINE (flex) ไม่สำเร็จ: {type(e).__name__} (status={status})"
-        )
+        _reply_failed(e, "flex", reply_token, [message])
 
 
 def reply_with_quick_reply(reply_token: str, text: str,
@@ -13480,9 +13586,7 @@ def reply_with_quick_reply(reply_token: str, text: str,
         )
         resp.raise_for_status()
     except Exception as e:
-        status = getattr(getattr(e, "response", None), "status_code", "-")
-        logger.error("reply_with_quick_reply: %s (status=%s)",
-                     type(e).__name__, status)
+        _reply_failed(e, "quick_reply", reply_token, [msg])
 
 
 def reply_flex_with_quick_reply(reply_token: str, flex_msg: dict,
@@ -13519,9 +13623,7 @@ def reply_flex_with_quick_reply(reply_token: str, flex_msg: dict,
         )
         resp.raise_for_status()
     except Exception as e:
-        status = getattr(getattr(e, "response", None), "status_code", "-")
-        logger.error("reply_flex_with_quick_reply: %s (status=%s)",
-                     type(e).__name__, status)
+        _reply_failed(e, "flex_quick_reply", reply_token, [flex_msg])
 
 
 def _patient_quick_reply_items(hn: str) -> list[dict]:
@@ -19327,6 +19429,7 @@ def webhook():
             logger.info(f"event นี้เป็น redelivery (id={event_id[:8]}…)")
 
         _line_user_id = event.get("source", {}).get("userId", "")
+        _remember_reply_target(reply_token, event.get("source"))   # 3 ธ.ค. 2569: ส่ง push แทนเมื่อ reply token ใช้ไม่ได้
         user_hash = hash_user_id(_line_user_id)
 
         # ── Auto-link Rich Menu ตาม role (Staff/Patient) ──

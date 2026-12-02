@@ -13673,6 +13673,7 @@ def update_settings():
         "nurse_morning_brief", "nurse_brief_hour",                    # 2 ธ.ค. 2569 ระยะ 2 ข้อ 8: สรุปเช้ากลุ่มพยาบาล (default off · 08)
         "hd_docs_to_line",                                            # 2 ธ.ค. 2569 ระยะ 2 ข้อ 7: ค้นหา/ขอไฟล์ PDF รอบฟอก HD จาก LINE (default off)
         "worksheet_line_notify",                                      # 3 ธ.ค. 2569: แจ้งกลุ่มพยาบาลเมื่อ Work Sheet พร้อม (ทุกเตียง · default off)
+        "line_reply_fallback_push",                                   # 3 ธ.ค. 2569: ตอบกลับ LINE ล้ม (token หมดอายุ) → ส่ง push แทน (default on · แพทย์อนุมัติ)
     ]
     if key not in allowed_keys:
         return jsonify({"error": f"Invalid setting key: {key}"}), 400

@@ -144,7 +144,10 @@ class ServerHookSitesTest(unittest.TestCase):
             self.assertEqual(len(hits), 1, key)
             before = SERVER[max(0, hits[0] - 400):hits[0]]
             self.assertIn("try:", before, key)
-        self.assertEqual(len(re.findall(r'app\.config\.get\("HD_SETTING_FN"\)', SERVER)), 2)
+        # 3 ธ.ค. 2569 (แพทย์อนุมัติแก้ "ตอบกลับ LINE ล้ม"): จุดที่ 3 = ⚙️ line_reply_fallback_push ใน _reply_fallback_enabled (อยู่ใน try)
+        self.assertEqual(len(re.findall(r'app\.config\.get\("HD_SETTING_FN"\)', SERVER)), 3)
+        i = SERVER.index('_fn = app.config.get("HD_SETTING_FN")')
+        self.assertIn("try:", SERVER[max(0, i - 200):i])
 
     def test_legacy_switches_default_on(self):
         self.assertIn('_hd_set("legacy_digest_0800", "on")', SERVER)
