@@ -179,7 +179,7 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                         _remember(cur, res, who, src_tag)
                     conn.commit()
                     if push_fn and line_user_id:
-                        push_fn(line_user_id, f"💊📄 ใบยา {src_tag[5:]} — HN {hn} ยังไม่อยู่ในระบบ HD จึงยังไม่สร้างร่าง (ผลอ่านเก็บไว้ 7 วันที่ {base_url}/hd/med-sheet-test)")
+                        push_fn(line_user_id, f"💊📄 ใบยา {src_tag[5:]} — HN {hn} ยังไม่อยู่ในระบบ HD จึงยังไม่สร้างร่าง (ผลอ่านเก็บไว้ 7 วัน)\nเปิดดู: {base_url}/hd/med-sheet-test")
                     return out
                 pid, pname = pr
                 n_drafts = n_flag = n_off = 0
