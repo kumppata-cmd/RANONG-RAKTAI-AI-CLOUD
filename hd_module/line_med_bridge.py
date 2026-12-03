@@ -40,6 +40,28 @@ def hn_from_folder(folder):
     return f if re.fullmatch(r"\d{3,12}", f) else ""
 
 
+def clinic_hn_for(cur, hn):
+    """เลขแฟ้ม → HN คลินิกใน hd_patient_mapping · ถ้าเป็น HN คลินิกอยู่แล้วคืนตามเดิม ·
+    ถ้าตรง hospital_hn ของผู้ป่วย active คนเดียว คืน HN คลินิกของคนนั้น · นอกนั้นคืนค่าเดิม (ไม่เดา)"""
+    if not hn:
+        return hn
+    try:
+        cur.execute("SELECT 1 FROM hd_patient_mapping WHERE hn = %s AND is_active = TRUE", (hn,))
+        if cur.fetchone():
+            return hn
+        key = hn.lstrip("0")
+        if not key:
+            return hn
+        cur.execute("""SELECT hn FROM hd_patient_mapping WHERE is_active = TRUE
+                       AND ltrim(regexp_replace(COALESCE(hospital_hn,''), '\\D', '', 'g'), '0') = %s LIMIT 2""", (key,))
+        rows = cur.fetchall() or []
+        if len(rows) == 1 and rows[0][0]:
+            return rows[0][0]
+    except Exception as e:
+        logger.warning("clinic_hn_for(%s): %s", hn, e)
+    return hn
+
+
 def _pages(filepath, data=None):
     from .lab_sheet_reader import pdf_pages_to_jpeg
     if data is None:
@@ -150,6 +172,9 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                 return out
             folder_hn = hn_from_folder(patient_hn_folder)
             with conn.cursor() as cur:
+                # 3 ธ.ค. 2569: แฟ้มฝั่ง LINE อาจตั้งตาม HN รพ. (เช่น 00397268) แต่ HD ใช้ HN คลินิก (เช่น 68405)
+                # → ถ้าเลขแฟ้มไม่ใช่ HN คลินิก ให้แปลงผ่าน hospital_hn (เฉพาะเมื่อตรงผู้ป่วย active คนเดียว)
+                folder_hn = clinic_hn_for(cur, folder_hn)
                 pt = match_patient(cur, pages[0].get("header") or {})
                 # ใช้ HN จากใบเฉพาะเมื่อจับคู่ได้ทั้ง HN และชื่อ (matched) — name_mismatch/not_found ไม่เอามาตัดสิน
                 sheet_hn = (pt or {}).get("hn") if (pt or {}).get("status") == "matched" else ""
@@ -179,7 +204,7 @@ def handle(filepath, doc_id, patient_hn_folder, line_user_id, push_fn=None, base
                         _remember(cur, res, who, src_tag)
                     conn.commit()
                     if push_fn and line_user_id:
-                        push_fn(line_user_id, f"💊📄 ใบยา {src_tag[5:]} — HN {hn} ยังไม่อยู่ในระบบ HD จึงยังไม่สร้างร่าง (ผลอ่านเก็บไว้ 7 วัน)\nเปิดดู: {base_url}/hd/med-sheet-test")
+                        push_fn(line_user_id, f"💊📄 ใบยา {src_tag[5:]} — HN {hn} ยังไม่อยู่ในระบบ HD จึงยังไม่สร้างร่าง (ผลอ่านเก็บไว้ 7 วัน)\nถ้าเป็น HN รพ. ให้กรอก HN รพ. ในทะเบียนผู้ป่วย HD แล้วอ่านซ้ำ\nเปิดดู: {base_url}/hd/med-sheet-test")
                     return out
                 pid, pname = pr
                 n_drafts = n_flag = n_off = 0
