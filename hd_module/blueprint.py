@@ -11314,6 +11314,8 @@ def get_patient_history(hn):
 #    การเปลี่ยนสถานะรอบ (เริ่ม/ปล่อยเตียง/อัปเดต/intra) ล้าง cache ของ worker นั้นทันที · ?fresh=1 ข้าม cache
 _BEDS_CACHE = {}
 _BEDS_CACHE_LOCK = threading.Lock()
+_BEDS_INFLIGHT = {}            # key → threading.Event ของคำขอที่กำลังคำนวณ (single-flight · 3 ธ.ค. 2569)
+_BEDS_FOLLOW_WAIT_S = 20.0     # คำขอที่ตามมารอผลได้นานสุด แล้วคำนวณเอง (ไม่ค้างเกินคำขอแรก)
 
 
 def _beds_cache_ttl():
@@ -11344,10 +11346,35 @@ def bed_dashboard():
             resp = jsonify(hit[1])
             resp.headers["X-HD-Cache"] = "hit"
             return resp
-    payload = _bed_dashboard_impl()
-    if ttl > 0 and isinstance(payload, dict) and not payload.get("_debug_error"):
+    # 3 ธ.ค. 2569 (502 ตอน 08:17 / 12:52 · แพทย์อนุมัติแก้ 3 ชั้น — ชั้น 2): แดชบอร์ดหลายเครื่องรีเฟรชพร้อมกัน
+    # (log: 9–12 คำขอในวินาทีเดียว) เดิมคำนวณทุกคำขอ → เธรดหมดเมื่อ DB ช้า · ตอนนี้คำขอแรกคำนวณ คำขอที่มาพร้อมกัน
+    # รอรับผลชุดเดียวกัน (ต่อ worker · รอได้ ≤ _BEDS_FOLLOW_WAIT_S แล้วคำนวณเองเหมือนเดิม) · ttl ≤ 0 = แบบเดิม
+    leader, ev = True, None
+    if ttl > 0:
         with _BEDS_CACHE_LOCK:
-            _BEDS_CACHE[key] = (_t.time(), payload)
+            ev = _BEDS_INFLIGHT.get(key)
+            leader = ev is None
+            if leader:
+                ev = threading.Event()
+                _BEDS_INFLIGHT[key] = ev
+        if not leader:
+            ev.wait(_BEDS_FOLLOW_WAIT_S)
+            hit = _BEDS_CACHE.get(key)
+            if hit and _t.time() - hit[0] < max(ttl, _BEDS_FOLLOW_WAIT_S + 1):
+                resp = jsonify(hit[1])
+                resp.headers["X-HD-Cache"] = "shared"
+                return resp
+    try:
+        payload = _bed_dashboard_impl()
+        if ttl > 0 and isinstance(payload, dict) and not payload.get("_debug_error"):
+            with _BEDS_CACHE_LOCK:
+                _BEDS_CACHE[key] = (_t.time(), payload)
+    finally:
+        if ttl > 0 and leader and ev is not None:
+            with _BEDS_CACHE_LOCK:
+                if _BEDS_INFLIGHT.get(key) is ev:
+                    _BEDS_INFLIGHT.pop(key, None)
+            ev.set()
     resp = jsonify(payload)
     resp.headers["X-HD-Cache"] = "miss"
     return resp

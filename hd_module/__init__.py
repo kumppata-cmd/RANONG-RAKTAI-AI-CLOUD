@@ -280,6 +280,15 @@ def _run_hd_migrations():
                     UNIQUE (hn, checkin_date)
                 )
             """)
+            # ── 3 ธ.ค. 2569 (502 ตอน 08:17 / 12:52 · แพทย์อนุมัติแก้ 3 ชั้น): ตารางระยะ 2 สร้างตอนบูต (commit จริง)
+            #    เดิมสร้างระหว่างคำขออ่านของแดชบอร์ดที่ไม่ commit → ตารางไม่เกิด + คำขอพร้อมกันรอ lock กันเองจนเธรดหมด
+            try:
+                from .attendance import SQL as _att_sql
+                from .order_ack import SQL as _oa_sql
+                from .pre_hd_reminder import LINK_SENT_SQL as _ls_sql
+                fixes.extend([_att_sql, _oa_sql, _ls_sql])
+            except Exception as _p2e:  # noqa: BLE001
+                logger.warning("phase2 boot tables: %s", type(_p2e).__name__)
             # ── Family Link: ญาติรับสรุปหลังฟอกทาง LINE (ผูกด้วยรหัสจากเจ้าหน้าที่) ──
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_family_codes (

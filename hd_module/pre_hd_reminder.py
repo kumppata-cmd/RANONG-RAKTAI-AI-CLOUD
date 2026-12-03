@@ -165,7 +165,11 @@ def link_sent_hns(cur, day):
     except Exception:
         sp = False
     try:
-        cur.execute(LINK_SENT_SQL)
+        cur.execute("SELECT to_regclass('public.hd_prehd_link_sent') IS NOT NULL")   # 3 ธ.ค.: ทางอ่านไม่ใช้ DDL
+        if not cur.fetchone()[0]:
+            if sp:
+                cur.execute("RELEASE SAVEPOINT prehd_ls")
+            return set()
         cur.execute("SELECT hn FROM hd_prehd_link_sent WHERE for_date = %s", (day,))
         out = {r[0] for r in cur.fetchall()}
         if sp:

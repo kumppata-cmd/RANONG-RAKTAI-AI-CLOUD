@@ -145,7 +145,10 @@ EXPOSE 10000
 #        max-requests 1200 ± 400 → รีไซเคิลราวทุก 1–2 ชม. แบบเหลื่อมกัน (บูต ~9 วิ อีก worker ยังรับคำขออยู่ → ไม่ 502)
 #        threads 8 → 6 ต่อ worker (12 พร้อมกัน พอสำหรับ 4–6 เครื่อง เพราะ DB 0.5 CPU ไม่ต่อคิวแล้ว)
 #   web service อัปเกรดเป็น 1c-2g (19:41) — ค่านี้คือกันไม่ให้บวมตั้งแต่ต้น ไม่ใช่พึ่ง RAM อย่างเดียว
-ENV PGOPTIONS="-c statement_timeout=30000"
+# 3 ธ.ค. 2569 (502 ตอน 08:17 / 12:52 · แพทย์อนุมัติแก้ 3 ชั้น — ชั้น 3): lock_timeout 8 วิ
+#   คำสั่งที่ "รอคิว lock" (เช่น DDL ชนกัน / ALTER ตอนบูตชนคำขออ่าน) ยอมแพ้ใน 8 วิ แล้วคืนเธรด
+#   แทนการรอถึง statement_timeout 30 วิ — คำขอนั้นได้ error ให้ลองใหม่ ไม่ลากทั้งเครื่องจน health check ล้ม
+ENV PGOPTIONS="-c statement_timeout=30000 -c lock_timeout=8000"
 ENV MALLOC_ARENA_MAX=2
 CMD gunicorn server:app --bind "0.0.0.0:${PORT:-10000}" --workers 2 --threads 6 --timeout 120 \
     --max-requests 1200 --max-requests-jitter 400 --worker-tmp-dir /dev/shm --access-logfile -

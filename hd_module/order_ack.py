@@ -34,10 +34,22 @@ MAX_REMINDERS = 2
 _READY = {"ok": False}
 
 
-def ensure(cur):
-    if not _READY["ok"]:
-        cur.execute(SQL)
+def exists(cur):
+    """ตารางมีจริงใน DB แล้วหรือยัง (ไม่ใช้ DDL · ไม่รอ lock)"""
+    if _READY["ok"]:
+        return True
+    cur.execute("SELECT to_regclass('public.hd_order_acks') IS NOT NULL")
+    ok = bool(cur.fetchone()[0])
+    if ok:
         _READY["ok"] = True
+    return ok
+
+
+def ensure(cur):
+    """3 ธ.ค. 2569: ตารางสร้างตอนบูตแล้ว · ที่นี่ตรวจก่อน สร้างเฉพาะเมื่อยังไม่มีจริง (เดิมตั้ง _READY
+    แม้ CREATE อยู่ใน transaction ที่ถูกยกเลิก → ตารางไม่มีจริง + คำขอพร้อมกันรอ lock กันเอง)"""
+    if not exists(cur):
+        cur.execute(SQL)
 
 
 def enabled(get_setting):

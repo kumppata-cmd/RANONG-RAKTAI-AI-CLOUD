@@ -32,10 +32,24 @@ REASONS = ("ไม่สบาย", "นอนโรงพยาบาล", "ต
 _READY = {"ok": False}
 
 
-def ensure(cur):
-    if not _READY["ok"]:
-        cur.execute(SQL)
+def exists(cur):
+    """ตารางมีจริงใน DB แล้วหรือยัง (ไม่ใช้ DDL · ไม่รอ lock)"""
+    if _READY["ok"]:
+        return True
+    cur.execute("SELECT to_regclass('public.hd_attendance_reports') IS NOT NULL")
+    ok = bool(cur.fetchone()[0])
+    if ok:
         _READY["ok"] = True
+    return ok
+
+
+def ensure(cur):
+    """ทางเขียนเท่านั้น (ผู้เรียก commit เอง) · 3 ธ.ค. 2569 (502 ตอน 08:17 และ 12:52):
+    เดิมรัน CREATE TABLE ทุกครั้งที่ _READY ยังไม่ตั้ง แม้ในคำขออ่านของแดชบอร์ดที่ไม่ commit
+    → ตารางไม่เคยถูกสร้างจริง และคำขอจากหลายเครื่องรอ lock ของ CREATE ของกันและกันจนเธรดหมด
+    ตอนนี้ตารางสร้างตอนบูต (hd_module/__init__) · ที่นี่ตรวจก่อน สร้างเฉพาะเมื่อยังไม่มีจริง"""
+    if not exists(cur):
+        cur.execute(SQL)
 
 
 def enabled(get_setting):
@@ -102,8 +116,10 @@ def patient_reply(status):
 
 
 def day_map(cur, day):
-    """{hn: {id, status, status_th, reason, note, wish, handled, action}} ของวันนั้น"""
-    ensure(cur)
+    """{hn: {id, status, status_th, reason, note, wish, handled, action}} ของวันนั้น
+    ทางอ่าน (แดชบอร์ด/สรุปเช้า): ห้าม DDL — ตารางยังไม่มี = ยังไม่มีใครแจ้ง → {}"""
+    if not exists(cur):
+        return {}
     cur.execute("""SELECT id, hn, status, reason, note, wish_day, handled_by, handled_action, created_at
                    FROM hd_attendance_reports WHERE report_date = %s""", (day,))
     out = {}
