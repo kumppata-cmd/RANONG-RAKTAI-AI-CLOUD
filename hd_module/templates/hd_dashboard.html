@@ -1013,6 +1013,7 @@ function fetchBeds(){
       return r.json();
     })
     .then(data=>{
+      _bedsPollOk(true);
       const beds = data.beds || [];
       window._medsMap = data.meds || {};
       _endwarnBeds = {}; _endwarnBeds[currentShift] = beds;
@@ -1070,6 +1071,7 @@ function fetchBeds(){
       }
     })
     .catch(e=>{
+      _bedsPollOk(false);
       console.warn('fetchBeds error:', e);
       document.getElementById('lastUpdated').textContent = new Date().toLocaleTimeString('th-TH') + ' ❌ '+e.message;
       /* Show error on bed grid so nurse knows something is wrong */
@@ -1292,7 +1294,7 @@ function fetchAllRounds(){
 
   shifts.forEach(shift=>{
     hdFetch('/hd/api/v1/dashboard/beds?shift='+shift+dateParam)
-      .then(r=>r.json())
+      .then(r=>{ _bedsPollOk(r.ok); return r.json(); })
       .then(data=>{
         const beds = data.beds || [];
         if(data.meds) window._medsMap = Object.assign(window._medsMap||{}, data.meds);
@@ -1761,9 +1763,23 @@ _endwarnBtnText();
 setInterval(checkEndWarnings, 20000);
 setTimeout(checkEndWarnings, 4000);
 
-/* 25 พ.ย. 2569: ลดภาระ DB (0.1 CPU) — โพลทุก 25 วิ เมื่อแท็บอยู่หน้าจอ, 60 วิ เมื่อซ่อน (ค่าเดิม 15 วิ) */
-setInterval(()=>{ if(document.hidden){ if(Date.now() % 60000 >= 25000) return; } if(_viewMode==='all') fetchAllRounds(); else fetchBeds(); }, 25000);
-document.addEventListener('visibilitychange', ()=>{ if(!document.hidden){ if(_viewMode==='all') fetchAllRounds(); else fetchBeds(); } });
+/* 25 พ.ย. 2569: ลดภาระ DB (0.1 CPU) — โพลทุก 25 วิ เมื่อแท็บอยู่หน้าจอ, 60 วิ เมื่อซ่อน (ค่าเดิม 15 วิ)
+   3 ธ.ค. 2569 (หลัง 502 ตอน 08:17 / 12:52 · แพทย์อนุมัติข้อ 2): log พบ 9–12 เครื่องรีเฟรชในวินาทีเดียว
+   (เดิมแท็บที่ซ่อนอยู่ยิงพร้อมกันตามนาฬิกา "Date.now() % 60000") → ตอนนี้แต่ละเครื่องเหลื่อมเวลาแบบสุ่ม
+   + ถ้าโหลดไม่สำเร็จ (502/เครือข่าย) รอนานขึ้นทีละเท่า (สูงสุด 2 นาที) แล้วกลับมาเร็วตามเดิมเมื่อสำเร็จ */
+let _bedsFail = 0;
+function _bedsPollOk(ok){ _bedsFail = ok ? 0 : Math.min(_bedsFail + 1, 3); }
+function _bedsNextDelay(){
+  const base = document.hidden ? 60000 : 25000;
+  const backoff = _bedsFail ? Math.min(base * Math.pow(2, _bedsFail), 120000) : base;
+  return backoff + Math.floor(Math.random() * 5000);
+}
+function _bedsPollLoop(){
+  try{ if(_viewMode==='all') fetchAllRounds(); else fetchBeds(); }catch(e){}
+  setTimeout(_bedsPollLoop, _bedsNextDelay());
+}
+setTimeout(_bedsPollLoop, _bedsNextDelay());
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden){ setTimeout(()=>{ if(_viewMode==='all') fetchAllRounds(); else fetchBeds(); }, Math.floor(Math.random()*1500)); } });
 
 /* Force refresh when page restored from bfcache (back/forward navigation) */
 window.addEventListener('pageshow', function(e) {

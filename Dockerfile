@@ -150,5 +150,8 @@ EXPOSE 10000
 #   แทนการรอถึง statement_timeout 30 วิ — คำขอนั้นได้ error ให้ลองใหม่ ไม่ลากทั้งเครื่องจน health check ล้ม
 ENV PGOPTIONS="-c statement_timeout=30000 -c lock_timeout=8000"
 ENV MALLOC_ARENA_MAX=2
+# 3 ธ.ค. 2569 (แพทย์อนุมัติข้อ 1): access log ต่อท้ายเวลาที่ใช้ของคำขอ (วินาที) + pid ของ worker
+#   รูปแบบเดิมทุกช่อง + " 0.123s pid=8" → ครั้งหน้าค้นหาคำขอที่ช้าได้ทันที (ไม่ต้องเดาจากเวลาใน log)
 CMD gunicorn server:app --bind "0.0.0.0:${PORT:-10000}" --workers 2 --threads 6 --timeout 120 \
-    --max-requests 1200 --max-requests-jitter 400 --worker-tmp-dir /dev/shm --access-logfile -
+    --max-requests 1200 --max-requests-jitter 400 --worker-tmp-dir /dev/shm --access-logfile - \
+    --access-logformat '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s" %(L)ss pid=%(p)s'
