@@ -495,6 +495,12 @@ def hd_doc_session_link(token):
     return _pdf_response(data, session_filename(rec["hn"], rec["name"], rec["bed"], rec["shift"]))
 
 
+@hd_web.route("/checkins")
+def hd_checkins_page():
+    """📋 กระดานเช็คอินก่อนฟอก (4 ธ.ค. 2569 · แพทย์อนุมัติ) — หน้าอ่านอย่างเดียว · API ตรวจสิทธิ์"""
+    return render_template("hd_checkins.html")
+
+
 @hd_web.route("/link-health")
 def hd_link_health_page():
     """🔗 สุขภาพการเชื่อม LINE ↔ HD (2 ธ.ค. 2569 ระยะ 1 ข้อ 4)"""
@@ -3945,6 +3951,26 @@ def run_checkin_digest():
         return {"sent": False, "roster": n}
     r = push_nurse_group(txt, fallback_recipients=False) or {}
     return {"sent": bool(r.get("sent")), "roster": n, "error": r.get("error")}
+
+
+@hd_bp.route("/checkins/board", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def checkin_board_api():
+    """📋 คำตอบเช็คอินก่อนฟอกของทุกคนในวันที่เลือก (day=today|tomorrow) — อ่านอย่างเดียว"""
+    from . import checkin_board as cb
+    which = "tomorrow" if (request.args.get("day") or "").strip().lower() == "tomorrow" else "today"
+    day = _thai_today() + timedelta(days=1 if which == "tomorrow" else 0)
+    try:
+        conn = _hd_conn()
+        try:
+            rows = cb.collect(conn, day, _resolve_patient_line_id)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("checkin board: %s", type(e).__name__)
+        return jsonify({"error": "โหลดข้อมูลเช็คอินไม่สำเร็จ"}), 500
+    return jsonify({"day": which, "date": day.isoformat(), "rows": rows, "summary": cb.summarize(rows),
+                    "note": "น้ำหนักบ้านเป็นค่าอ้างอิงเท่านั้น ไม่ใช้คำนวณ UF"})
 
 
 @hd_bp.route("/checkin-digest", methods=["GET"])

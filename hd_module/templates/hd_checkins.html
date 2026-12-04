@@ -1,0 +1,115 @@
+{% extends "hd_base.html" %}
+{% block title %}📋 เช็คอินก่อนฟอก (รวม){% endblock %}
+{% block extra_css %}
+<style>
+.cb-wrap{max-width:1100px;margin:0 auto;padding:10px}
+.cb-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.cb-boxes{display:flex;flex-wrap:wrap;gap:8px}
+.cb-box{flex:1;min-width:92px;border:1px solid var(--border);border-radius:8px;padding:6px 8px;text-align:center}
+.cb-big{font-size:1.35rem;font-weight:800}
+.cb-sub{font-size:.72rem;color:var(--fg-muted)}
+.cb-table{width:100%;border-collapse:collapse;font-size:.8rem}
+.cb-table th,.cb-table td{padding:6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+.cb-table th{font-size:.72rem;color:var(--fg-muted);white-space:nowrap}
+.cb-pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.7rem;font-weight:700;color:#fff;white-space:nowrap}
+.cb-ok{background:var(--success,#27ae60)} .cb-red{background:var(--danger,#c0392b)} .cb-warn{background:#e67e22} .cb-gray{background:#7f8c8d}
+tr.cb-flag td{background:rgba(192,57,43,.09)}
+.cb-tabs button.on{outline:3px solid var(--primary,#2980b9)}
+.cb-h{font-weight:800;margin-bottom:6px}
+@media (max-width:720px){ .cb-hide-s{display:none} }
+</style>
+{% endblock %}
+{% block content %}
+<div class="cb-wrap">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+    <h2 style="margin:0">📋 เช็คอินก่อนฟอก</h2>
+    <div class="cb-tabs">
+      <button class="btn btn-secondary btn-sm on" id="cbToday" onclick="cbDay('today')">วันนี้</button>
+      <button class="btn btn-secondary btn-sm" id="cbTomorrow" onclick="cbDay('tomorrow')">พรุ่งนี้</button>
+      <select id="cbFilter" class="form-control" style="width:auto;display:inline-block" onchange="cbRender()">
+        <option value="all">ทุกคน</option><option value="flag">มีอาการ / แจ้งไม่มา</option><option value="pending">ยังไม่ตอบ</option><option value="answered">ตอบแล้ว</option>
+      </select>
+      <button class="btn btn-secondary btn-sm" onclick="cbLoad()">🔄</button>
+    </div>
+  </div>
+  <div class="cb-sub" id="cbMeta" style="margin-top:4px"></div>
+  <div class="cb-card"><div class="cb-boxes" id="cbBoxes"></div></div>
+  <div id="cbBody"></div>
+  <div class="cb-sub" style="margin-top:10px">⚖️ น้ำหนักบ้านเป็นค่าที่ผู้ป่วยชั่งเอง ใช้เตือนล่วงหน้าเท่านั้น — ไม่ใช้คำนวณ UF · หน้านี้อ่านอย่างเดียว การรับทราบทำที่ป้ายบน Dashboard หรือตอบในกลุ่ม LINE</div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+let cbWhich = 'today', cbData = null;
+function cbEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function cbDay(w){ cbWhich = w; document.getElementById('cbToday').classList.toggle('on', w === 'today'); document.getElementById('cbTomorrow').classList.toggle('on', w === 'tomorrow'); cbLoad(); }
+async function cbLoad(){
+  const body = document.getElementById('cbBody');
+  body.innerHTML = '<div class="cb-card cb-sub">กำลังโหลด…</div>';
+  try{
+    const r = await hdFetch('/hd/api/v1/checkins/board?day=' + cbWhich);
+    const d = await r.json();
+    if(!r.ok){ body.innerHTML = '<div class="cb-card">⚠️ ' + cbEsc(d.error || 'โหลดไม่สำเร็จ') + '</div>'; return; }
+    cbData = d; cbRender();
+  }catch(e){ body.innerHTML = '<div class="cb-card">⚠️ โหลดไม่สำเร็จ — ลองกด 🔄 อีกครั้ง</div>'; }
+}
+function cbBox(n, label, cls){ return '<div class="cb-box"><div class="cb-big"' + (cls ? ' style="color:' + cls + '"' : '') + '>' + n + '</div><div class="cb-sub">' + label + '</div></div>'; }
+function cbStatus(r){
+  if(r.flagged) return '<span class="cb-pill cb-red">🚨 มีอาการ</span>';
+  if(r.answered) return '<span class="cb-pill cb-ok">ตอบแล้ว</span>';
+  if(r.attend) return '<span class="cb-pill cb-warn">แจ้งแล้ว</span>';
+  if(r.linked === false) return '<span class="cb-pill cb-gray">ยังไม่ผูก LINE</span>';
+  return '<span class="cb-pill cb-gray">ยังไม่ตอบ</span>';
+}
+function cbWeight(r){
+  const w = r.weight; if(!w) return '-';
+  let t = w.home.toFixed(1) + ' กก.';
+  if(w.gain != null) t += '<div class="cb-sub">DW ' + w.dry.toFixed(1) + ' · ' + (w.gain >= 0 ? '+' : '') + w.gain.toFixed(1) + ' กก. (' + (w.pct >= 0 ? '+' : '') + w.pct.toFixed(1) + '%)</div>';
+  return t;
+}
+function cbAttend(r){
+  const a = r.attend; if(!a) return '-';
+  return cbEsc(a.status_th) + (a.reason ? '<div class="cb-sub">' + cbEsc(a.reason) + '</div>' : '') + (a.wish ? '<div class="cb-sub">ขอเป็น: ' + cbEsc(a.wish) + '</div>' : '');
+}
+function cbAck(r){
+  const out = [];
+  const k = r.ack || {};
+  ['checkin', 'attend'].forEach(t => { const x = k[t]; if(!x) return;
+    out.push(cbEsc(x.code) + ' ' + (x.by ? '✅ ' + cbEsc(x.by) + ' ' + cbEsc(x.at) : (x.relayed ? '⏳ ยังไม่มีผู้รับ' : '⚠️ ส่ง LINE ไม่ถึง'))); });
+  if(r.attend && r.attend.handled_by && !(k.attend && k.attend.by)) out.push('✅ ' + cbEsc(r.attend.handled_by) + (r.attend.action === 'cancel_session' ? ' (ยกเลิกรอบ)' : ''));
+  return out.length ? out.join('<br>') : '-';
+}
+function cbKeep(r){
+  const f = document.getElementById('cbFilter').value;
+  if(f === 'flag') return r.flagged || !!r.attend;
+  if(f === 'pending') return !r.answered && !r.attend;
+  if(f === 'answered') return r.answered;
+  return true;
+}
+function cbRender(){
+  const d = cbData; if(!d) return;
+  const s = d.summary.all;
+  document.getElementById('cbMeta').textContent = 'นัดฟอก' + (d.day === 'tomorrow' ? 'พรุ่งนี้ ' : 'วันนี้ ') + d.date;
+  document.getElementById('cbBoxes').innerHTML = cbBox(s.scheduled, 'นัด') + cbBox(s.answered, 'ตอบแล้ว', 'var(--success,#27ae60)') +
+    cbBox(s.flagged, '🚨 มีอาการ', s.flagged ? 'var(--danger,#c0392b)' : '') + cbBox(s.attend, '🙋 แจ้งไม่มา/เลื่อน/สาย', s.attend ? '#e67e22' : '') +
+    cbBox(s.pending, 'ยังไม่ตอบ') + cbBox(s.not_linked, 'ยังไม่ผูก LINE');
+  const names = {morning: 'รอบเช้า', afternoon: 'รอบบ่าย', evening: 'รอบค่ำ', '': 'ไม่ระบุรอบ'};
+  let html = '';
+  d.summary.shifts.forEach(sh => {
+    const rows = d.rows.filter(r => r.shift === sh.shift && cbKeep(r));
+    html += '<div class="cb-card"><div class="cb-h">' + names[sh.shift] + ' — นัด ' + sh.scheduled + ' · ตอบแล้ว ' + sh.answered + ' · มีอาการ ' + sh.flagged + ' · แจ้งไม่มา/เลื่อน/สาย ' + sh.attend + ' · ยังไม่ตอบ ' + sh.pending + '</div>';
+    if(!rows.length){ html += '<div class="cb-sub">ไม่มีรายการตามตัวกรอง</div></div>'; return; }
+    html += '<div style="overflow-x:auto"><table class="cb-table"><thead><tr><th>ผู้ป่วย</th><th>สถานะ</th><th>อาการ</th><th class="cb-hide-s">ยา</th><th>น้ำหนักบ้าน</th><th>มา/ไม่มา</th><th>รับทราบ</th></tr></thead><tbody>';
+    rows.forEach(r => {
+      const c = r.checkin || {};
+      html += '<tr' + (r.flagged ? ' class="cb-flag"' : '') + '><td><b>' + cbEsc(r.name || '-') + '</b><div class="cb-sub">HN ' + cbEsc(r.hn) + (c.at ? ' · ตอบ ' + cbEsc(c.at) : '') + '</div></td><td>' + cbStatus(r) +
+        '</td><td>' + (r.answered ? cbEsc(c.symptoms || '-') : '-') + '</td><td class="cb-hide-s">' + (r.answered ? cbEsc(c.meds || '-') : '-') +
+        '</td><td>' + cbWeight(r) + '</td><td>' + cbAttend(r) + '</td><td>' + cbAck(r) + '</td></tr>';
+    });
+    html += '</tbody></table></div></div>';
+  });
+  document.getElementById('cbBody').innerHTML = html || '<div class="cb-card cb-sub">ไม่มีผู้ป่วยนัดในวันนี้</div>';
+}
+cbLoad();
+</script>
+{% endblock %}

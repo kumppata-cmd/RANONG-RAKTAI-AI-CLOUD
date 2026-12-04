@@ -31,6 +31,7 @@ HOT = [
     ("hd_module/order_ack.py", "run_checkin_reminders"),
     ("hd_module/order_ack.py", "close_by_ref"),
     ("hd_module/checkin_digest.py", "collect"),
+    ("hd_module/checkin_board.py", "collect"),               # 4 ธ.ค. 2569: กระดานเช็คอิน (อ่านอย่างเดียว)
 ]
 
 
