@@ -90,8 +90,16 @@ async function pushHandover(){
   const el = document.getElementById('pushStatus');
   el.textContent = 'กำลังส่ง...';
   try{
-    const r = await hdFetch('/hd/api/v1/handover/push',{method:'POST',body:JSON.stringify({shift:currentShift})});
-    const d = await r.json();
+    let r = await hdFetch('/hd/api/v1/handover/push',{method:'POST',body:JSON.stringify({shift:currentShift})});
+    let d = await r.json();
+    if(d.needs_confirm){   // 4 ธ.ค. 2569: เวรนี้ส่งแล้ว → ยืนยันก่อนส่งซ้ำ (⚙️ handover_resend_confirm)
+      const a = d.already || {};
+      if(!confirm('สรุปเวร' + (shiftTh[currentShift] || '') + 'ส่งเข้ากลุ่มแล้วเมื่อ ' + (a.at || '-') + ' น. (' + (a.by || '-') + ')\nต้องการส่งซ้ำอีกครั้งหรือไม่?')){
+        el.textContent = 'ℹ️ ไม่ได้ส่งซ้ำ — ส่งแล้วเมื่อ ' + (a.at || '-') + ' น.'; el.style.color = ''; return;
+      }
+      r = await hdFetch('/hd/api/v1/handover/push',{method:'POST',body:JSON.stringify({shift:currentShift, force:true})});
+      d = await r.json();
+    }
     if(d.line_sent) el.innerHTML='✅ ส่ง LINE สำเร็จ';
     else el.innerHTML='⚠️ ส่งไม่สำเร็จ — ตรวจ nurse_group_id ใน Settings';
     el.style.color = d.line_sent ? 'var(--success)' : 'var(--danger)';

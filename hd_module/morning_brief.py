@@ -200,10 +200,13 @@ def build_message(data, base_url=""):
     return "\n".join(L)
 
 
-def send_morning_brief(conn, push_fn, recipients, base_url="", today=None):
-    """Build and push. Returns (sent_count, message)."""
+def send_morning_brief(conn, push_fn, recipients, base_url="", today=None, extra_lines=None):
+    """Build and push. Returns (sent_count, message). extra_lines: บรรทัด "🛠 ระบบ" (4 ธ.ค. 2569) — ว่าง = ข้อความเดิม"""
     data = collect(conn, today)
     msg = build_message(data, base_url)
+    if extra_lines:
+        from .ops_digest import insert_before_footer
+        msg = insert_before_footer(msg, extra_lines)
     sent = 0
     for uid in recipients:
         try:

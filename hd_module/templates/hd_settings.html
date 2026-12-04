@@ -351,6 +351,31 @@
   </div>
 </div>
 
+<!-- 4 ธ.ค. 2569 (แพทย์อนุมัติข้อ 5, 7, 9): ลดข้อความระบบ -->
+<div class="card setting-card">
+  <div class="card-header"><span>🚀 ข้อความ "Deploy สำเร็จ"</span><button class="btn btn-primary save-btn" onclick="saveSetting('deploy_notify_mode')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_deploy_notify_mode"><option value="each">ส่งทุกครั้งที่ขึ้นระบบ (ค่าเริ่มต้น · แบบเดิม)</option><option value="daily">ไม่ส่งรายครั้ง — รวมเป็นบรรทัดเดียวใน Morning Brief 07:30 ("ขึ้นระบบใน 24 ชม. N เวอร์ชัน · ล่าสุด …")</option></select>
+    <div class="setting-desc">CI ล้มเหลวยังแจ้งทันทีเหมือนเดิม · Render ส่งอีเมลเมื่อ deploy ล้มเหลว</div>
+    <div class="setting-status" id="status_deploy_notify_mode"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🌙 รายงานสำเนาบันทึก 22:30</span><button class="btn btn-primary save-btn" onclick="saveSetting('night_report_mode')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_night_report_mode"><option value="always">ส่งทุกคืน ทั้งสำเร็จและล้มเหลว (ค่าเริ่มต้น · แบบเดิม)</option><option value="fail_only">ส่งเฉพาะเมื่อมีปัญหา — คืนที่สำเร็จไม่ส่ง · Morning Brief 07:30 มีบรรทัดผลเมื่อคืนทุกเช้า</option></select>
+    <div class="setting-desc">Morning Brief จะตรวจทั้งสำเนา 22:30 และสำรองฐานข้อมูล 23:00 — ถ้าไม่พบผลของเมื่อคืน (งานไม่ได้รัน) ขึ้น ⚠️ · สำรองฐานข้อมูล 23:00 ส่ง LINE เฉพาะเมื่อมีปัญหา/วันจันทร์อยู่แล้ว</div>
+    <div class="setting-status" id="status_night_report_mode"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📋 ส่งสรุปเวรซ้ำ — ถามยืนยัน</span><button class="btn btn-primary save-btn" onclick="saveSetting('handover_resend_confirm')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_handover_resend_confirm"><option value="off">ปิด — กดส่งได้ทุกครั้ง (ค่าเริ่มต้น · แบบเดิม)</option><option value="on">เปิด — ถ้าเวรนี้ส่งเข้ากลุ่มแล้ว (อัตโนมัติหรือกดเอง) แจ้งเวลาที่ส่งและถามยืนยันก่อนส่งซ้ำ</option></select>
+    <div class="setting-status" id="status_handover_resend_confirm"></div>
+  </div>
+</div>
+
 <!-- 4 ธ.ค. 2569 (แพทย์อนุมัติ): คำตอบเช็คอิน → รหัส C ให้พยาบาลรับทราบ + สรุปค่ำ -->
 <div class="card setting-card">
   <div class="card-header"><span>✅ เช็คอินก่อนฟอก → พยาบาลรับทราบด้วยรหัส C</span><button class="btn btn-primary save-btn" onclick="saveSetting('checkin_ack')">💾 บันทึก</button></div>

@@ -1382,11 +1382,20 @@ def run_daily_export(day, trigger="manual", user=None):
     log_action(user_id=user, action="daily_log.gcs_export", resource_type="daily_log",
                new_values={"date": day.isoformat(), "ok": res["ok"], "failed": res["failed"],
                            "trigger": trigger, "error": res.get("error")}, ip_address="")
+    # 4 ธ.ค. 2569 (ข้อ 7): จำผลรอบอัตโนมัติไว้ให้ Morning Brief ตรวจทุกเช้า · ⚙️ night_report_mode = fail_only → สำเร็จไม่ส่ง LINE
+    _quiet_ok = False
+    try:
+        from . import ops_digest as _od
+        if trigger == "scheduled":
+            _set_setting("last_daily_export", _od.export_status(res, day))
+            _quiet_ok = _od.night_mode(get_setting_value) == "fail_only" and not _od.export_has_problem(res)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("daily export status: %s", type(_e).__name__)
     # LINE the physician (success or failure) so a silent failure never goes unnoticed
     try:
         push_fn = current_app.config.get("LINE_PUSH_FN")
         ids = get_setting_value("alert_recipients", "") or get_setting_value("physician_line_id", "")
-        if push_fn and ids:
+        if push_fn and ids and not _quiet_ok:
             if res.get("error"):
                 msg = f"⚠️ สำเนาบันทึก HD {day.isoformat()} ส่งไม่ได้\n{res['error']}"
             elif res["failed"]:
@@ -1488,9 +1497,20 @@ def run_morning_brief(trigger="manual", user=None):
         return {"sent": 0, "error": "no database"}
     base_url = (os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("BASE_URL")
                 or "https://ranong-raktai-ai-cloud.onrender.com").rstrip("/")
+    # 4 ธ.ค. 2569 (ข้อ 5, 7): บรรทัด "🛠 ระบบ" — มีเฉพาะเมื่อเปิดโหมดลดข้อความ (ค่าเริ่ม = ไม่มีบรรทัดเพิ่ม ข้อความเดิมทุกตัวอักษร)
+    extra = []
+    try:
+        from . import ops_digest as _od
+        if _od.night_mode(get_setting_value) == "fail_only":
+            extra += _od.night_lines(_get_setting_raw("last_daily_export", ""), _get_setting_raw("last_db_backup", ""), _thai_today())
+        if _od.deploy_mode(get_setting_value) == "daily":
+            extra.append(_od.deploy_line(_get_setting_raw("deploy_log", "")))
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("morning brief ops lines: %s", type(_e).__name__)
+        extra = []
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
-        sent, msg = send_morning_brief(conn, push_fn, recipients if push_fn else [], base_url)
+        sent, msg = send_morning_brief(conn, push_fn, recipients if push_fn else [], base_url, extra_lines=extra)
     finally:
         conn.close()
     log_action(user_id=user, action="morning_brief.push", resource_type="morning_brief",
@@ -4112,6 +4132,14 @@ def announce_deploy_once():
     # ทำให้เข้าใจผิดว่ามี deploy ใหม่) · marker: _markers/hd_deploy_<sha>_2000-01-01.json
     if not _claim_once(current_app, f"deploy_{sha[:7]}", _d(2000, 1, 1)):
         return False
+    # 4 ธ.ค. 2569 (ข้อ 5): จำทุก deploy · ⚙️ deploy_notify_mode = daily → ไม่ส่งรายครั้ง (รวมเป็นบรรทัดเดียวใน Morning Brief)
+    try:
+        from . import ops_digest as _od
+        _set_setting("deploy_log", _od.record_deploy(_get_setting_raw("deploy_log", ""), sha))
+        if _od.deploy_mode(get_setting_value) == "daily":
+            return False
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("deploy log: %s", type(_e).__name__)
     push_fn = current_app.config.get("LINE_PUSH_FN")
     ids = get_setting_value("alert_recipients", "") or get_setting_value("physician_line_id", "")
     msg = (f"🚀 Deploy สำเร็จ — production เป็นเวอร์ชัน {sha[:7]} แล้ว\n"
@@ -7393,6 +7421,8 @@ def _maybe_send_shift_summary(session_id):
     if not msg:
         return {"sent": False, "reason": "empty summary"}
     r = push_nurse_group("📋 สรุปเวรอัตโนมัติ (รอบสุดท้ายฟอกเสร็จ)\n" + msg)
+    if r.get("sent"):
+        _handover_mark_sent(shift, "อัตโนมัติ", day)
     log_action(user_id=g.get("hd_user_id"), action="shift.summary_auto", resource_type="shift",
                new_values={"date": str(day), "shift": shift, "sent": r["sent"], "method": r["method"]}, ip_address="")
     return {"sent": r["sent"], "method": r["method"], "shift": shift}
@@ -13474,12 +13504,33 @@ def handover_push():
     data = request.get_json(silent=True) or {}
     shift = data.get("shift", "morning")
     db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    # 4 ธ.ค. 2569 (ข้อ 9 · ⚙️ handover_resend_confirm): เวรนี้ส่งแล้ว (อัตโนมัติ/กดเอง) → ให้ยืนยันก่อนส่งซ้ำ
+    from . import ops_digest as _od
+    try:
+        if _od.handover_confirm_on(get_setting_value) and not data.get("force"):
+            prev = _od.handover_sent(_get_setting_raw("handover_last_push", ""), _thai_today(), str(shift))
+            if prev:
+                return jsonify({"needs_confirm": True, "already": prev, "line_sent": False})
+    except Exception as _e:  # noqa: BLE001
+        logger.info("handover confirm: %s", type(_e).__name__)
     result = generate_handover_summary(db_url, shift)
     msg = result.get("line_message", "")
     if msg:
         r = push_nurse_group(msg)
-        result["line_sent"] = r.get("ok", False) if isinstance(r, dict) else bool(r)
+        # 4 ธ.ค. 2569: push_nurse_group คืน {"sent": …} — เดิมอ่านคีย์ "ok" จึงขึ้น "ส่งไม่สำเร็จ" ทุกครั้งแม้ส่งถึง (ทำให้กดซ้ำ)
+        result["line_sent"] = bool(r.get("sent", r.get("ok", False))) if isinstance(r, dict) else bool(r)
+        if result["line_sent"]:
+            _handover_mark_sent(shift, g.get("hd_username") or "พยาบาล")
     return jsonify(result)
+
+
+def _handover_mark_sent(shift, by, day=None):
+    """จำว่าสรุปเวรนี้ส่งเข้ากลุ่มแล้ว (ใช้ถามยืนยันก่อนส่งซ้ำ) — ล้มได้ไม่กระทบการส่ง"""
+    try:
+        from . import ops_digest as _od
+        _set_setting("handover_last_push", _od.handover_record(_get_setting_raw("handover_last_push", ""), day or _thai_today(), str(shift), by))
+    except Exception as _e:  # noqa: BLE001
+        logger.info("handover mark sent: %s", type(_e).__name__)
 
 
 # ── KPI Dashboard ─────────────────────────────────────────
@@ -13753,6 +13804,7 @@ def update_settings():
         "uf_goal_allowance_ml",                                       # 30 พ.ย. 2569: UF Watch — เผื่อน้ำล้าง/กินระหว่างฟอก (ค่าเริ่มต้น 300)
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
+        "deploy_notify_mode", "night_report_mode", "handover_resend_confirm",   # 4 ธ.ค. 2569: ลดข้อความระบบถึงแพทย์ (ข้อ 5, 7, 9 · ค่าเริ่ม = แบบเดิม)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)
         "patient_absent_report",                                      # 2 ธ.ค. 2569 ระยะ 2 ข้อ 6: เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (default off)
