@@ -11468,12 +11468,53 @@ def bed_dashboard():
     return resp
 
 
+class _PhaseTimer:
+    """4 ธ.ค. 2569 (แพทย์อนุมัติ): จับเวลาแต่ละช่วงของคำขอที่ช้า → log บรรทัดเดียว (ไม่มีชื่อ/HN) เพื่อหาว่าช้าที่ query ไหน
+    ไม่เปลี่ยนผลลัพธ์ · ไม่ raise · log เฉพาะคำขอ ≥ SLOW_S วิ และไม่เกิน 1 บรรทัด/10 วิ ต่อ process (≥5 วิ log เสมอ)"""
+    SLOW_S = 1.5
+    _last_log = [0.0]
+
+    def __init__(self):
+        import time as _t
+        self._t = _t
+        self._t0 = self._prev = _t.monotonic()
+        self.phases = []
+
+    def mark(self, name):
+        try:
+            now = self._t.monotonic()
+            self.phases.append((name, now - self._prev))
+            self._prev = now
+        except Exception:
+            pass
+
+    def total(self):
+        return self._t.monotonic() - self._t0
+
+    def line(self, label, **info):
+        return (f"{label} timing total={self.total():.2f}s " + " ".join(f"{n}={d:.2f}" for n, d in self.phases)
+                + "".join(f" {k}={v}" for k, v in info.items()))
+
+    def log(self, label, **info):
+        try:
+            tot = self.total()
+            now = self._t.monotonic()
+            if tot < self.SLOW_S or (tot < 5 and now - self._last_log[0] < 10):
+                return False
+            self._last_log[0] = now
+            logger.info(self.line(label, **info))
+            return True
+        except Exception:
+            return False
+
+
 def _bed_dashboard_impl():
     """25-bed real-time dashboard with active sessions, filtered by shift."""
     import os
     from .config import HdConfig
     db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
     current_shift = request.args.get("shift", "morning")
+    _pt = _PhaseTimer()   # 4 ธ.ค. 2569: จับเวลาแต่ละช่วง (log อย่างเดียว ไม่เปลี่ยนผลลัพธ์)
     pending_summary = []  # แบบ C: ถาดรอสรุป — ต้องมีค่าเสมอแม้ query ล้ม
     # Allow date override for day-of-week navigation (YYYY-MM-DD)
     date_str = request.args.get("date", "")
@@ -11563,6 +11604,7 @@ def _bed_dashboard_impl():
                 rows = cur.fetchall()
                 logger.info("bed_dashboard: date=%s shift=%s rows=%d",
                             target_date.isoformat(), current_shift, len(rows))
+                _pt.mark("sessions")
                 # แบบ C: ถาด 🕓 รอสรุป — ปล่อยเตียงแล้วแต่ยังไม่ปิดรอบ (Post-HD ค้าง)
                 try:
                     cur.execute("""SELECT s.id, s.bed_number, p.hn, p.patient_name,
@@ -11652,6 +11694,7 @@ def _bed_dashboard_impl():
                         }
                         session_ids.append((row[1], bed_num))
 
+                _pt.mark("pending_tray")
                 # Fetch latest vitals for active sessions
                 for sid, bnum in session_ids:
                     try:
@@ -11769,6 +11812,7 @@ def _bed_dashboard_impl():
                     except Exception:
                         pass
 
+                _pt.mark("vitals_uf_home")
                 # B6: latest lab per patient on a bed (from hd_lab_results)
                 try:
                     from .lab_sync import latest_for_patients
@@ -11792,6 +11836,7 @@ def _bed_dashboard_impl():
                     except Exception:
                         pass
 
+                _pt.mark("labs")
                 # Attach open (unacknowledged) alerts → bed status warning/critical
                 for sid, bnum in session_ids:
                     try:
@@ -11877,6 +11922,7 @@ def _bed_dashboard_impl():
                     except Exception as he:
                         logger.warning("bed heparin fetch: %s", he)
 
+                _pt.mark("alerts_meds")
                 # Machine-Bed Mapping: เครื่องฟอกที่ผูกแต่ละเตียง
                 try:
                     cur.execute("""SELECT id, brand, model, serial_number, bed_number, status
@@ -11900,6 +11946,7 @@ def _bed_dashboard_impl():
             _dash_error = f"DB: {e}"
             logger.error("bed_dashboard DB error: %s\n%s", e, traceback.format_exc())
 
+    _pt.mark("machines")
     # Get today's scheduled patients from DB
     today_count = 0
     today_patients = []
@@ -12012,6 +12059,7 @@ def _bed_dashboard_impl():
         except Exception as e:
             logger.warning("today_patients query error: %s", e)
 
+    _pt.mark("today_patients")
     # Fallback: count from master registry if DB had no results
     if not today_patients and current_app.config.get("MASTER_REGISTRY"):
         try:
@@ -12049,6 +12097,8 @@ def _bed_dashboard_impl():
         except Exception as de:
             debug_detail = 'db_error: ' + str(de)
 
+    _pt.mark("count")
+    _pt.log("bed_dashboard", shift=current_shift, active=active_count, today=today_count)
     return {
         "beds": beds,
         "pending_summary": pending_summary,

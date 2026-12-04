@@ -46,3 +46,24 @@ def test_patient_message_week_table_is_read_only():
     assert "recipient_hash" in body and "preview" not in body          # ไม่ดึงเนื้อข้อความ/ตัวตนผู้รับ
     html = (ROOT / "hd_module" / "templates" / "hd_link_health.html").read_text(encoding="utf-8")
     assert 'id="lhMsgs"' in html and "lhMsgs(d.sections || {})" in html
+
+
+def test_phase_timer_logs_only_slow_and_never_changes_payload():
+    from hd_module import blueprint as bp
+    t = bp._PhaseTimer()
+    t.mark("a")
+    t.mark("b")
+    assert [n for n, _ in t.phases] == ["a", "b"]
+    assert t.log("x") is False                              # เร็ว = ไม่ log
+    bp._PhaseTimer._last_log[0] = 0.0
+    t._t0 -= 2.0                                            # จำลองคำขอ 2 วิ
+    line = t.line("bed_dashboard", shift="morning", active=3)
+    assert line.startswith("bed_dashboard timing total=2.") and " a=0.00 b=0.00" in line and "shift=morning active=3" in line
+    assert t.log("bed_dashboard") is True
+    assert t.log("bed_dashboard") is False                  # ไม่เกิน 1 บรรทัด/10 วิ
+    t._t0 -= 5.0
+    assert t.log("bed_dashboard") is True                   # ≥5 วิ log เสมอ
+    i = BP.index("def _bed_dashboard_impl():")
+    body = BP[i:BP.index("# ── AI UF Coach", i)]
+    assert body.count("_pt.mark(") == 8 and body.count("_pt.log(") == 1
+    assert "hn" not in body[body.index("_pt.log("):body.index("_pt.log(") + 120].lower()   # log ไม่มีตัวตนผู้ป่วย
