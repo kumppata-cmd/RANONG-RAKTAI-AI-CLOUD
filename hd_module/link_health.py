@@ -228,6 +228,25 @@ def build(conn, doc_index=None, ops_snap=None, registry_report=None, registry_mo
                 out["problems"].append(f"คำสั่งแพทย์ {len(pend)} รายการยังไม่มีพยาบาลตอบรับ")
     except Exception as e:  # noqa: BLE001
         logger.info("link health orders: %s", type(e).__name__)
+    # 9) 📨 จำนวนข้อความถึงผู้ป่วย/ญาติ รายวัน × ประเภท 7 วัน (4 ธ.ค. 2569 · อ่านอย่างเดียวจาก hd_patient_push_log ที่งบข้อความบันทึกไว้)
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+    try:
+        from .msg_budget import week_summary
+        _sp(cur, "SAVEPOINT lh_msg")
+        try:
+            ms = week_summary(cur, 7)
+            _sp(cur, "RELEASE SAVEPOINT lh_msg")
+        except Exception as e:  # noqa: BLE001
+            _sp(cur, "ROLLBACK TO SAVEPOINT lh_msg")
+            logger.info("link health msgs: %s", type(e).__name__)
+            ms = None
+        if ms:
+            out["sections"]["msgs"] = ms
+    except Exception as e:  # noqa: BLE001
+        logger.info("link health msgs: %s", type(e).__name__)
     try:
         conn.rollback()
     except Exception:

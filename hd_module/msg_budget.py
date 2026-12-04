@@ -216,3 +216,35 @@ def today_summary(conn, now=None):
         recipients = cur.fetchone()[0]
     return {"date": day_start.date().isoformat(), "enabled": is_enabled(), "limit": budget_max(), "recipients": recipients,
             "kinds": [{"kind": r[0], "sent": r[1], "suppressed": r[2]} for r in rows]}
+
+
+KIND_TH = {"urgent": "ด่วน/วิกฤต", "checkin": "เช็คอิน", "reminder": "เตือนนัดฟอก", "lab": "ผลเลือด", "summary": "สรุป",
+           "link": "ลิงก์", "other": "อื่น ๆ"}
+
+
+def week_summary(cur, days=7, now=None):
+    """4 ธ.ค. 2569: จำนวนข้อความถึงผู้ป่วย/ญาติ รายวัน × ประเภท ย้อน days วัน — อ่านอย่างเดียว (ไม่มี DDL · ตารางยังไม่มี = None)
+    → {"days": [{"date", "sent", "suppressed", "recipients", "kinds": {kind: n}}], "kinds": [...]}"""
+    now = now or _thai_now()
+    cur.execute("SELECT to_regclass('hd_patient_push_log') IS NOT NULL")
+    r = cur.fetchone()
+    if not (r and r[0]):
+        return None
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=max(1, min(int(days or 7), 31)) - 1)
+    cur.execute("""SELECT sent_at::date, kind, COUNT(*) FILTER (WHERE NOT suppressed), COUNT(*) FILTER (WHERE suppressed),
+                          COUNT(DISTINCT recipient_hash)
+                   FROM hd_patient_push_log WHERE sent_at >= %s GROUP BY 1, 2 ORDER BY 1 DESC""", (start,))
+    by = {}
+    for d, kind, sent, sup, _rec in cur.fetchall():
+        x = by.setdefault(str(d), {"date": str(d), "sent": 0, "suppressed": 0, "kinds": {}})
+        x["sent"] += int(sent or 0)
+        x["suppressed"] += int(sup or 0)
+        x["kinds"][kind or "other"] = int(sent or 0)
+    cur.execute("""SELECT sent_at::date, COUNT(DISTINCT recipient_hash) FROM hd_patient_push_log
+                   WHERE sent_at >= %s AND NOT suppressed GROUP BY 1""", (start,))
+    for d, n in cur.fetchall():
+        if str(d) in by:
+            by[str(d)]["recipients"] = int(n or 0)
+    days_out = [by[k] for k in sorted(by, reverse=True)]
+    kinds = sorted({k for x in days_out for k in x["kinds"]}, key=lambda k: -sum(x["kinds"].get(k, 0) for x in days_out))
+    return {"days": days_out, "kinds": [{"kind": k, "th": KIND_TH.get(k, k)} for k in kinds], "enabled": is_enabled(), "limit": budget_max()}

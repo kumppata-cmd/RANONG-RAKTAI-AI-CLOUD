@@ -38,6 +38,7 @@ details.lh-more summary{cursor:pointer;font-size:.8rem;margin-top:6px}
   <div id="lhLine" class="lh-card"></div>
   <div id="lhAlerts" class="lh-card"></div>
   <div id="lhOrders" class="lh-card" style="display:none"></div>
+  <div id="lhMsgs" class="lh-card" style="display:none"></div>
   <div id="lhMedDup" class="lh-card" style="display:none"></div>
   <div class="lh-sub" style="margin-top:8px;line-height:1.6">
     หน้านี้อ่านอย่างเดียว ยกเว้นปุ่มโหมดทะเบียน · ทะเบียนผู้ป่วย: <b>HD เป็นตัวหลัก</b> — โหมด <b>เทียบอย่างเดียว</b> (ค่าเริ่ม) แสดงจุดต่างโดยไม่เขียน ·
@@ -150,6 +151,16 @@ function lhOrders(S){
     ((O.unsent || []).length ? '<div class="lh-sub" style="margin-top:8px">⚠️ ส่งเข้า LINE ไม่สำเร็จ</div>' +
       lhTable(['รหัส', 'เวลา', 'ชนิด'], O.unsent.map(o => [lhEsc(o.code), lhEsc(o.sent), lhEsc(o.kind_th)])) : '');
 }
+function lhMsgs(S){   // 4 ธ.ค. 2569: ข้อความถึงผู้ป่วย/ญาติ รายวัน × ประเภท (อ่านอย่างเดียว)
+  const M = S.msgs; const el = document.getElementById('lhMsgs');
+  if(!M || !(M.days || []).length){ el.style.display = 'none'; return; }
+  el.style.display = '';
+  const K = M.kinds || [];
+  el.innerHTML = '<div class="lh-h">📨 ข้อความ LINE ถึงผู้ป่วย/ญาติ — 7 วัน</div>' +
+    '<div class="lh-sub">นับจากข้อความที่ระบบ HD ส่ง (งบข้อความ ' + (M.enabled ? 'เปิด · สูงสุด ' + M.limit + ' ฉบับ/คน/วัน' : 'ปิด') + ') · ไม่รวมข้อความถึงแพทย์/กลุ่มพยาบาล</div>' +
+    lhTable(['วันที่', 'ส่ง', 'ผู้รับ', 'ถูกกัน (เกินงบ)'].concat(K.map(k => lhEsc(k.th))),
+      M.days.map(d => [lhEsc(d.date), String(d.sent), String(d.recipients || 0), String(d.suppressed)].concat(K.map(k => String((d.kinds || {})[k.kind] || 0)))));
+}
 function lhOrderAck(id){
   if(!confirm('บันทึกว่ามีผู้รับคำสั่งนี้แล้ว (ในนามคุณ)?')) return;
   hdFetch('/hd/api/v1/orders/' + id + '/ack', {method: 'POST'}).then(r => r.json()).then(() => lhLoad()).catch(() => alert('ไม่สำเร็จ'));
@@ -168,7 +179,7 @@ function lhLoad(){
   document.getElementById('lhTop').textContent = 'กำลังโหลด…';
   hdFetch('/hd/api/v1/link-health?days=' + days).then(r => r.json()).then(d => {
     if (d.error) { document.getElementById('lhTop').textContent = d.error; return; }
-    lhRender(d); lhOrders(d.sections || {}); lhMedDup(d.sections || {});
+    lhRender(d); lhOrders(d.sections || {}); lhMedDup(d.sections || {}); lhMsgs(d.sections || {});
   }).catch(() => { document.getElementById('lhTop').textContent = 'โหลดไม่สำเร็จ'; });
 }
 function lhPost(body){
