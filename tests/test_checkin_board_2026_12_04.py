@@ -54,3 +54,37 @@ def test_page_and_menu():
     base = (ROOT / "hd_module" / "templates" / "hd_base.html").read_text(encoding="utf-8")
     assert '<a href="/hd/checkins" data-roles="physician,nurse,admin">' in base
     assert '@hd_web.route("/checkins")' in BP
+
+
+def test_linked_lookup_is_cached_and_time_boxed():
+    cb._LINK_CACHE.clear()
+    calls, t = [], [0.0]
+
+    def fn(hn):
+        calls.append(hn)
+        t[0] += 2.5                      # จำลองการถามที่ช้า 2.5 วิ/คน
+        return hn != "b"
+
+    out = cb.linked_map(["a", "b", "c", "d", "e"], fn, budget_s=6.0, clock=lambda: t[0])
+    assert out == {"a": True, "b": False, "c": True} and calls == ["a", "b", "c"]      # เกินงบเวลา → หยุดถาม
+    calls.clear()
+    out2 = cb.linked_map(["a", "b", "c", "d"], fn, budget_s=6.0, clock=lambda: t[0])
+    assert calls == ["d"] and out2["d"] is True and out2["b"] is False                 # ที่เคยถามแล้ว = ใช้ค่าที่จำไว้
+    t[0] += cb.LINK_TTL_S + 1
+    calls.clear()
+    cb.linked_map(["a"], fn, clock=lambda: t[0])
+    assert calls == ["a"]                                                              # หมดอายุ → ถามใหม่
+
+    def boom(hn):
+        raise RuntimeError("x")
+    cb._LINK_CACHE.clear()
+    assert cb.linked_map(["z"], boom) == {} and cb.linked_map(["z"], None) == {}
+    rows = cb.apply_linked([{"hn": "a"}, {"hn": "q"}], {"a": False})
+    assert rows[0]["linked"] is False and rows[1]["linked"] is None
+
+
+def test_first_load_does_not_do_slow_lookup():
+    i = BP.index('@hd_bp.route("/checkins/board", methods=["GET"])')
+    body = BP[i:BP.index('@hd_bp.route("/checkin-digest"', i)]
+    assert "rows = cb.collect(conn, day)" in body and 'request.args.get("linked")' in body
+    assert body.index("conn.close()") < body.index("cb.linked_map(")            # ถามหลังคืนการเชื่อมต่อฐานข้อมูลแล้ว

@@ -47,6 +47,39 @@ def _hhmm(dt):
         return ""
 
 
+# สถานะ "ผูก LINE แล้วหรือยัง" ต้องถามทีละคน (ช้า ~0.1 วิ/คน) → จำไว้ 15 นาที + จำกัดเวลารวมต่อคำขอ
+_LINK_CACHE = {}
+LINK_TTL_S = 900
+LINK_BUDGET_S = 6.0
+
+
+def linked_map(hns, line_id_fn, budget_s=LINK_BUDGET_S, clock=None):
+    """{hn: True/False} เท่าที่หาได้ในเวลาที่กำหนด (ที่เหลือ = ไม่มีในผล → หน้าเว็บแสดง 'ยังไม่ตอบ' ตามเดิม) · ไม่ raise"""
+    import time
+    clock = clock or time.monotonic
+    out, t0 = {}, clock()
+    for hn in hns:
+        c = _LINK_CACHE.get(hn)
+        if c and clock() - c[0] < LINK_TTL_S:
+            out[hn] = c[1]
+            continue
+        if line_id_fn is None or clock() - t0 > budget_s:
+            continue
+        try:
+            v = bool(line_id_fn(hn))
+        except Exception:
+            continue
+        _LINK_CACHE[hn] = (clock(), v)
+        out[hn] = v
+    return out
+
+
+def apply_linked(rows, linked):
+    for r in rows:
+        r["linked"] = linked.get(r["hn"])
+    return rows
+
+
 def weight_note(home, dry):
     """น้ำหนักบ้านเทียบน้ำหนักแห้ง → {"home", "dry", "gain", "pct"} (ค่าอ้างอิง) · ข้อมูลไม่ครบ = เท่าที่มี"""
     out = {"home": home, "dry": dry, "gain": None, "pct": None}
@@ -56,7 +89,7 @@ def weight_note(home, dry):
     return out
 
 
-def collect(conn, day, line_id_fn=None):
+def collect(conn, day):
     from .schedule_days import weekdays
     wd = day.weekday()
     rows = []
@@ -99,13 +132,7 @@ def collect(conn, day, line_id_fn=None):
     for r in rows:
         hn = r["hn"]
         c, a, k = ci.get(hn), att.get(hn), acks.get(hn, {})
-        linked = None
-        if line_id_fn is not None:
-            try:
-                linked = bool(line_id_fn(hn))
-            except Exception:
-                linked = None
-        r["linked"] = linked
+        r["linked"] = None          # เติมทีหลังด้วย apply_linked (ช้า — ไม่ทำในรอบแรก)
         r["answered"] = bool(c)
         r["checkin"] = c
         r["weight"] = weight_note(c["weight"], r["dry"]) if c and c.get("weight") is not None else None

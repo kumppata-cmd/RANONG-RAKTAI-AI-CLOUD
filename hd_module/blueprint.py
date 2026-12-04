@@ -3963,13 +3963,20 @@ def checkin_board_api():
     try:
         conn = _hd_conn()
         try:
-            rows = cb.collect(conn, day, _resolve_patient_line_id)
+            rows = cb.collect(conn, day)
         finally:
             conn.close()
     except Exception as e:
         logger.warning("checkin board: %s", type(e).__name__)
         return jsonify({"error": "โหลดข้อมูลเช็คอินไม่สำเร็จ"}), 500
-    return jsonify({"day": which, "date": day.isoformat(), "rows": rows, "summary": cb.summarize(rows),
+    # สถานะผูก LINE ถามทีละคน (ช้า) → ทำเฉพาะเมื่อหน้าเว็บขอรอบสอง (?linked=1) · จำ 15 นาที · จำกัด 6 วิ/คำขอ
+    with_linked = (request.args.get("linked") or "") == "1"
+    if with_linked:
+        try:
+            cb.apply_linked(rows, cb.linked_map([r["hn"] for r in rows if not r["answered"] and not r["attend"]], _resolve_patient_line_id))
+        except Exception as e:  # noqa: BLE001
+            logger.info("checkin board linked: %s", type(e).__name__)
+    return jsonify({"day": which, "date": day.isoformat(), "rows": rows, "summary": cb.summarize(rows), "linked": with_linked,
                     "note": "น้ำหนักบ้านเป็นค่าอ้างอิงเท่านั้น ไม่ใช้คำนวณ UF"})
 
 

@@ -90,7 +90,10 @@ check("B: ตอบปกติ ไม่มีน้ำหนัก", b.get("an
 cc = rows.get(C, {})
 check("C: แจ้งไม่มา + ยังไม่มีผู้รับ + รอบค่ำ", cc["attend"]["status"] == "absent" and cc["attend"]["reason"] == "ไม่สบาย" and cc["ack"]["attend"]["by"] == "" and cc["shift"] == "evening" and not cc["answered"], cc)
 dd = rows.get(D, {})
-check("D: ยังไม่ตอบ + ยังไม่ผูก LINE", not dd.get("answered") and dd.get("linked") is False and dd.get("attend") is None, dd)
+check("รอบแรก: ไม่ถามสถานะผูก LINE (เร็ว)", d.get("linked") is False and dd.get("linked") is None and not dd.get("answered"), dd)
+rl = c.get("/hd/api/v1/checkins/board?day=tomorrow&linked=1", headers=H).get_json() or {}
+dl = {x["hn"]: x for x in rl.get("rows", [])}
+check("รอบสอง (?linked=1): D ยังไม่ผูก LINE · ถามเฉพาะคนที่ยังไม่ตอบ", rl.get("linked") is True and dl[D]["linked"] is False and dl[A]["linked"] is None, (dl[D].get("linked"), dl[A].get("linked")))
 keys = [x["hn"] for x in d["rows"] if x["hn"] in (A, B, D)]
 check("เรียงในรอบ: มีอาการก่อน → ตอบแล้ว/ยังไม่ตอบ", keys[0] == A and keys[-1] == D, keys)
 r2 = c.get("/hd/api/v1/checkins/board", headers=H)

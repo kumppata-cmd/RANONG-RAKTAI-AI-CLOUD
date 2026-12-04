@@ -51,7 +51,16 @@ async function cbLoad(){
     const d = await r.json();
     if(!r.ok){ body.innerHTML = '<div class="cb-card">⚠️ ' + cbEsc(d.error || 'โหลดไม่สำเร็จ') + '</div>'; return; }
     cbData = d; cbRender();
+    cbLinked(cbWhich);
   }catch(e){ body.innerHTML = '<div class="cb-card">⚠️ โหลดไม่สำเร็จ — ลองกด 🔄 อีกครั้ง</div>'; }
+}
+async function cbLinked(which){   // รอบสอง: สถานะ "ยังไม่ผูก LINE" (ช้ากว่า จึงโหลดตามหลัง · ล้ม = ข้าม)
+  try{
+    const r = await hdFetch('/hd/api/v1/checkins/board?day=' + which + '&linked=1');
+    if(!r.ok) return;
+    const d = await r.json();
+    if(which === cbWhich){ cbData = d; cbRender(); }
+  }catch(e){}
 }
 function cbBox(n, label, cls){ return '<div class="cb-box"><div class="cb-big"' + (cls ? ' style="color:' + cls + '"' : '') + '>' + n + '</div><div class="cb-sub">' + label + '</div></div>'; }
 function cbStatus(r){
@@ -92,7 +101,7 @@ function cbRender(){
   document.getElementById('cbMeta').textContent = 'นัดฟอก' + (d.day === 'tomorrow' ? 'พรุ่งนี้ ' : 'วันนี้ ') + d.date;
   document.getElementById('cbBoxes').innerHTML = cbBox(s.scheduled, 'นัด') + cbBox(s.answered, 'ตอบแล้ว', 'var(--success,#27ae60)') +
     cbBox(s.flagged, '🚨 มีอาการ', s.flagged ? 'var(--danger,#c0392b)' : '') + cbBox(s.attend, '🙋 แจ้งไม่มา/เลื่อน/สาย', s.attend ? '#e67e22' : '') +
-    cbBox(s.pending, 'ยังไม่ตอบ') + cbBox(s.not_linked, 'ยังไม่ผูก LINE');
+    cbBox(s.pending, 'ยังไม่ตอบ') + cbBox(d.linked ? s.not_linked : '…', 'ยังไม่ผูก LINE');
   const names = {morning: 'รอบเช้า', afternoon: 'รอบบ่าย', evening: 'รอบค่ำ', '': 'ไม่ระบุรอบ'};
   let html = '';
   d.summary.shifts.forEach(sh => {
