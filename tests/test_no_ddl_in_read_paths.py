@@ -27,6 +27,10 @@ HOT = [
     ("hd_module/attendance.py", "exists"),
     ("hd_module/order_ack.py", "exists"),
     ("hd_module/pre_hd_reminder.py", "link_sent_hns"),
+    ("hd_module/order_ack.py", "find_same"),               # 4 ธ.ค. 2569: ทางเช็คอินผู้ป่วย (สาธารณะ)
+    ("hd_module/order_ack.py", "run_checkin_reminders"),
+    ("hd_module/order_ack.py", "close_by_ref"),
+    ("hd_module/checkin_digest.py", "collect"),
 ]
 
 

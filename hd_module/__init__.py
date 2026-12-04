@@ -1089,6 +1089,17 @@ def _start_daily_reminder_scheduler(app):
                             logger.info("Nurse brief: %s", ops.run_guarded("nurse_brief", run_nurse_brief, timeout=120))
                 except Exception as _nb_e:  # noqa: BLE001
                     logger.warning("nurse brief tick: %s", _nb_e)
+                # 📋 4 ธ.ค. 2569: สรุปค่ำเช็คอินก่อนฟอกพรุ่งนี้ → กลุ่มพยาบาล 20:30 (⚙️ checkin_evening_digest · ค่าเริ่ม off)
+                try:
+                    if now.hour == 20 and now.minute >= 30:
+                        with app.app_context():
+                            from . import checkin_digest as _cd
+                            from .blueprint import get_setting_value as _gsv_cd
+                            if _cd.enabled(_gsv_cd) and _claim_once(app, "checkin_digest", now.date()):
+                                from .blueprint import run_checkin_digest
+                                logger.info("Checkin digest: %s", ops.run_guarded("checkin_digest", run_checkin_digest, timeout=120))
+                except Exception as _cd_e:  # noqa: BLE001
+                    logger.warning("checkin digest tick: %s", _cd_e)
                 # 07:30 Thai time: Morning Brief → physician LINE (B7)
                 if now.hour == 7 and now.minute >= 30 and last_brief_date != now.date():
                     last_brief_date = now.date()

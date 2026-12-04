@@ -144,7 +144,11 @@ function lhOrders(S){
   el.innerHTML = '<div class="lh-h">✍️ คำสั่งแพทย์วันนี้ → กลุ่มพยาบาล</div>' +
     '<div class="lh-sub">ส่ง ' + O.total + ' · ตอบรับแล้ว ' + O.acked + ' · ยังไม่มีผู้รับ ' + O.pending_n + '</div>' +
     lhTable(['รหัส', 'ส่ง', 'ชนิด', 'เตียง', 'เตือนซ้ำ', ''], (O.pending || []).map(o => [lhEsc(o.code), lhEsc(o.sent), lhEsc(o.kind_th), lhEsc(o.bed || '-'), String(o.reminders),
-      '<button class="btn btn-sm btn-secondary" onclick="lhOrderAck(' + o.id + ')">✔ รับแทน</button>']));
+      '<button class="btn btn-sm btn-secondary" onclick="lhOrderAck(' + o.id + ')">✔ รับแทน</button>'])) +
+    ((O.done || []).length ? '<div class="lh-sub" style="margin-top:8px">✅ รับทราบแล้ว — ใคร/เมื่อไร</div>' +
+      lhTable(['รหัส', 'ส่ง', 'ชนิด', 'ผู้รับทราบ', 'เวลา'], O.done.map(o => [lhEsc(o.code), lhEsc(o.sent), lhEsc(o.kind_th), lhEsc(o.ack_by || '-'), lhEsc(o.ack_at || '-')])) : '') +
+    ((O.unsent || []).length ? '<div class="lh-sub" style="margin-top:8px">⚠️ ส่งเข้า LINE ไม่สำเร็จ</div>' +
+      lhTable(['รหัส', 'เวลา', 'ชนิด'], O.unsent.map(o => [lhEsc(o.code), lhEsc(o.sent), lhEsc(o.kind_th)])) : '');
 }
 function lhOrderAck(id){
   if(!confirm('บันทึกว่ามีผู้รับคำสั่งนี้แล้ว (ในนามคุณ)?')) return;

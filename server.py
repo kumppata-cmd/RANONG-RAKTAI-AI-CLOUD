@@ -19693,6 +19693,14 @@ def webhook():
                         else:
                             try:
                                 _who_k = ("แพทย์" if user_hash in PHYSICIAN_USERS else ("แอดมิน" if _is_doc else "กลุ่มพยาบาล")) + f" {str(user_hash)[:6]}"
+                                # 4 ธ.ค. 2569 (แพทย์อนุมัติ): ตอบในกลุ่มพยาบาล → บันทึกชื่อ LINE ของผู้ตอบ (ดึงไม่ได้ = ใช้ค่าเดิม)
+                                if _in_ng:
+                                    try:
+                                        _nm_k = _line_group_member_name(_gid_k, _line_user_id)
+                                        if _nm_k:
+                                            _who_k = (("แพทย์ " if user_hash in PHYSICIAN_USERS else "") + _nm_k)[:60]
+                                    except Exception:
+                                        pass
                                 _ans_k = _hd_ack_fn(text, _who_k) or "❌ ไม่สำเร็จ"
                             except Exception as _ke:
                                 logger.warning(f"hd alert ack: {type(_ke).__name__}")

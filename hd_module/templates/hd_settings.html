@@ -351,6 +351,24 @@
   </div>
 </div>
 
+<!-- 4 ธ.ค. 2569 (แพทย์อนุมัติ): คำตอบเช็คอิน → รหัส C ให้พยาบาลรับทราบ + สรุปค่ำ -->
+<div class="card setting-card">
+  <div class="card-header"><span>✅ เช็คอินก่อนฟอก → พยาบาลรับทราบด้วยรหัส C</span><button class="btn btn-primary save-btn" onclick="saveSetting('checkin_ack')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_checkin_ack"><option value="off">ปิด — ส่งข้อความ 🚨 อาการ / 🙋 แจ้งไม่มา เข้ากลุ่มแบบเดิม ไม่มีรหัส (ค่าเริ่มต้น)</option><option value="on">เปิด — ข้อความมีรหัส C · พยาบาลตอบ "รับทราบ C12" (หลายรหัสได้ "รับทราบ C12 C13") · บันทึกชื่อผู้รับและเวลา</option></select>
+    <div class="setting-desc">ค้าง 30 และ 60 นาที เตือนซ้ำในกลุ่มแบบรวมข้อความเดียว (สูงสุด 2 ครั้ง) · 🚨 ไม่มีผู้รับ 60 นาที แจ้งแพทย์ทาง LINE ส่วนตัว · 22:00–06:00 ไม่เตือนซ้ำ (รายการค้างขึ้นสรุปเช้า) · ส่งเข้ากลุ่มไม่ได้จะส่งผู้รับแจ้งเตือนรายคนแทน · ผู้ป่วยกดส่งซ้ำเนื้อหาเดิมไม่ส่งซ้ำ · ดูผู้รับทราบที่รายการคำสั่ง (รหัส C)</div>
+    <div class="setting-status" id="status_checkin_ack"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📋 สรุปค่ำเช็คอินก่อนฟอกพรุ่งนี้ (20:30 น.)</span><button class="btn btn-primary save-btn" onclick="saveSetting('checkin_evening_digest')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_checkin_evening_digest"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — 20:30 น. ส่งสรุป 1 ฉบับเข้ากลุ่มพยาบาล: ตอบแล้ว · ปกติ · มีอาการ · แจ้งไม่มา · ยังไม่ตอบ · รหัสที่ยังไม่มีผู้รับทราบ</option></select>
+    <div class="setting-desc">ไม่มีนัดพรุ่งนี้ หรือยังไม่มีผู้ป่วยตอบ = ไม่ส่ง · นับในโควตาข้อความรายเดือนของ LINE OA (1 ฉบับ × จำนวนสมาชิกกลุ่ม ต่อวัน)</div>
+    <div class="setting-status" id="status_checkin_evening_digest"></div>
+  </div>
+</div>
+
 <!-- 3 ธ.ค. 2569 (แพทย์อนุมัติ): ตอบกลับ LINE ล้ม → ส่ง push แทน -->
 <div class="card setting-card">
   <div class="card-header"><span>📨 ตอบกลับ LINE ไม่สำเร็จ → ส่งแบบ push แทน</span><button class="btn btn-primary save-btn" onclick="saveSetting('line_reply_fallback_push')">💾 บันทึก</button></div>

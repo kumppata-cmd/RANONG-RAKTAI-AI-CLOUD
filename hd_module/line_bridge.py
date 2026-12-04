@@ -209,7 +209,17 @@ ACK_RE = re.compile(r"^\s*(รับทราบ|ack|ไม่จำเป็น
 
 
 # ระยะ 2 ข้อ 5 (2 ธ.ค. 2569): "รับคำสั่ง C12" — รหัสคำสั่ง ≤6 หลัก (รหัส hex 8 ตัวของระบบเดิม เช่น c1234567 ไม่ชน)
-ORDER_ACK_RE = re.compile(r"^\s*(รับคำสั่ง|รับทราบคำสั่ง|รับทราบ|ack)\s*[Cc]\s*(\d{1,6})\s*$", re.I)
+# 4 ธ.ค. 2569: รับหลายรหัสในข้อความเดียว "รับทราบ C12 C13" (คั่นด้วยเว้นวรรค/จุลภาค · สูงสุด 10)
+ORDER_ACK_RE = re.compile(r"^\s*(รับคำสั่ง|รับทราบคำสั่ง|รับทราบ|ack)\s*[Cc]\s*(\d{1,6})((?:[\s,]+[Cc]\s*\d{1,6}){0,9})\s*$", re.I)
+
+
+def order_ack_ids(text):
+    """'รับทราบ C12 C13' → [12, 13] (ไม่ซ้ำ · ตามลำดับ) · ไม่ใช่ = []"""
+    mo = ORDER_ACK_RE.match(text or "")
+    if not mo:
+        return []
+    ids = [int(mo.group(2))] + [int(x) for x in re.findall(r"[Cc]\s*(\d{1,6})", mo.group(3) or "")]
+    return list(dict.fromkeys(ids))
 
 
 def parse_hd_ack(text):
@@ -289,7 +299,7 @@ def hd_alert_ack_line(text, who=""):
         if conn is None:
             return "❌ ระบบ HD ไม่พร้อม ลองใหม่อีกครั้ง"
         try:
-            return _oa.ack(conn, p[0], who)
+            return "\n".join(_oa.ack(conn, i, who) for i in (order_ack_ids(text) or [p[0]]))
         finally:
             conn.close()
     return hd_alert_ack(p[0], p[1], who)["text"]

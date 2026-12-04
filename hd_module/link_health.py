@@ -220,7 +220,10 @@ def build(conn, doc_index=None, ops_snap=None, registry_report=None, registry_mo
             items = listing(conn, days=1)
             pend = [o for o in items if o["relayed"] and not o["ack_at"]]
             out["sections"]["orders"] = {"total": len(items), "pending": pend[:MAX_LIST], "pending_n": len(pend),
-                                         "acked": sum(1 for o in items if o["ack_at"])}
+                                         "acked": sum(1 for o in items if o["ack_at"]),
+                                         # 4 ธ.ค. 2569: ใครรับทราบ/เมื่อไร + รายการที่ส่งเข้า LINE ไม่สำเร็จ
+                                         "done": [o for o in items if o["ack_at"]][:MAX_LIST],
+                                         "unsent": [o for o in items if not o["relayed"]][:MAX_LIST]}
             if pend:
                 out["problems"].append(f"คำสั่งแพทย์ {len(pend)} รายการยังไม่มีพยาบาลตอบรับ")
     except Exception as e:  # noqa: BLE001

@@ -122,6 +122,18 @@ def _relay_order(kind, ref_id, hn, bed, summary, who, msg, fallback_recipients=F
                      get_setting_value, kind, ref_id, hn, bed, summary, who, msg)
 
 
+def _relay_checkin(kind, ref_id, hn, summary, msg):
+    """4 ธ.ค. 2569 (⚙️ checkin_ack เปิดแล้วเท่านั้นจึงเรียก): อาการเตือน/แจ้งไม่มา จากเช็คอิน → กลุ่มพยาบาล + รหัส C ให้รับทราบ
+    กลุ่มส่งไม่ได้ → ส่งผู้รับแจ้งเตือนรายคน · ผู้ป่วยกดส่งซ้ำเนื้อหาเดิม → ไม่ส่งซ้ำ → dict {"sent", ...} | {"duplicate": รหัส}"""
+    from . import order_ack as _oa
+    if ref_id:
+        dup = _oa.find_same(_hd_conn, kind, ref_id, summary)
+        if dup:
+            return {"sent": False, "duplicate": f"C{dup}"}
+    return _oa.relay(_hd_conn, lambda m: push_nurse_group(m, fallback_recipients=True), get_setting_value,
+                     kind, ref_id, hn, None, summary, "เช็คอินผู้ป่วย", msg, force=True, suffix_fn=_oa.checkin_suffix)
+
+
 def _safe_int(val):
     """Return int or None — prevents 'invalid input syntax for type integer'."""
     if val is None:
@@ -3867,7 +3879,8 @@ def run_order_reminders():
     """✍️ ระยะ 2 ข้อ 5: คำสั่งแพทย์ยังไม่มีผู้รับ 30/60 นาที → เตือนกลุ่ม (+แพทย์ 1:1 ครั้งที่ 2) · สวิตช์ปิด = ไม่ทำ"""
     from flask import current_app
     from . import order_ack as oa
-    if not oa.enabled(get_setting_value):
+    _ord_on, _ck_on = oa.enabled(get_setting_value), oa.checkin_enabled(get_setting_value)
+    if not _ord_on and not _ck_on:
         return {"off": True}
     push_fn = current_app.config.get("LINE_PUSH_FN")
 
@@ -3877,9 +3890,54 @@ def run_order_reminders():
             push_fn(pid, msg)
     conn = _hd_conn()
     try:
-        return oa.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys)
+        out = oa.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys) if _ord_on else {"off": True}
+        if _ck_on:   # 4 ธ.ค. 2569: อาการ/แจ้งไม่มา จากเช็คอิน — เตือนรวมข้อความเดียว · งดเตือน 22:00–06:00
+            try:
+                out = dict(out, checkin=oa.run_checkin_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys))
+            except Exception as _e:  # noqa: BLE001
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                logger.warning("checkin reminders: %s", type(_e).__name__)
+        return out
     finally:
         conn.close()
+
+
+def _checkin_digest_text():
+    from . import checkin_digest as cd
+    conn = _hd_conn()
+    try:
+        d = cd.collect(conn, _thai_today())
+    finally:
+        conn.close()
+    return cd.text(d, _w3_base_url()), len(d["roster"])
+
+
+def run_checkin_digest():
+    """📋 4 ธ.ค. 2569: สรุปค่ำเช็คอินก่อนฟอกพรุ่งนี้ → กลุ่มพยาบาล 1 ฉบับ (scheduler 20:30 · ⚙️ checkin_evening_digest)"""
+    from . import checkin_digest as cd
+    if not cd.enabled(get_setting_value):
+        return {"off": True}
+    txt, n = _checkin_digest_text()
+    if not txt:
+        return {"sent": False, "roster": n}
+    r = push_nurse_group(txt, fallback_recipients=False) or {}
+    return {"sent": bool(r.get("sent")), "roster": n, "error": r.get("error")}
+
+
+@hd_bp.route("/checkin-digest", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def checkin_digest_preview():
+    """📋 ดูตัวอย่างสรุปค่ำ (ไม่ส่ง)"""
+    from . import checkin_digest as cd
+    try:
+        txt, n = _checkin_digest_text()
+    except Exception as e:
+        logger.warning("checkin digest preview: %s", type(e).__name__)
+        return jsonify({"error": "สร้างสรุปไม่สำเร็จ"}), 500
+    return jsonify({"text": txt, "roster": n, "enabled": cd.enabled(get_setting_value)})
 
 
 def _nurse_brief_text():
@@ -3887,7 +3945,7 @@ def _nurse_brief_text():
     conn = _hd_conn()
     try:
         d = nb.collect(conn, _thai_today(), _home_weight_cfg(), attendance_on=_att.enabled(get_setting_value),
-                       orders_on=_oa.enabled(get_setting_value))
+                       orders_on=_oa.enabled(get_setting_value) or _oa.checkin_enabled(get_setting_value))
     finally:
         conn.close()
     return nb.text(d, _w3_base_url()), len(d["roster"])
@@ -13695,6 +13753,7 @@ def update_settings():
         "uf_goal_allowance_ml",                                       # 30 พ.ย. 2569: UF Watch — เผื่อน้ำล้าง/กินระหว่างฟอก (ค่าเริ่มต้น 300)
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
+        "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)
         "patient_absent_report",                                      # 2 ธ.ค. 2569 ระยะ 2 ข้อ 6: เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (default off)
         "nurse_morning_brief", "nurse_brief_hour",                    # 2 ธ.ค. 2569 ระยะ 2 ข้อ 8: สรุปเช้ากลุ่มพยาบาล (default off · 08)
@@ -14112,6 +14171,23 @@ def prehd_submit():
             cur.execute("SELECT patient_name FROM hd_patient_mapping WHERE hn = %s", (hn,))
             pr = cur.fetchone()
         conn.commit()
+        # 4 ธ.ค. 2569 (⚙️ checkin_ack · ค่าเริ่ม off = ไม่ทำส่วนนี้): เลขอ้างอิงสำหรับรหัส C — ล้มได้ไม่กระทบเช็คอิน
+        _ck_on, _ck_ref, _att_ref = False, None, None
+        try:
+            from . import order_ack as _oa_ck
+            _ck_on = _oa_ck.checkin_enabled(get_setting_value)
+            if _ck_on:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT id FROM hd_prehd_checkins WHERE hn = %s AND checkin_date = %s", (hn, day))
+                    _r = cur.fetchone()
+                    _ck_ref = _r[0] if _r else None
+                conn.rollback()
+        except Exception as _cke:  # noqa: BLE001
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.warning("checkin ack ref: %s", type(_cke).__name__)
         # 🙋 ระยะ 2 ข้อ 6: แจ้งไม่มา/ขอเลื่อน/มาสาย (เฉพาะเมื่อฟอร์มส่งข้อนี้มา + สวิตช์เปิด) — ล้มได้ไม่กระทบเช็คอินเดิม
         att = None
         if "attend" in data:
@@ -14123,6 +14199,12 @@ def prehd_submit():
                         a_res = _att.save(cur, hn, day, a_st, a_rs, a_nt, a_wd)
                     conn.commit()
                     att = {"status": a_st, "reason": a_rs, "note": a_nt, "wish": a_wd, "result": a_res}
+                    if _ck_on and a_res == "saved":
+                        with conn.cursor() as cur:
+                            cur.execute("SELECT id FROM hd_attendance_reports WHERE hn = %s AND report_date = %s", (hn, day))
+                            _r = cur.fetchone()
+                            _att_ref = _r[0] if _r else None
+                        conn.rollback()
             except Exception as _ae:  # noqa: BLE001
                 try:
                     conn.rollback()
@@ -14135,9 +14217,14 @@ def prehd_submit():
     if att and att["result"] == "saved":
         try:
             from . import attendance as _att
-            push_nurse_group(_att.group_text(pname, hn, att["status"], att["reason"], att["note"], att["wish"], _w3_base_url(),
-                                             for_tomorrow=evening),
-                             fallback_recipients=False)
+            _att_msg = _att.group_text(pname, hn, att["status"], att["reason"], att["note"], att["wish"], _w3_base_url(),
+                                       for_tomorrow=evening)
+            if _ck_on:
+                _relay_checkin("attend", _att_ref, hn,
+                               f"{pname} (HN {hn}) — {_att.STATUS_TH.get(att['status'], att['status'])}"
+                               + (f" · {att['reason']}" if att.get("reason") else ""), _att_msg)
+            else:
+                push_nurse_group(_att_msg, fallback_recipients=False)
         except Exception as _ape:  # noqa: BLE001
             logger.warning("attendance push: %s", type(_ape).__name__)
     # 🚨 red flag → แจ้งกลุ่มพยาบาลทันที (ก่อนคนไข้ถึงคลินิก)
@@ -14145,10 +14232,13 @@ def prehd_submit():
         try:
             push_fn = current_app.config.get("LINE_PUSH_FN")
             gid = (get_setting_value("nurse_group_id", "") or "").strip()
-            if push_fn and gid:
-                push_fn(gid, f"🚨 Pre-HD Check-in{' (ตอบตั้งแต่เย็น · นัดฟอกพรุ่งนี้)' if evening else ''}: {pname} (HN {hn}) แจ้งอาการ: {symptoms}"
-                             f"{' · น้ำหนักบ้าน ' + str(wt) + ' กก.' if wt else ''}\n"
-                             f"{'โปรดโทรติดตามอาการ — ถ้ารุนแรงแนะนำไปโรงพยาบาลทันที' if evening else 'โปรดเตรียมรับ/โทรติดตามก่อนมาถึง'}")
+            _flag_msg = (f"🚨 Pre-HD Check-in{' (ตอบตั้งแต่เย็น · นัดฟอกพรุ่งนี้)' if evening else ''}: {pname} (HN {hn}) แจ้งอาการ: {symptoms}"
+                         f"{' · น้ำหนักบ้าน ' + str(wt) + ' กก.' if wt else ''}\n"
+                         f"{'โปรดโทรติดตามอาการ — ถ้ารุนแรงแนะนำไปโรงพยาบาลทันที' if evening else 'โปรดเตรียมรับ/โทรติดตามก่อนมาถึง'}")
+            if _ck_on:
+                _relay_checkin("checkin", _ck_ref, hn, f"{pname} (HN {hn}) — {symptoms}", _flag_msg)
+            elif push_fn and gid:
+                push_fn(gid, _flag_msg)
         except Exception as e:
             logger.warning("checkin flag push: %s", e)
     log_action(user_id=None, action="prehd.checkin", resource_type="patient",
@@ -14181,6 +14271,15 @@ def attendance_handle(rid):
         conn.close()
     if not res.get("ok"):
         return jsonify(res), 400
+    try:   # 4 ธ.ค. 2569: รับทราบบนแดชบอร์ด = ปิดรหัส C ของเรื่องเดียวกัน (ไม่เตือนซ้ำ) — พังได้ไม่กระทบการรับทราบ
+        from . import order_ack as _oa
+        _c = _hd_conn()
+        try:
+            _oa.close_by_ref(_c, "attend", rid, (who or "") + " (HD)")
+        finally:
+            _c.close()
+    except Exception as _ce:  # noqa: BLE001
+        logger.info("attendance close order_ack: %s", type(_ce).__name__)
     log_action(user_id=g.get("hd_user_id"), action=f"attendance.{action}", resource_type="attendance", resource_id=rid,
                new_values={"hn": res.get("hn"), "cancelled": res.get("cancelled")}, ip_address=request.remote_addr or "")
     return jsonify(res)
