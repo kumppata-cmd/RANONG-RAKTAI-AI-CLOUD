@@ -93,6 +93,8 @@
   <button class="abtn" style="background:rgba(37,99,235,.1);color:#2563eb" onclick="document.getElementById('rosterFile').click()">📥 นำเข้า Excel รายชื่อ</button>
   <input type="file" id="seroFile" accept=".xlsx,.csv" style="display:none" onchange="previewSero()">
   <button class="abtn" style="background:#fef2f2;color:#dc2626;border:1px solid #fca5a5" onclick="document.getElementById('seroFile').click()">🩸 นำเข้า HBsAg/Anti-HCV</button>
+  <input type="file" id="idnFile" accept=".xlsx,.xlsm" style="display:none" onchange="idnImport(false)">
+  <button class="abtn" id="idnImportBtn" style="display:none;background:rgba(37,99,235,.1);color:#2563eb" onclick="document.getElementById('idnFile').click()">🪪 นำเข้าเลขบัตรจาก Excel</button>
 </div>
 
 <div class="p-grid" id="patientGrid">
@@ -161,6 +163,17 @@
     <div class="mbtn-row">
       <button class="mbtn mbtn-cancel" onclick="closeM('idnModal')">ยกเลิก</button>
       <button class="mbtn mbtn-primary" onclick="idnSave()">💾 บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="idnImportModal">
+  <div class="modal">
+    <h3>🪪 นำเข้าเลขบัตรจาก Excel</h3>
+    <div id="idnImpBody" style="font-size:.85rem;line-height:1.7"></div>
+    <div class="mbtn-row">
+      <button class="mbtn mbtn-cancel" onclick="closeM('idnImportModal')">ปิด</button>
+      <button class="mbtn mbtn-primary" id="idnImpConfirm" onclick="idnImport(true)" style="display:none">✅ ยืนยันบันทึก</button>
     </div>
   </div>
 </div>
@@ -337,6 +350,7 @@ function idnLoad(){
     const sel=document.getElementById('filterScheme'),keep=sel.value;
     sel.innerHTML='<option value="">ทุกสิทธิ์</option>'+Object.keys(_idn.schemes).map(k=>`<option value="${idnH(k)}">${idnH(_idn.schemes[k])}</option>`).join('')+'<option value="unset">ยังไม่ระบุสิทธิ์</option>';
     sel.value=keep;sel.style.display='';
+    if(canEdit)document.getElementById('idnImportBtn').style.display='';
     document.getElementById('idnScheme').innerHTML='<option value="">ยังไม่ระบุ</option>'+Object.keys(_idn.schemes).map(k=>`<option value="${idnH(k)}">${idnH(_idn.schemes[k])}</option>`).join('');
     filterP();
   }).catch(()=>{});
@@ -370,6 +384,28 @@ function idnPost(body){
       if(d.error){idnMsg('⚠️ '+d.error,true);return;}
       closeM('idnModal');idnLoad();
     }).catch(()=>idnMsg('⚠️ บันทึกไม่สำเร็จ — ลองใหม่',true));
+}
+let _idnFile=null;
+function idnList(title,arr,fmt){return arr&&arr.length?`<div style="margin-top:6px"><b>${title} (${arr.length})</b><div style="font-size:.76rem;max-height:120px;overflow:auto">${arr.map(fmt).join('<br>')}</div></div>`:'';}
+function idnImport(confirmSave){
+  if(!confirmSave){_idnFile=document.getElementById('idnFile').files[0];document.getElementById('idnFile').value='';}
+  if(!_idnFile)return;
+  const body=document.getElementById('idnImpBody'),btn=document.getElementById('idnImpConfirm');
+  body.textContent=confirmSave?'กำลังบันทึก…':'กำลังตรวจไฟล์…';btn.style.display='none';
+  document.getElementById('idnImportModal').classList.add('open');
+  const fd=new FormData();fd.append('file',_idnFile);
+  hdFetch('/hd/api/v1/patients/identity/import'+(confirmSave?'?confirm=1':''),{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
+    if(d.error){body.innerHTML='<span style="color:var(--danger)">❌ '+idnH(d.error)+'</span>';return;}
+    let h=confirmSave?`<div style="color:var(--success)">✅ บันทึกแล้ว ${d.saved} ราย</div>`:
+      `<div>อ่าน ${d.sheets} แผ่นงาน · เลขบัตรถูกต้อง ${d.valid} ราย</div><div><b>จะบันทึกใหม่ ${d.new} ราย</b> · มีอยู่แล้วและตรงกัน ${d.same} ราย</div>`;
+    h+=idnList('⚠️ เลขในไฟล์มีปัญหา — ไม่นำเข้า',d.bad,x=>'HN '+idnH(x.hn)+' — '+idnH(x.reason));
+    h+=idnList('⚠️ ในระบบมีเลขอื่นอยู่แล้ว — ไม่เขียนทับ',d.conflict,x=>'HN '+idnH(x));
+    h+=idnList('⚠️ ไม่พบ HN ในทะเบียน',d.unmatched,x=>'HN '+idnH(x));
+    if(!confirmSave)h+='<div style="font-size:.74rem;color:var(--fg-muted);margin-top:8px">เติมเฉพาะคนที่ยังไม่มีเลขในระบบ · ไม่แตะสิทธิ์การรักษา · หน้านี้ไม่แสดงเลขบัตร</div>';
+    body.innerHTML=h;
+    if(!confirmSave&&d.new>0)btn.style.display='';
+    if(confirmSave){_idnFile=null;idnLoad();}
+  }).catch(()=>{body.innerHTML='<span style="color:var(--danger)">❌ ทำรายการไม่สำเร็จ — ลองใหม่</span>';});
 }
 function idnSave(){
   const body={scheme:document.getElementById('idnScheme').value,scheme_note:document.getElementById('idnNote').value.trim()};

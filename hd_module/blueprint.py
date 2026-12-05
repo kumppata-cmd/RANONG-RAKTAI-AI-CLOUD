@@ -4071,6 +4071,45 @@ def patients_identity_full(hn):
     return resp
 
 
+@hd_bp.route("/patients/identity/import", methods=["POST"])
+@require_role("physician", "admin")
+def patients_identity_import():
+    """นำเข้าเลขบัตรจาก Excel (แพทย์/แอดมิน) · ?confirm=1 = บันทึก · ไม่ใส่ = ดูตัวอย่าง (ไม่เขียน)
+    เติมเฉพาะคนที่ยังไม่มีเลข · ไม่เขียนทับ · คำตอบไม่มีเลขบัตร (มีเฉพาะจำนวน + HN ที่ต้องตรวจ)"""
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "ไม่มีไฟล์"}), 400
+    data = f.read()
+    if len(data) > 10 * 1024 * 1024:
+        return jsonify({"error": "ไฟล์ใหญ่เกิน 10 MB"}), 400
+    confirm = str(request.args.get("confirm") or "") == "1"
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+    done = {}
+
+    def run(cur, pi):
+        from . import lab_import as li
+        try:
+            parsed = pi.parse_id_sheets(li.read_sheets(f.filename, data))
+        except Exception:
+            return {"error": "อ่านไฟล์ไม่ได้ — รองรับเฉพาะ .xlsx"}, 400
+        if parsed["errors"] and not parsed["ids"] and not parsed["bad"]:
+            return {"error": "; ".join(parsed["errors"])}, 400
+        plan = pi.plan_import(cur, parsed["ids"])
+        saved = pi.apply_import(cur, plan, who) if confirm else None
+        rep = pi.import_report(parsed, plan, saved)
+        done.update(saved=saved, new=rep["new"], bad=len(parsed["bad"]), conflict=len(plan["conflict"]))
+        return rep
+    resp = _pid_run(run, write=confirm)
+    try:
+        if confirm and done.get("saved") is not None:
+            log_action(user_id=g.get("hd_user_id"), action="patient.identity_import", resource_type="patient", resource_id=None,
+                       new_values={"saved": done["saved"], "bad": done["bad"], "conflict": done["conflict"]},
+                       ip_address=request.remote_addr or "")      # จำนวนเท่านั้น
+    except Exception:
+        pass
+    return resp
+
+
 # ── 🗂 ทะเบียนดูแลผู้ป่วย: วัคซีน · ติดเชื้อเส้นฟอก · รอปลูกถ่ายไต (5 ธ.ค. 2569 · แพทย์อนุมัติ) ──
 #    สวิตช์ 3 ตัว ค่าเริ่มต้นปิด (ปิด = ทุก route ตอบ 404 "ปิดใช้งาน") · ไม่ส่ง LINE · ไม่ลบ (ซ่อนเท่านั้น)
 def _reg_call(kind, fn, write=False):

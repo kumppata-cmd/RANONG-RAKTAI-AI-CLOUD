@@ -132,3 +132,106 @@ def scheme_counts(rows, active_hns):
         k = (rows.get(hn) or {}).get("scheme") or "unset"
         out[k] = out.get(k, 0) + 1
     return out
+
+
+# ── 5 ธ.ค. 2569 (แพทย์อนุมัติ): นำเข้าเลขบัตรจาก Excel ทั้งชุด (ไฟล์ "ข้อมูล Pt ประจำเดือน") ──
+#    เติมเฉพาะคนที่ยังไม่มีเลขในระบบ · ไม่เขียนทับเลขเดิม · ไม่แตะสิทธิ์การรักษา · ผลตรวจแสดงเลขแบบปิดหลักเท่านั้น
+_HN_KEYS = ("hn", "hnclinic", "hnคลินิก", "hn(clinic)", "hn(คลินิก)", "เลขhn")
+_ID_KEYS = ("id", "cid", "pid", "เลขบัตรประชาชน", "เลขบัตร", "เลขประจำตัวประชาชน", "เลขที่บัตรประชาชน", "idcard", "nationalid")
+
+
+def _nrm(v):
+    return re.sub(r"\s+", "", str(v or "")).lower()
+
+
+def _cell_text(v):
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v if v is not None else "").strip()
+
+
+def parse_id_sheets(sheets):
+    """sheets = [(ชื่อแผ่น, rows)] → {"ids": {hn: เลข}, "bad": [{hn, reason}], "sheets": n, "errors": [...]}
+    แผ่นหลัง ๆ ทับแผ่นก่อน (ข้อมูลเดือนล่าสุดชนะ) · HN เดียวกันแต่เลขไม่ตรงกันระหว่างแผ่น → ไม่นำเข้า แจ้งให้ตรวจ
+    เลข 12 หลักจากเซลล์ตัวเลข = Excel ตัดเลข 0 นำหน้า → เติม 0 แล้วตรวจเลขตรวจสอบ"""
+    seen, used, errors = {}, 0, []
+    for name, rows in sheets:
+        hdr_i, hn_c, id_c = -1, None, None
+        for i, r in enumerate(rows[:40]):
+            cells = [_nrm(c) for c in r]
+            hn_c = next((j for j, c in enumerate(cells) if c in _HN_KEYS), None)
+            id_c = next((j for j, c in enumerate(cells) if c in _ID_KEYS), None)
+            if hn_c is not None and id_c is not None:
+                hdr_i = i
+                break
+        if hdr_i < 0:
+            continue
+        used += 1
+        for r in rows[hdr_i + 1:]:
+            hn = _cell_text(r[hn_c] if hn_c < len(r) else None).upper()
+            raw = r[id_c] if id_c < len(r) else None
+            val = re.sub(r"[\s\-]", "", _cell_text(raw))
+            if not hn or not re.search(r"\d", hn) or not val:
+                continue
+            if isinstance(raw, (int, float)) and re.fullmatch(r"\d{12}", val):
+                val = "0" + val
+            seen.setdefault(hn, [])
+            if val not in seen[hn]:
+                seen[hn].append(val)
+    if not used:
+        errors.append("ไม่พบแถวหัวตาราง (ต้องมีคอลัมน์ HN หรือ HN clinic และคอลัมน์ ID / เลขบัตรประชาชน)")
+    ids, bad = {}, []
+    for hn, vals in seen.items():
+        if len(vals) > 1:
+            bad.append({"hn": hn, "reason": "เลขบัตรในแต่ละแผ่นงานไม่ตรงกัน"})
+        elif not re.fullmatch(r"\d{13}", vals[0]):
+            bad.append({"hn": hn, "reason": "ไม่ใช่เลข 13 หลัก (ถ้าเป็นหนังสือเดินทาง กรอกเองแบบ \"เอกสารอื่น\")"})
+        elif not valid_thai_id(vals[0]):
+            bad.append({"hn": hn, "reason": "เลขตรวจสอบไม่ผ่าน — น่าจะพิมพ์ผิดในไฟล์"})
+        else:
+            ids[hn] = vals[0]
+    return {"ids": ids, "bad": bad, "sheets": used, "errors": errors}
+
+
+def plan_import(cur, ids):
+    """เทียบกับระบบ → {"new": [(patient_id, hn, เลข)], "same": n, "conflict": [hn], "unmatched": [hn]}"""
+    hns = sorted(ids)
+    if not hns:
+        return {"new": [], "same": 0, "conflict": [], "unmatched": []}
+    cur.execute("""SELECT UPPER(p.hn), p.id, p.hn, i.national_id FROM hd_patient_mapping p
+                   LEFT JOIN hd_patient_identity i ON i.patient_id = p.id WHERE UPPER(p.hn) = ANY(%s)""", (hns,))
+    have = {r[0]: r for r in cur.fetchall()}
+    out = {"new": [], "same": 0, "conflict": [], "unmatched": []}
+    for hn in hns:
+        r = have.get(hn)
+        if not r:
+            out["unmatched"].append(hn)
+        elif not r[3]:
+            out["new"].append((r[1], r[2], ids[hn]))
+        elif r[3] == ids[hn]:
+            out["same"] += 1
+        else:
+            out["conflict"].append(hn)
+    return out
+
+
+def apply_import(cur, plan, by):
+    """บันทึกเฉพาะรายการ new (คนที่ยังไม่มีเลข) → จำนวนที่บันทึก"""
+    n = 0
+    for pid, hn, nid in plan["new"]:
+        cur.execute("""INSERT INTO hd_patient_identity (patient_id, hn, id_type, national_id, updated_by, updated_at)
+                       VALUES (%s, %s, 'thai', %s, %s, NOW())
+                       ON CONFLICT (patient_id) DO UPDATE SET id_type = 'thai', national_id = EXCLUDED.national_id,
+                           hn = EXCLUDED.hn, updated_by = EXCLUDED.updated_by, updated_at = NOW()
+                       WHERE hd_patient_identity.national_id IS NULL""", (pid, hn, nid, str(by or "")[:100]))
+        n += cur.rowcount
+    return n
+
+
+def import_report(parsed, plan, saved=None):
+    """สรุปสำหรับหน้าจอ — ไม่มีเลขบัตรเต็ม (มีเฉพาะ HN + เหตุผล)"""
+    rep = {"sheets": parsed["sheets"], "errors": parsed["errors"], "valid": len(parsed["ids"]), "bad": parsed["bad"][:200],
+           "new": len(plan["new"]), "same": plan["same"], "conflict": plan["conflict"][:200], "unmatched": plan["unmatched"][:200]}
+    if saved is not None:
+        rep["saved"] = saved
+    return rep

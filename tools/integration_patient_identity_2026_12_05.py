@@ -99,9 +99,10 @@ assert c.post(R + f"hn/{B}/identity", headers=N, json={"national_id": "mc123456"
 check("เอกสารอื่น (หนังสือเดินทาง) บันทึกได้", c.get(R + "identity", headers=N).get_json()["rows"][B]["id_type"] == "other")
 
 # ── เลขบัตรไม่หลุดไปที่อื่น ──
-cur.execute("SELECT action, COALESCE(new_values::text,'') || COALESCE(old_values::text,'') FROM hd_audit_logs WHERE action LIKE 'patient.identity%%'")
-aud = cur.fetchall()
-conn.commit()
+# audit ถูกเขียนลงฐานข้อมูลแบบเบื้องหลัง (ไม่รอ) → ตรวจจากรายการในหน่วยความจำ ซึ่งเป็นข้อมูลชุดเดียวกัน
+from hd_module import audit as _audit  # noqa: E402
+
+aud = [(e["action"], (e.get("new_values") or "") + (e.get("old_values") or "")) for e in _audit._audit_store if e["action"].startswith("patient.identity")]
 check("audit: มีบันทึกการบันทึก + การดูเลขเต็ม", sum(1 for x in aud if x[0] == "patient.identity_save") == 5 and sum(1 for x in aud if x[0] == "patient.identity_view_full") == 2, [x[0] for x in aud])
 check("audit: ไม่มีเลขบัตรในบันทึก", not any(GOOD in x[1] or GOOD2 in x[1] or "MC123456" in x[1] for x in aud))
 after = c.get("/hd/api/v1/patients/with-lab-summary", headers=N)
@@ -112,6 +113,59 @@ cur.execute("SELECT md5(string_agg(hn || COALESCE(patient_name,'') || COALESCE(u
 check("ไม่แตะตารางผู้ป่วยหลัก", cur.fetchone()[0] == map_before)
 conn.commit()
 check("ไม่ส่ง LINE", not sent)
+# ── นำเข้าเลขบัตรจาก Excel ──
+import io  # noqa: E402
+
+import openpyxl  # noqa: E402
+
+C3, D4 = "90983", "90984"
+for hn in (C3, D4):
+    cur.execute("INSERT INTO hd_patient_mapping (hn, patient_name, is_active) VALUES (%s,%s,TRUE) ON CONFLICT DO NOTHING", (hn, "ทดสอบ " + hn))
+conn.commit()
+
+
+def mk(n):
+    t2 = sum(int(n[i]) * (13 - i) for i in range(12))
+    return n + str((11 - t2 % 11) % 10)
+
+
+IDC, IDX = mk("385990006361"), mk("385010003909")
+wb = openpyxl.Workbook()
+ws = wb.active
+ws.title = "ธค 69"
+for row in ([None], ["ลำดับ", "ชื่อ-สกุล", None, "HN รพ", " HN clinic", "ID", "Hematocrit"],
+            [1, "นาย", "ก", "1", int(A), int(IDX), 30],            # A มีเลขอื่นอยู่แล้ว → ไม่ทับ
+            [2, "นาย", "ค", "3", int(C3), int(IDC), 30],           # ใหม่
+            [3, "นาย", "ง", "4", int(D4), int(IDC[:-1] + str((int(IDC[-1]) + 1) % 10)), 30],   # เลขตรวจสอบผิด
+            [4, "นาย", "จ", "5", 99999, int(IDX), 30]):            # ไม่มีในทะเบียน
+    ws.append(row)
+buf = io.BytesIO()
+wb.save(buf)
+
+
+def up(hdr, confirm=False):
+    return c.post(R + "identity/import" + ("?confirm=1" if confirm else ""), headers=hdr,
+                  data={"file": (io.BytesIO(buf.getvalue()), "ข้อมูล.xlsx")}, content_type="multipart/form-data")
+
+
+check("นำเข้า: พยาบาลทำไม่ได้ (403)", up(N).status_code == 403)
+r = up(P)
+d = r.get_json() or {}
+check("ดูตัวอย่าง: ใหม่ 1 · ชนเลขเดิม 1 · เลขผิด 1 · ไม่พบ HN 1", r.status_code == 200 and d.get("new") == 1 and d.get("conflict") == [A]
+      and [b["hn"] for b in d.get("bad", [])] == [D4] and d.get("unmatched") == ["99999"] and "saved" not in d, d)
+check("ดูตัวอย่าง: ไม่มีเลขบัตรในคำตอบ + ยังไม่บันทึก", IDC not in r.get_data(as_text=True) and IDX not in r.get_data(as_text=True)
+      and C3 not in c.get(R + "identity", headers=N).get_json()["rows"])
+r = up(P, confirm=True)
+check("ยืนยัน: บันทึก 1 ราย", r.status_code == 200 and r.get_json().get("saved") == 1, r.get_json())
+check("C: ได้เลขใหม่ · A: เลขเดิมไม่ถูกทับ + สิทธิ์เดิมอยู่", c.get(R + f"hn/{C3}/identity/full", headers=P).get_json()["national_id"] == IDC
+      and c.get(R + f"hn/{A}/identity/full", headers=P).get_json()["national_id"] == GOOD2
+      and c.get(R + "identity", headers=N).get_json()["rows"][A]["scheme"] == "uc")
+check("นำเข้าซ้ำ: ไม่มีอะไรใหม่ (0 ราย)", up(P, confirm=True).get_json().get("saved") == 0)
+imp = [e.get("new_values") or "" for e in _audit._audit_store if e["action"] == "patient.identity_import"]
+check("audit นำเข้า: มีแต่จำนวน", len(imp) == 2 and not any(IDC in x or IDX in x for x in imp), imp)
+cur.execute("DELETE FROM hd_patient_identity WHERE hn = ANY(%s)", ([C3, D4],))
+cur.execute("DELETE FROM hd_patient_mapping WHERE hn = ANY(%s)", ([C3, D4],))
+conn.commit()
 SET.clear()
 check("ปิดสวิตช์กลับ: {on:false} · ข้อมูลยังอยู่", c.get(R + "identity", headers=N).get_json() == {"on": False})
 wipe()
