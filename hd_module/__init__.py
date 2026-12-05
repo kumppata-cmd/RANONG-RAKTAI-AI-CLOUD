@@ -461,11 +461,45 @@ def _run_hd_migrations():
         logger.error("HD post-migration fixes: %s", e)
 
 
+def hospital_hn_key(v):
+    """HN รพ. → ตัวเลขล้วน ตัดศูนย์นำ ('00397268' = '397268') · ว่าง = ''"""
+    return "".join(ch for ch in str(v or "") if ch.isdigit()).lstrip("0")
+
+
+def registry_row_allowed(p, existing, hosp_keys):
+    """5 ธ.ค. 2569: แถวจากทะเบียนฝั่ง LINE นำเข้า HD ได้ไหม
+    มีใน HD แล้ว → ได้ (อัปเดตเฉพาะช่องเสริม ไม่แตะสถานะ/ชื่อ) · รายใหม่ต้อง: มีชื่อ + มี HN คลินิก + ไม่ใช่ HN รพ. ของคนที่มีอยู่"""
+    hn = str(p.get("hn") or "").strip()
+    if not hn:
+        return False
+    if hn in existing:
+        return True
+    if not str(p.get("patient_name") or "").strip():
+        return False
+    if p.get("has_clinic_hn") is False:
+        return False
+    keys = {hospital_hn_key(hn), hospital_hn_key(p.get("hospital_hn"))} - {""}
+    return not (keys & hosp_keys)
+
+
+def resuspend_by_outcome(cur):
+    """ผู้ป่วย is_active = TRUE ที่ยังมีบันทึกผลลัพธ์การระงับ (reverted = FALSE) → ระงับตามเดิม · คืนจำนวน
+    (ปุ่มกู้คืนในหน้า HD ตั้ง reverted = TRUE เสมอ จึงไม่ถูกระงับซ้ำ) · ตารางยังไม่มี = 0"""
+    cur.execute("SELECT to_regclass('hd_patient_outcomes') IS NOT NULL")
+    r = cur.fetchone()
+    if not (r and r[0]):
+        return 0
+    cur.execute("""UPDATE hd_patient_mapping p SET is_active = FALSE
+                   WHERE p.is_active = TRUE
+                     AND EXISTS (SELECT 1 FROM hd_patient_outcomes o WHERE o.patient_id = p.id AND o.reverted = FALSE)""")
+    return cur.rowcount or 0
+
+
 def sync_patients_to_hd_db(master_registry):
     """Sync patients from GCS MasterPatientRegistry → HD PostgreSQL.
 
-    One-time sync: skips if hd_patient_mapping already has data.
-    Safe to call every boot.
+    รันทุกครั้งที่ระบบเริ่มใหม่ (ครั้งเดียวต่อ instance): เพิ่มผู้ป่วยใหม่ที่มีชื่อ + HN คลินิก · เติมช่องเสริมของคนเดิม
+    ไม่เปิดใช้งานผู้ป่วยที่ระงับ · ไม่เขียนชื่อทับ (5 ธ.ค. 2569)
     """
     if not HD_MODULE_ENABLED:
         return
@@ -493,10 +527,21 @@ def sync_patients_to_hd_db(master_registry):
             return
 
         # Upsert into hd_patient_mapping (insert new + update existing)
+        # 5 ธ.ค. 2569 (แพทย์อนุมัติ): งานนี้รันทุกครั้งที่ระบบเริ่มใหม่ และเดิมตั้ง is_active = TRUE ทุกคน
+        # → ผู้ป่วยที่แพทย์ระงับ (เสียชีวิต/HN ผิด) กลับมาทุกครั้งที่ deploy · HD เป็นทะเบียนหลัก:
+        #   (1) ไม่เปิดใช้งานผู้ป่วยที่ระงับ (2) ไม่สร้างรายการที่ไม่มีชื่อ/มีแต่ HN รพ./ซ้ำ HN รพ. ของคนเดิม (3) ไม่เขียนชื่อทับ
         inserted = 0
         updated = 0
+        skipped = 0
         with conn.cursor() as cur:
+            cur.execute("SELECT hn, hospital_hn FROM hd_patient_mapping")
+            _rows = cur.fetchall()
+            existing = {str(r[0]) for r in _rows}
+            hosp_keys = {hospital_hn_key(r[1]) for r in _rows} - {""}
             for p in patients:
+                if not registry_row_allowed(p, existing, hosp_keys):
+                    skipped += 1
+                    continue
                 try:
                     cur.execute("""
                         INSERT INTO hd_patient_mapping
@@ -505,12 +550,11 @@ def sync_patients_to_hd_db(master_registry):
                              primary_diagnosis, source_registry_hash, is_active)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
                         ON CONFLICT (hn) DO UPDATE SET
-                            patient_name = EXCLUDED.patient_name,
+                            patient_name = CASE WHEN COALESCE(hd_patient_mapping.patient_name, '') = '' THEN EXCLUDED.patient_name ELSE hd_patient_mapping.patient_name END,
                             vascular_access = CASE WHEN EXCLUDED.vascular_access != '' THEN EXCLUDED.vascular_access ELSE hd_patient_mapping.vascular_access END,
                             schedule_days = CASE WHEN EXCLUDED.schedule_days != '' THEN EXCLUDED.schedule_days ELSE hd_patient_mapping.schedule_days END,
                             esa_drug = CASE WHEN EXCLUDED.esa_drug != '' THEN EXCLUDED.esa_drug ELSE hd_patient_mapping.esa_drug END,
-                            esa_dose = CASE WHEN EXCLUDED.esa_dose != '' THEN EXCLUDED.esa_dose ELSE hd_patient_mapping.esa_dose END,
-                            is_active = TRUE
+                            esa_dose = CASE WHEN EXCLUDED.esa_dose != '' THEN EXCLUDED.esa_dose ELSE hd_patient_mapping.esa_dose END
                     """, (
                         p.get("hn", ""),
                         p.get("hospital_hn", ""),
@@ -523,7 +567,7 @@ def sync_patients_to_hd_db(master_registry):
                         p.get("primary_diagnosis", "CKD-G5 on HD"),
                         p.get("source_registry_hash", ""),
                     ))
-                    if cur.statusmessage and 'UPDATE' in cur.statusmessage:
+                    if 'UPDATE' in (getattr(cur, 'statusmessage', '') or ''):
                         updated += 1
                     else:
                         inserted += 1
@@ -531,7 +575,17 @@ def sync_patients_to_hd_db(master_registry):
                     logger.warning("HD patient sync: skip row %s — %s",
                                    p.get("hn"), row_err)
             conn.commit()
+            # ซ่อม: ผู้ป่วยที่มีบันทึกเหตุผลการระงับ (ยังไม่ถูกกู้คืนด้วยปุ่ม) แต่สถานะถูกเปิดกลับโดยงานนี้ → ระงับตามบันทึกเดิม
+            try:
+                resuspended = resuspend_by_outcome(cur)
+                conn.commit()
+                if resuspended:
+                    logger.warning("HD patient sync: re-suspended %d patient(s) that have a recorded outcome", resuspended)
+            except Exception as fix_err:
+                conn.rollback()
+                logger.warning("HD patient sync: re-suspend skipped — %s", type(fix_err).__name__)
         conn.close()
+        logger.info("HD patient sync: skipped=%d (no name / hospital-HN only / duplicate hospital HN)", skipped)
         logger.info("HD patient sync: inserted=%d updated=%d into hd_patient_mapping",
                      inserted, updated)
     except Exception as e:

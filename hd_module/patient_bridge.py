@@ -109,6 +109,7 @@ class PatientBridge:
                     "primary_diagnosis": "CKD-G5 on HD",
                 }
                 record["source_registry_hash"] = _hash_record(record)
+                record["has_clinic_hn"] = bool(getattr(p, 'clinic_hn', ''))   # 5 ธ.ค. 2569: มีแต่ HN รพ. = ไม่สร้างผู้ป่วยใหม่ใน HD
                 patients.append(record)
                 self._cache[record["hn"]] = record
         except Exception as e:
