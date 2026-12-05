@@ -14306,7 +14306,7 @@ def update_settings():
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
         "deploy_notify_mode", "night_report_mode", "handover_resend_confirm",   # 4 ธ.ค. 2569: ลดข้อความระบบถึงแพทย์ (ข้อ 5, 7, 9 · ค่าเริ่ม = แบบเดิม)
-        "post_hd_recovery", "post_hd_recovery_delay_h", "post_hd_recovery_hns",   # 6 ธ.ค. 2569: 🌿 คำถามหลังฟอก (ค่าเริ่ม off)
+        "post_hd_recovery", "post_hd_recovery_delay_h",   # 6 ธ.ค. 2569: 🌿 คำถามหลังฟอก (ค่าเริ่ม off)
         "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
@@ -14963,7 +14963,7 @@ def aftercare_status():
     from . import after_hd as _ah
     return jsonify({"recovery_on": _ah.enabled(get_setting_value, _ah.SWITCH_RECOVERY),
                     "budget_on": _ah.enabled(get_setting_value, _ah.SWITCH_BUDGET),
-                    "delay_h": _ah.delay_hours(get_setting_value), "pilot_hns": sorted(_ah.pilot_hns(get_setting_value)),
+                    "delay_h": _ah.delay_hours(get_setting_value),
                     "can_approve": g.get("hd_role") in ("physician", "admin")})
 
 

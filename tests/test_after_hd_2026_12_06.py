@@ -95,7 +95,8 @@ def test_switches_default_off_and_settings():
     assert ah.enabled(boom, ah.SWITCH_RECOVERY) is False                    # อ่านไม่ได้ = ปิด
     assert ah.delay_hours(lambda k, d="": "") == 3.0 and ah.delay_hours(lambda k, d="": "5") == 5.0
     assert ah.delay_hours(lambda k, d="": "99") == 3.0 and ah.delay_hours(boom) == 3.0
-    assert ah.pilot_hns(lambda k, d="": " 56001, 57040 ;x1 ") == {"56001", "57040", "X1"} and ah.pilot_hns(lambda k, d="": "") == set()
+    assert not hasattr(ah, "pilot_hns") and "post_hd_recovery_hns" not in _src("hd_module/blueprint.py")      # 6 ธ.ค.: แพทย์สั่งเอากลุ่มนำร่องออก — เปิด = ถามทุกคน
+    assert "นำร่อง" not in _src("hd_module/templates/hd_settings.html") and "นำร่อง" not in _src("hd_module/templates/hd_aftercare.html")
 
 
 # ── ถ้อยคำถึงผู้ป่วย: ตรงตามจริง ไม่สัญญาผล ────────────────────────────────
@@ -172,14 +173,14 @@ def test_wiring_and_guards():
     for fn in ("aftercare_budget_approve", "aftercare_budget_revoke", "aftercare_budget_approve_all", "aftercare_budgets_refresh", "aftercare_recovery_run"):
         i = bp.index("def " + fn + "(")
         assert '@require_role("physician", "admin")' in bp[i - 120:i], fn          # เห็นชอบ/ส่ง = แพทย์เท่านั้น
-    assert '"post_hd_recovery", "post_hd_recovery_delay_h", "post_hd_recovery_hns",' in bp and '"fluid_budget",' in bp
+    assert '"post_hd_recovery", "post_hd_recovery_delay_h",' in bp and '"fluid_budget",' in bp
     assert 'if not dry and not _ah.enabled(get_setting_value, _ah.SWITCH_RECOVERY):' in bp
     assert "[flex] + ([{\"type\": \"text\", \"text\": _fb_note}] if _fb_note else [])" in bp
     init = _src("hd_module/__init__.py")
     assert "from .after_hd import SQL as _ah_sql" in init
     assert "if _ah.enabled(_gsv_ah, _ah.SWITCH_RECOVERY) and not _ah.is_quiet(now):" in init
     st = _src("hd_module/templates/hd_settings.html")
-    for key in ("post_hd_recovery", "post_hd_recovery_delay_h", "post_hd_recovery_hns", "fluid_budget"):
+    for key in ("post_hd_recovery", "post_hd_recovery_delay_h", "fluid_budget"):
         assert f'id="setting_{key}"' in st and f'id="status_{key}"' in st
     assert st.count('<option value="off">ปิด (ค่าเริ่มต้น)</option>') >= 2
     assert '<a href="/hd/aftercare" data-roles="physician,nurse,admin">' in _src("hd_module/templates/hd_base.html")

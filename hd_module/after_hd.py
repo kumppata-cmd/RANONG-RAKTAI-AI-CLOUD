@@ -28,7 +28,6 @@ logger = logging.getLogger(__name__)
 SWITCH_RECOVERY = "post_hd_recovery"
 SWITCH_BUDGET = "fluid_budget"
 KEY_DELAY_H = "post_hd_recovery_delay_h"
-KEY_PILOT_HNS = "post_hd_recovery_hns"
 DEFAULT_DELAY_H = 3.0
 LOOKBACK_H = 30               # รอบที่จบเกินนี้แล้วยังไม่ได้ถาม = ไม่ถามแล้ว (กันถามย้อนหลังเป็นกองตอนเปิดสวิตช์ครั้งแรก)
 QUIET_FROM, QUIET_TO = 21, 7  # ไม่ส่ง 21:00–06:59 น. เวลาไทย
@@ -90,15 +89,6 @@ def delay_hours(get_setting):
         return v if 1.0 <= v <= 12.0 else DEFAULT_DELAY_H
     except Exception:  # noqa: BLE001
         return DEFAULT_DELAY_H
-
-
-def pilot_hns(get_setting):
-    """รายชื่อ HN นำร่อง (คั่นด้วย , หรือเว้นวรรค) — ว่าง = ทุกคน"""
-    try:
-        raw = str(get_setting(KEY_PILOT_HNS, "") or "")
-    except Exception:  # noqa: BLE001
-        raw = ""
-    return {h.strip().upper() for h in raw.replace(";", ",").replace(" ", ",").split(",") if h.strip()}
 
 
 # ───────────────────────── ขั้น 1: คำถามหลังฟอก ─────────────────────────
@@ -164,21 +154,17 @@ def send_due(conn, push_fn, resolve_line_id, get_setting, base_url, make_token, 
     กันส่งซ้ำด้วยแถว UNIQUE(session_id) ที่สร้าง "ก่อน" ส่ง (ส่งไม่สำเร็จ = บันทึกสถานะ ไม่ลองซ้ำ)"""
     now_utc = now_utc or datetime.utcnow()
     now_th = (now_utc.replace(tzinfo=timezone.utc)).astimezone(_THAI)
-    out = {"due": 0, "sent": 0, "no_line": 0, "blocked": 0, "failed": 0, "not_pilot": 0, "quiet": False, "dry_run": bool(dry_run)}
+    out = {"due": 0, "sent": 0, "no_line": 0, "blocked": 0, "failed": 0, "quiet": False, "dry_run": bool(dry_run)}
     if is_quiet(now_th):
         out["quiet"] = True
         if not dry_run:
             return out
-    pilot = pilot_hns(get_setting)
     with conn.cursor() as cur:
         rows = due_sessions(cur, now_utc, delay_hours(get_setting))
     conn.rollback()
     out["due"] = len(rows)
     for sid, pid, hn, _name, sdate, ended in rows:
         hn_s = str(hn or "")
-        if pilot and hn_s.upper() not in pilot:
-            out["not_pilot"] += 1
-            continue
         status = None
         try:
             if consent_fn and consent_fn(hn_s) is False:

@@ -19,7 +19,7 @@ from hd_module.patient_engage import make_token  # noqa: E402
 
 A, B, C, D = "90981", "90982", "90983", "90984"
 HNS = [A, B, C, D]
-KEYS = [ah.SWITCH_RECOVERY, ah.SWITCH_BUDGET, ah.KEY_DELAY_H, ah.KEY_PILOT_HNS, "patient_push_requires_consent"]
+KEYS = [ah.SWITCH_RECOVERY, ah.SWITCH_BUDGET, ah.KEY_DELAY_H, "post_hd_recovery_hns", "patient_push_requires_consent"]
 conn = pgshim.connect()
 cur = conn.cursor()
 for q in ah.SQL:
@@ -161,13 +161,14 @@ check("รันซ้ำ: ไม่ส่งซ้ำ ไม่ถามคน�
 d3 = run(now=NOW_UTC + timedelta(hours=2.5))
 check("อีก 2.5 ชม.: รอบที่เพิ่งจบถึงเวลา → ส่งเพิ่ม 1", d3["sent"] == 1 and len(pushed) == 2 and f"/hd/recovery/{sA_new}/" in pushed[1][1], d3)
 
-# กลุ่มนำร่อง
+# 6 ธ.ค. 2569: แพทย์สั่งเอากลุ่มนำร่องออก — ค่าเก่าที่อาจค้างใน ⚙️ ต้องไม่มีผล (เปิด = ถามทุกคน)
 cur.execute("DELETE FROM hd_recovery_reports WHERE session_id = %s", (sA_new,))
 conn.commit()
-setting(ah.KEY_PILOT_HNS, "11111, 22222")
+setting("post_hd_recovery_hns", "11111, 22222")
 d4 = run(now=NOW_UTC + timedelta(hours=2.5))
-check("กลุ่มนำร่อง: HN ไม่อยู่ในรายชื่อ → ไม่ส่ง ไม่จองแถว", d4["not_pilot"] == 1 and d4["sent"] == 0 and len(pushed) == 2 and sA_new not in {r[0] for r in rows_for()}, d4)
-setting(ah.KEY_PILOT_HNS, None)
+check("ไม่มีกลุ่มนำร่องแล้ว: ค่าเก่าใน ⚙️ ไม่มีผล → ส่งตามปกติ", d4["sent"] == 1 and "not_pilot" not in d4 and len(pushed) == 3, d4)
+setting("post_hd_recovery_hns", None)
+n_before_answers = len(pushed)
 
 # ── 3) ผู้ป่วยตอบ ──
 tok = link.rsplit("/", 1)[-1]

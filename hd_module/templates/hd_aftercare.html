@@ -115,7 +115,7 @@ function recPreview(){
   hdFetch('/hd/api/v1/aftercare/recovery/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run:true})})
     .then(r=>r.json()).then(d=>{
       out.textContent = d.error ? d.error : ('รอบที่ถึงเวลา ' + d.due + ' · จะส่ง ' + d.sent + ' · ยังไม่ผูก LINE ' + d.no_line + ' · ไม่ยินยอม ' + d.blocked +
-        (d.not_pilot ? ' · ไม่อยู่ในกลุ่มนำร่อง ' + d.not_pilot : '') + (d.quiet ? ' · ตอนนี้อยู่ในช่วงงดส่ง 21:00–07:00' : ''));
+        (d.quiet ? ' · ตอนนี้อยู่ในช่วงงดส่ง 21:00–07:00' : ''));
     }).catch(()=>{ out.textContent = 'ตรวจไม่สำเร็จ'; });
 }
 /* ── งบน้ำส่วนตัว ── */
