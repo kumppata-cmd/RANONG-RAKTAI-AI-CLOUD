@@ -34,8 +34,9 @@ cur.execute(ins, ("2026-12-01", None, 24, None, A))      # แถวล่าส
 cur.execute(ins, ("2026-11-10", 11.2, None, 1.4, B))      # ไม่เคยมี Hct
 conn.commit()
 
-app = Flask(__name__)
+app = Flask(__name__, template_folder=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hd_module", "templates"))
 app.register_blueprint(bp.hd_bp, url_prefix="/hd/api/v1")
+app.register_blueprint(bp.hd_web, url_prefix="/hd")
 ok = True
 
 
@@ -53,9 +54,22 @@ d = r.get_json() or {}
 rows = {p["hn"]: p for p in d.get("patients", []) if p["hn"] in (A, B, C)}
 check("API ตอบปกติ ไม่มี error", r.status_code == 200 and "error" not in d and len(rows) == 3, d.get("error"))
 check("A: Hct = ค่าวัดจริงล่าสุด 24 (1 ธ.ค.)", rows[A]["hct"] == 24.0 and rows[A]["hct_date"] == "2026-12-01", rows[A])
-check("A: Hb/Kt/V ยังมาจากแถวล่าสุดเหมือนเดิม (ว่าง) — ไม่มีการแปลงจาก Hct", rows[A]["hb"] is None and rows[A]["ktv"] is None and rows[A]["lab_date"] == "2026-12-01", rows[A])
-check("B: ไม่เคยมี Hct → null · Hb เดิมอยู่", rows[B]["hct"] is None and rows[B]["hb"] == 11.2 and rows[B]["ktv"] == 1.4, rows[B])
+check("A: Hb = ค่าวัดจริงล่าสุด 8.6 (2 พ.ย.) ไม่ใช่ค่าแปลงจาก Hct 24 · มีวันที่กำกับ", rows[A]["hb"] == 8.6 and rows[A]["hb_date"] == "2026-11-02", rows[A])
+check("A: Kt/V = 0.8 (1 ต.ค.) กลับมาแสดง · วันที่ Lab ล่าสุดยังเป็น 1 ธ.ค.", rows[A]["ktv"] == 0.8 and rows[A]["ktv_date"] == "2026-10-01" and rows[A]["lab_date"] == "2026-12-01", rows[A])
+check("A: K ไม่เคยมี → null ไม่มีวันที่", rows[A]["k"] is None and rows[A]["k_date"] is None, rows[A])
+check("B: ไม่เคยมี Hct → null · Hb/Kt/V จากแถวล่าสุด ไม่มีวันที่กำกับ", rows[B]["hct"] is None and rows[B]["hb"] == 11.2 and rows[B]["ktv"] == 1.4
+      and rows[B]["hb_date"] is None and rows[B]["ktv_date"] is None, rows[B])
 check("C: ไม่มีแล็บ → ทุกค่า null", rows[C]["hct"] is None and rows[C]["hb"] is None and rows[C]["lab_date"] is None, rows[C])
+# หน้าเว็บ (preload ฝั่งเซิร์ฟเวอร์) ต้องได้ค่าเดียวกับ API
+html = c.get("/hd/labs").get_data(as_text=True)
+import json  # noqa: E402
+import re  # noqa: E402
+
+m = re.search(r"const _serverPatients = (\[.*?\]);", html, re.S)
+sp = {p["hn"]: p for p in json.loads(m.group(1))} if m else {}
+check("หน้าเว็บ preload: A ได้ Hb 8.6 (11-02) · Kt/V 0.8 (10-01) · Hct 24", bool(sp) and sp[A]["hb"] == 8.6 and sp[A]["hb_date"] == "2026-11-02"
+      and sp[A]["ktv"] == 0.8 and sp[A]["ktv_date"] == "2026-10-01" and sp[A]["hct"] == 24.0 and sp[A]["lab_date"] == "2026-12-01", sp.get(A))
+check("หน้าเว็บ preload: B ไม่มีวันที่กำกับ", bool(sp) and sp[B]["hb"] == 11.2 and sp[B]["hb_date"] is None and sp[B]["hct"] is None, sp.get(B))
 wipe()
 print("\nRESULT:", "PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

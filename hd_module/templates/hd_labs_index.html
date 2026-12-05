@@ -155,6 +155,7 @@ function loadPatients(){
       hn: p.hn, patient_name: p.name, vascular_access: p.va,
       schedule_days: p.sched, default_shift: null,
       hb: p.hb||null, k: p.k||null, ktv: p.ktv||null, hct: p.hct==null?null:p.hct,
+      hb_date: p.hb_date||null, k_date: p.k_date||null, ktv_date: p.ktv_date||null,
       lab_date: p.lab_date||null, lab_age_days: p.lab_age||null
     }));
     renderStats(); renderPatients(_patients);
@@ -211,6 +212,11 @@ function hbChip(v){
   return `<span class="lab-chip chip-warn">Hb ${v.toFixed(1)}</span>`;
 }
 /* 5 ธ.ค. 2569 (แพทย์อนุมัติ): ป้าย Hct = ค่าที่วัดจริงล่าสุด · ไม่มีข้อมูล Hct ในโหมดนี้ (undefined) = ไม่แสดงป้าย */
+/* 5 ธ.ค. 2569 (แพทย์อนุมัติ): ป้าย Hb/K/Kt/V = ค่าวัดจริงล่าสุดของแต่ละตัว · ค่าที่เก่ากว่า Lab ล่าสุด มีวันที่ (เดือน-วัน) กำกับ */
+function chipDated(html, iso){
+  if(!iso || !/^\d{4}-\d\d-\d\d/.test(iso)) return html;
+  return html.replace('</span>', ' <span style="font-weight:400;opacity:.7">· '+iso.slice(5,10)+'</span></span>');
+}
 function hctChip(v){
   if(v===undefined) return '';
   if(v==null) return '<span class="lab-chip chip-none">Hct -</span>';
@@ -241,7 +247,7 @@ function renderPatients(list){
     return `<div class="pcard">
       <div class="hn">HN: ${hn}${p.schedule_days?' · '+p.schedule_days:''}${p.vascular_access?' · '+p.vascular_access:''}</div>
       <div class="name">${name||'(ไม่มีชื่อ)'}</div>
-      <div class="lab-row">${hbChip(p.hb)}${hctChip(p.hct)}${kChip(p.k)}${ktvChip(p.ktv)}</div>
+      <div class="lab-row">${chipDated(hbChip(p.hb),p.hb_date)}${hctChip(p.hct)}${chipDated(kChip(p.k),p.k_date)}${chipDated(ktvChip(p.ktv),p.ktv_date)}</div>
       <div class="lab-date-row" style="${dateClass}">${dateStr}</div>
       <div class="btn-row">
         <a class="btn-sm btn-lab" href="/hd/labs/${hn}">🔬 Lab</a>
