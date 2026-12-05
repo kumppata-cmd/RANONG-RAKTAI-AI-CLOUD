@@ -26,9 +26,10 @@
 .btn-lab{background:#0d6efd;color:#fff}.btn-edit{background:#6c757d;color:#fff}.btn-del{background:transparent;color:#dc3545;border:1px solid #dc3545}
 .btn-restore{background:#198754;color:#fff}
 /* Modal */
-.modal-bg{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.4);z-index:1000;align-items:center;justify-content:center}
+.modal-bg{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center}
 .modal-bg.open{display:flex}
-.modal{background:var(--card-bg);border-radius:16px;padding:20px;max-width:380px;width:90%;max-height:85vh;overflow-y:auto}
+/* 5 ธ.ค. 2569: --card-bg ไม่มีในธีม → กล่องโปร่งใส อ่านไม่ออก · ใช้ --bg-card (ทึบ ทั้งโหมดสว่าง/มืด) + เงา */
+.modal{background:var(--bg-card,#fff);color:var(--fg);border:1px solid var(--border);box-shadow:0 12px 40px rgba(0,0,0,.35);border-radius:16px;padding:20px;max-width:380px;width:90%;max-height:85vh;overflow-y:auto}
 .modal h3{margin:0 0 12px}
 .modal label{display:block;font-size:.8rem;font-weight:600;margin-top:10px;color:var(--fg-muted)}
 .modal input,.modal select{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:.9rem;margin-top:4px;background:var(--bg);color:var(--fg)}
