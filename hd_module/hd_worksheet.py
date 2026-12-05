@@ -77,6 +77,15 @@ def _f(v, nd=1):
         return str(v)
 
 
+def _esa_brand(drug):
+    """5 ธ.ค. 2569 (ESA ระบบเดียว): รหัสยา (E4) → ชื่อยา (Epiao) ตามพจนานุกรมกลาง · แปลงไม่ได้ = พิมพ์ตามเดิม"""
+    try:
+        from hd_module import esa_catalog
+        return esa_catalog.resolve_drug(drug)["brand"] or (drug or "")
+    except Exception:  # noqa: BLE001
+        return drug or ""
+
+
 def _first_vital(rec, idx):
     """ค่าจาก vital signs ของรอบนี้: ค่าแรกที่ไม่ว่าง (fallback ค่าสุดท้าย = เผื่อกรอกช้า).
     rec["vitals"] tuple: (phase, sbp, dbp, heart_rate, temperature, spo2, recorded_at)."""
@@ -556,7 +565,7 @@ def build_worksheet_pdf(rec, extras=None, clinic_name="ระนอง รัก
     med_x = RX_X + RX_W * 0.55
     med_w = RX_W * 0.45
     cell(med_x, dial_y - 2 * RH, med_w, RH, "Medication", sz=6, bold=True, align="center", bg=GRAY)
-    esa_drug = ex.get("esa_drug_given") or rec.get("esa_drug") or rec.get("esa_rx") or ""
+    esa_drug = _esa_brand(ex.get("esa_drug_given") or rec.get("esa_drug") or rec.get("esa_rx") or "")
     esa_dose = ex.get("esa_dose_given") or rec.get("esa_dose") or ""
     esa_route = ex.get("esa_route") or rec.get("esa_route") or ""
     esa_given = rec.get("esa_given")
@@ -1106,7 +1115,7 @@ def _build_overlay(rec, extras=None):
     # ════════════════════════════════════════════════════════
     # MEDICATION (EPO) — y≈632 ฝั่งขวา
     # ════════════════════════════════════════════════════════
-    esa_drug = ex.get("esa_drug_given") or rec.get("esa_drug") or rec.get("esa_rx") or ""
+    esa_drug = _esa_brand(ex.get("esa_drug_given") or rec.get("esa_drug") or rec.get("esa_rx") or "")
     esa_route = ex.get("esa_route") or rec.get("esa_route") or ""
     # Medication EPO: x≈470, y≈632
     txt(470, 632, esa_drug, size=6)

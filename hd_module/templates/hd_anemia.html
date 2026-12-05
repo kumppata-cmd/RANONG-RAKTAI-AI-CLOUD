@@ -139,7 +139,7 @@ function render(L){
           <span>แนวโน้ม <b>${i.slope==null?'—':(i.slope>0?'+':'')+i.slope}</b>/4 สป.${i.hb_4w!=null?` → ≈${i.hb_4w}`:''}</span>
           <span>Ferritin <b class="${ferc}">${i.ferritin==null?'—':Math.round(i.ferritin)}</b></span>
           <span>TSAT <b class="${tsc}">${i.tsat==null?'—':Math.round(i.tsat)+'%'}</b> <small style="color:var(--fg-muted)">${dTH(i.iron_date)}</small></span>
-          <span>ESA <b>${esc(i.esa_drug||'-')} ${esc(i.esa_dose||'')}</b> ${i.esa_weekly_iu?`≈${i.esa_weekly_iu} IU/สป.`:''}${i.esa_given_rate!=null?` (ได้จริง ${i.esa_given_rate}%)`:''}</span>
+          <span>ESA <b>${i.esa_text?esc(i.esa_text):(esc(i.esa_drug||'-')+' '+esc(i.esa_dose||''))}</b> ${i.esa_weekly_iu?`≈${i.esa_weekly_iu} IU/สป.`:''}${i.esa_given_rate!=null?` (ได้จริง ${i.esa_given_rate}%)`:''}</span>
           <span>ERI <b class="${eric}">${i.eri==null?'—':i.eri}</b></span>
           <span>เหล็ก 90 วัน <b>${i.iron_recent_mg?Math.round(i.iron_recent_mg)+' mg':'—'}</b>${i.iron_last_date?` <small style="color:var(--fg-muted)">ล่าสุด ${dTH(i.iron_last_date)}</small>`:''}</span>
         </div>

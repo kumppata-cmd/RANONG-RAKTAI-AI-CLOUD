@@ -86,9 +86,12 @@ class NormalizeTests(unittest.TestCase):
 
     def test_esa(self):
         self.assertEqual(normalize_esa("E4"), ("Epiao", "4000 IU"))
-        self.assertEqual(normalize_esa("H4+H10"), ("Hema-plus", "4000+10000 IU"))
-        self.assertEqual(normalize_esa("HM"), ("Hemax", ""))
-        self.assertEqual(normalize_esa("hypercrit"), ("Hypercrit", ""))
+        # ความหมายรหัสที่แพทย์ยืนยัน 5 ธ.ค. 2569: H4 = Hemax · HM = Hema-plus (เดิมสลับกัน)
+        self.assertEqual(normalize_esa("H4"), ("Hemax", "4000 IU"))
+        self.assertEqual(normalize_esa("H4+H10"), ("Hemax 4000+10000", "4000+10000 IU"))
+        self.assertEqual(normalize_esa("HM"), ("Hema-plus", "4000 IU"))
+        self.assertEqual(normalize_esa("hypercrit"), ("Hypercrit", "4000 IU"))
+        self.assertEqual(normalize_esa("eposis"), ("Eposis", "10000 IU"))
         self.assertEqual(normalize_esa("Eposis 3000………… Eposis 10000……"), ("", ""))
 
     def test_regimen(self):
@@ -171,7 +174,7 @@ class ApplyTests(unittest.TestCase):
         # id, hn, hospital_hn, name, va, bfr, hd_per_week, schedule_days, esa_drug, esa_dose, esa_per_week, default_shift
         self.db = [
             (1, "56001", "00007567", "ปิยะ", "", 0, 3, "", "", "", None, None, None),
-            (2, "57051", "7562", "มณี", "AVF", 300, 3, "จ,พ,ศ", "Hypercrit", "", None, None, None),
+            (2, "57051", "7562", "มณี", "AVF", 300, 3, "จ,พ,ศ", "Hypercrit", "4000 IU", None, None, None),   # hypercrit = 4000 unit (แพทย์ยืนยัน)
             (3, "99999", None, "คนอื่น", "AVG", 250, 2, "อ,ส", "", "", None, None, None),
         ]
         self.rows, _ = parse_roster(_xlsx([

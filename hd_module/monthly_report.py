@@ -34,6 +34,12 @@ ESA_COST_PER_DOSE = {
     "hypercrit": 750,
     "eposis": 700,
     "Eposis": 700,
+    # 5 ธ.ค. 2569: ชื่อยา (ระบบ ESA เดียว) — ราคาเท่ารหัสเดิม ตัวเลขรายงานไม่เปลี่ยน
+    "Epiao": 850,
+    "Hemax": 900,
+    "Hema-plus": 800,
+    "Hemax 4000+10000": 3100,
+    "Hypercrit": 750,
 }
 
 

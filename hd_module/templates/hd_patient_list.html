@@ -60,6 +60,15 @@
 .modal label{display:block;font-size:.78rem;font-weight:600;margin-top:10px;color:var(--fg-muted)}
 .modal input,.modal select,.modal textarea{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;font-size:.88rem;margin-top:4px;background:var(--bg);color:var(--fg)}
 .modal textarea{resize:vertical;min-height:60px}
+.esa-box{margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:12px}
+.esa-head{font-size:.85rem;font-weight:700}
+.esa-now{font-size:.78rem;color:var(--fg-muted);margin-top:2px}
+.esa-quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.esa-quick button{flex:1;min-width:64px;padding:8px 6px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--fg);font-size:.8rem;font-weight:600;cursor:pointer}
+.esa-sum{margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(37,99,235,.08);font-size:.84rem;font-weight:600}
+.esa-sum.warn{background:rgba(220,38,38,.08);color:#b91c1c}
+.tag-esa{background:rgba(124,58,237,.1);color:#6d28d9}
+.esa-line{font-size:.76rem;color:var(--fg-muted);margin-top:3px}
 .mbtn-row{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
 .mbtn{padding:10px 18px;border:none;border-radius:10px;font-size:.88rem;font-weight:600;cursor:pointer}
 .mbtn-primary{background:#2563eb;color:#fff}.mbtn-cancel{background:var(--border);color:var(--fg)}
@@ -133,9 +142,36 @@
     <label>DW (kg)</label><input id="editDW" type="number" step="0.1">
     <label>รอบ</label>
     <select id="editShift"><option value="morning">🌅 เช้า</option><option value="afternoon">☀️ บ่าย</option><option value="evening">🌙 ค่ำ</option></select>
-    <label>ESA Drug</label>
-    <select id="editESA"><option value="">ไม่มี</option><option>Epiao</option><option>Hemax</option><option>Hema-plus</option><option>Hypercrit</option><option>Eposis</option><option>Darbepoetin</option></select>
-    <label>ESA Dose</label><input id="editESADose" placeholder="เช่น 4000 IU/wk">
+    <!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ — ESA ระบบเดียว): ยา · ฉีดครั้งละ · ความถี่ · กำหนดเอง → เก็บรูปแบบเดียว แสดงรูปแบบเดียวทั้งระบบ -->
+    <div class="esa-box">
+      <div class="esa-head">💉 ยา ESA</div>
+      <div id="editESANow" class="esa-now"></div>
+      <label>ยา</label>
+      <select id="editESA" onchange="esaFormChanged()"><option value="">ไม่ได้รับ ESA</option><option>Epiao</option><option>Hemax</option><option>Hema-plus</option><option>Hypercrit</option><option>Eposis</option><option>Darbepoetin</option><option value="__other">อื่น ๆ (พิมพ์ชื่อยา)</option></select>
+      <input id="editESAOther" maxlength="50" placeholder="ชื่อยา เช่น Hemax 4000+10000" style="display:none" oninput="esaFormChanged()">
+      <div id="editESARegimen">
+        <div class="esa-quick">
+          <button type="button" onclick="esaQuick(4000,'w1')">4000 × 1</button>
+          <button type="button" onclick="esaQuick(4000,'w2')">4000 × 2</button>
+          <button type="button" onclick="esaQuick(4000,'w3')">4000 × 3</button>
+          <button type="button" onclick="esaQuick(null,'hold')">พักยา</button>
+        </div>
+        <label>ฉีดครั้งละ (unit)</label>
+        <input id="editESAPer" type="number" min="500" max="40000" step="500" inputmode="numeric" placeholder="เช่น 4000" oninput="esaFormChanged()">
+        <label>ความถี่</label>
+        <select id="editESAFreq" onchange="esaFormChanged()">
+          <option value="">เลือกความถี่…</option>
+          <option value="w1">1 ครั้ง/สัปดาห์</option><option value="w2">2 ครั้ง/สัปดาห์</option><option value="w3">3 ครั้ง/สัปดาห์</option>
+          <option value="q2">ทุก 2 สัปดาห์</option><option value="q3">ทุก 3 สัปดาห์</option><option value="q4">ทุก 4 สัปดาห์</option>
+          <option value="hold">พักยา (hold)</option><option value="custom">กำหนดเอง (พิมพ์)</option>
+        </select>
+        <div id="editESACustomWrap" style="display:none">
+          <label>กำหนดเอง (กรณีต่างจากตัวเลือก)</label>
+          <input id="editESACustom" maxlength="50" placeholder="เช่น 4000 จ. / 10000 ศ." oninput="esaFormChanged()">
+        </div>
+      </div>
+      <div id="editESASummary" class="esa-sum"></div>
+    </div>
     <label>🎯 เป้าหมายจากแพทย์</label>
     <textarea id="editGoal" placeholder="เช่น คุมน้ำหนักให้ต่ำกว่า 2.5 กก."></textarea>
     <div class="mbtn-row">
@@ -252,6 +288,7 @@ const canEdit = ROLE==='admin'||ROLE==='physician';
 
 function ini(n){if(!n)return'?';const p=n.trim().split(/\s+/);return p.length>1?(p[0][0]||'')+(p[1][0]||''):n.substring(0,2);}
 function esc(s){return String(s||'').replace(/'/g,"\\'").replace(/"/g,'&quot;');}
+function escH(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 const SHIFT_L={morning:'🌅 เช้า',afternoon:'☀️ บ่าย',evening:'🌙 ค่ำ'};
 const SHIFT_CLS={morning:'tag-shift-m',afternoon:'tag-shift-a',evening:'tag-shift-e'};
 
@@ -324,6 +361,7 @@ function renderP(list){
       <div class="info">
         <div class="nm">${nm||'(ไม่มีชื่อ)'} <span style="font-size:.75rem;color:var(--fg-muted);font-weight:400">HN ${hn}</span></div>
         <div class="meta">${tags}</div>
+        ${(p.esa&&p.esa.text&&p.esa.text!=='-')?`<div class="esa-line">💉 ${escH(p.esa.text)}</div>`:''}
         <div class="lab-chips">${lcHb(p.hb)}${lcK(p.k)}${lcKtv(p.ktv)}</div>
         <div class="lab-age ${ageClass}">${ageText}</div>
         <div class="act-row">${btns}</div>
@@ -448,37 +486,136 @@ function submitAdd(){
 }
 
 /* ── Edit ── */
+/* 5 ธ.ค. 2569 (แพทย์อนุมัติ): กล่องนี้เดิมส่งทุกช่องทุกครั้ง → ช่องที่แสดงค่าไม่ได้ (ESA, ตารางฟอก "จ,พ,ศ", เส้นผสม) ถูกเขียนค่าว่างทับ
+   ตอนนี้ส่งเฉพาะช่องที่แก้จริง (เทียบกับค่าตอนเปิดกล่อง) · ESA ส่งเป็นฟอร์ม 4 ช่อง ให้เซิร์ฟเวอร์แปลงเป็นรูปแบบเดียว */
+const ESA_BRANDS=['Epiao','Hemax','Hema-plus','Hypercrit','Eposis','Darbepoetin'];
+let _edOrig=null,_edEsaOrig='',_edGoalOrig=null;
+function edVals(){
+  return {patient_name:document.getElementById('editName').value.trim(),
+    hospital_hn:document.getElementById('editHospHn').value.trim(),
+    vascular_access:document.getElementById('editVA').value,schedule_days:document.getElementById('editSched').value,
+    dry_weight:document.getElementById('editDW').value.trim(),default_shift:document.getElementById('editShift').value};
+}
+function setSel(id,v){
+  /* เลือกค่าในรายการ — ค่าที่เก็บไม่มีในรายการ (เช่น "จ,พ,ศ", "Perm Cath+AVF") → เพิ่มเป็นตัวเลือก จะได้เห็นค่าจริงและไม่ถูกเขียนทับ */
+  const el=document.getElementById(id);
+  el.querySelectorAll('option[data-stored]').forEach(o=>o.remove());
+  v=v==null?'':String(v);
+  if(v&&![...el.options].some(o=>o.value===v)){
+    const o=document.createElement('option');o.value=v;o.textContent=v+' (ค่าที่บันทึกไว้)';o.setAttribute('data-stored','1');el.appendChild(o);
+  }
+  el.value=v;
+}
+function esaDrugVal(){
+  const v=document.getElementById('editESA').value;
+  return v==='__other'?document.getElementById('editESAOther').value.trim():v;
+}
+function esaPayload(){
+  /* ฟอร์ม → {mode,...} ที่เซิร์ฟเวอร์เข้าใจ (hd_module/esa_catalog.from_form) */
+  const sel=document.getElementById('editESA').value;
+  if(!sel)return {mode:'none'};
+  const drug=esaDrugVal(),f=document.getElementById('editESAFreq').value;
+  if(f==='hold')return {mode:'hold',drug};
+  if(f==='custom')return {mode:'custom',drug,custom_text:document.getElementById('editESACustom').value.trim()};
+  const out={mode:'regimen',drug,per_injection:document.getElementById('editESAPer').value.trim()};
+  if(f[0]==='w')out.per_week=parseInt(f.slice(1));
+  if(f[0]==='q')out.interval_weeks=parseInt(f.slice(1));
+  return out;
+}
+function esaSummaryText(){
+  /* ข้อความสรุปรูปแบบเดียวกับที่ทุกหน้าแสดง — คืน {text, ok} */
+  const e=esaPayload();
+  if(e.mode==='none')return {text:'ไม่ได้รับ ESA',ok:true};
+  if(!e.drug)return {text:'ยังไม่ได้พิมพ์ชื่อยา',ok:false};
+  if(e.mode==='hold')return {text:e.drug+' · พักยา (hold)',ok:true};
+  if(e.mode==='custom')return e.custom_text?{text:e.drug+' · '+e.custom_text+' (กำหนดเอง)',ok:true}:{text:'ยังไม่ได้พิมพ์ขนาดยา (กำหนดเอง)',ok:false};
+  const per=parseFloat(e.per_injection);
+  if(!(per>=500&&per<=40000))return {text:'ใส่ขนาดต่อครั้ง 500–40000 unit',ok:false};
+  if(e.interval_weeks)return {text:`${e.drug} · ครั้งละ ${per} unit ทุก ${e.interval_weeks} สัปดาห์`,ok:true};
+  if(e.per_week)return {text:`${e.drug} · ${per*e.per_week} unit/สัปดาห์ · ครั้งละ ${per} × ${e.per_week} ครั้ง`,ok:true};
+  return {text:'ยังไม่ได้เลือกความถี่',ok:false};
+}
+function esaFormChanged(){
+  const sel=document.getElementById('editESA').value,f=document.getElementById('editESAFreq').value;
+  document.getElementById('editESAOther').style.display=sel==='__other'?'block':'none';
+  document.getElementById('editESARegimen').style.display=sel?'block':'none';
+  document.getElementById('editESACustomWrap').style.display=f==='custom'?'block':'none';
+  document.getElementById('editESAPer').disabled=(f==='hold'||f==='custom');
+  const s=esaSummaryText(),el=document.getElementById('editESASummary');
+  const changed=JSON.stringify(esaPayload())!==_edEsaOrig;
+  el.textContent=(changed?'จะบันทึกเป็น: ':'')+s.text;
+  el.className='esa-sum'+((changed&&!s.ok)?' warn':'');
+}
+function esaQuick(per,f){
+  if(per!=null)document.getElementById('editESAPer').value=per;
+  document.getElementById('editESAFreq').value=f;
+  esaFormChanged();
+}
+function esaFill(p){
+  /* ค่าที่เก็บ → ฟอร์ม (p.esa มาจากพจนานุกรมกลางฝั่งเซิร์ฟเวอร์) */
+  const e=p.esa||{},drugStored=(p.esa_drug||'').trim(),doseStored=(p.esa_dose||'').trim();
+  const sel=document.getElementById('editESA'),oth=document.getElementById('editESAOther');
+  oth.value='';document.getElementById('editESAPer').value='';document.getElementById('editESAFreq').value='';document.getElementById('editESACustom').value='';
+  const brand=e.brand||drugStored;
+  if(!brand&&!doseStored){sel.value='';}
+  else if(!e.combo&&ESA_BRANDS.includes(brand)){sel.value=brand;}
+  else{sel.value='__other';oth.value=brand;}
+  if(sel.value){
+    if(e.hold){document.getElementById('editESAFreq').value='hold';}
+    else if(e.dose_custom||(!e.per_injection&&doseStored)){document.getElementById('editESAFreq').value='custom';document.getElementById('editESACustom').value=doseStored;}
+    else if(e.per_injection){
+      document.getElementById('editESAPer').value=e.per_injection;
+      const iv=e.interval_weeks,pw=e.per_week;
+      if(iv&&[2,3,4].includes(iv))document.getElementById('editESAFreq').value='q'+iv;
+      else if(!iv&&pw&&[1,2,3].includes(pw))document.getElementById('editESAFreq').value='w'+pw;
+      else if(iv||pw){document.getElementById('editESAFreq').value='custom';document.getElementById('editESACustom').value=doseStored;document.getElementById('editESAPer').value='';}
+    }
+  }
+  document.getElementById('editESANow').textContent='ที่บันทึกไว้: '+((e.text&&e.text!=='-')?e.text:'ยังไม่มีข้อมูล');
+  _edEsaOrig=JSON.stringify(esaPayload());
+  esaFormChanged();
+}
 function openEdit(hn){
   const p=allP.find(x=>x.hn===hn);if(!p)return;
   document.getElementById('editHn').value=hn;
   document.getElementById('editTitle').textContent=`${p.patient_name} (HN ${hn})`;
   document.getElementById('editName').value=p.patient_name||'';
   document.getElementById('editHospHn').value=p.hospital_hn||'';
-  document.getElementById('editVA').value=p.vascular_access||'';
-  document.getElementById('editSched').value=p.schedule_days||'';
+  setSel('editVA',p.vascular_access||'');
+  setSel('editSched',p.schedule_days||'');
   document.getElementById('editDW').value=p.dry_weight||'';
   document.getElementById('editShift').value=p.default_shift||'morning';
-  document.getElementById('editESA').value=p.esa_drug||'';
-  document.getElementById('editESADose').value=p.esa_dose||'';
-  document.getElementById('editGoal').value='';
-  hdFetch('/hd/api/v1/patients/'+hn+'/goal').then(r=>r.json()).then(d=>{if(!d.error)document.getElementById('editGoal').value=d.goal||'';}).catch(()=>{});
+  _edOrig=edVals();
+  esaFill(p);
+  document.getElementById('editGoal').value='';_edGoalOrig=null;
+  hdFetch('/hd/api/v1/patients/'+hn+'/goal').then(r=>r.json()).then(d=>{if(!d.error){document.getElementById('editGoal').value=d.goal||'';_edGoalOrig=d.goal||'';}}).catch(()=>{});
   document.getElementById('editModal').classList.add('open');
 }
 function submitEdit(){
   const hn=document.getElementById('editHn').value;
   const goal=document.getElementById('editGoal').value.trim();
-  const body={patient_name:document.getElementById('editName').value.trim(),
-    hospital_hn:document.getElementById('editHospHn').value.trim(),
-    vascular_access:document.getElementById('editVA').value,schedule_days:document.getElementById('editSched').value,
-    dry_weight:parseFloat(document.getElementById('editDW').value)||null,default_shift:document.getElementById('editShift').value,
-    esa_drug:document.getElementById('editESA').value,esa_dose:document.getElementById('editESADose').value};
+  const now=edVals(),body={};
+  if(!now.patient_name){alert('ชื่อ-สกุลเว้นว่างไม่ได้');return;}
+  Object.keys(now).forEach(k=>{
+    if(_edOrig&&now[k]===_edOrig[k])return;                 /* ไม่ได้แก้ → ไม่ส่ง (ไม่เขียนทับ) */
+    if(k==='dry_weight'){const n=parseFloat(now[k]);if(n>0)body[k]=n;return;}   /* ลบตัวเลข DW ออก = ไม่แก้ (ไม่ล้างค่า) */
+    body[k]=now[k];
+  });
+  const esaNow=esaPayload();
+  if(JSON.stringify(esaNow)!==_edEsaOrig){
+    const s=esaSummaryText();
+    if(!s.ok){alert('ESA: '+s.text);return;}
+    body.esa=esaNow;
+  }
+  const goalChanged=(_edGoalOrig===null)?(goal!==''):(goal!==_edGoalOrig);
+  const saveGoal=()=>goalChanged?hdFetch('/hd/api/v1/patients/'+hn+'/goal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal})}).catch(()=>{}):Promise.resolve();
+  if(!Object.keys(body).length){saveGoal().then(()=>{closeM('editModal');if(goalChanged)loadP();});return;}
   hdFetch('/hd/api/v1/patients/'+hn+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(r=>r.json()).then(d=>{
       if(d.error){alert(d.error);return;}
-      // Save goal separately
-      if(goal||goal==='')hdFetch('/hd/api/v1/patients/'+hn+'/goal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal})}).catch(()=>{});
+      saveGoal();
       closeM('editModal');loadP();
-    });
+    }).catch(()=>alert('บันทึกไม่สำเร็จ — ลองใหม่อีกครั้ง'));
 }
 function deactivateFromEdit(){
   const hn=document.getElementById('editHn').value;

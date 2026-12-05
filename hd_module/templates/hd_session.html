@@ -3367,7 +3367,9 @@ function loadEsaHistory(){
     .then(r=>r.json())
     .then(d=>{
       /* Store prescribed ESA for auto-fill */
-      if(d.prescribed?.esa_drug) sessionData.esa_drug = d.prescribed.esa_drug;
+      /* 5 ธ.ค. 2569 (ESA ระบบเดียว): ใช้ชื่อยาจากพจนานุกรมกลาง (ค่าที่เก็บอาจเป็นรหัส เช่น E4 → Epiao) · ไม่มี = ใช้ค่าเดิม */
+      const _pe = (d.prescribed && d.prescribed.esa) || null;
+      if(d.prescribed?.esa_drug) sessionData.esa_drug = (_pe && _pe.brand_select) || d.prescribed.esa_drug;
       /* Show last ESA info */
       const info = document.getElementById('esaLastInfo');
       if(d.records && d.records.length > 0){
@@ -3389,7 +3391,9 @@ function loadEsaHistory(){
       if(d.prescribed?.esa_drug){
         const info2 = document.getElementById('esaLastInfo');
         const existing = info2.textContent;
-        info2.innerHTML = '💊 <strong>ESA สั่ง: ' + d.prescribed.esa_drug + (d.prescribed.esa_dose ? ' ' + d.prescribed.esa_dose : '') + '</strong>' +
+        const _esc = t => String(t==null?'':t).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+        const _rxTxt = (_pe && _pe.text && _pe.text !== '-') ? _pe.text : (d.prescribed.esa_drug + (d.prescribed.esa_dose ? ' ' + d.prescribed.esa_dose : ''));
+        info2.innerHTML = '💊 <strong>ESA สั่ง: ' + _esc(_rxTxt) + '</strong>' +
           (existing ? '<br>' + existing : '');
         info2.style.display = 'block';
       }
@@ -3423,7 +3427,8 @@ function loadEsaHistory(){
         }
       }
       sessionData.esaDefaults = {
-        dose: lastGiven.esa_dose || d.prescribed?.esa_dose || null,
+        /* ไม่มีครั้งก่อน → ใช้ "ขนาดต่อครั้ง" ของคำสั่ง (เช่น 4000) · พักยา = ไม่เติม · อ่านไม่ออก (กำหนดเอง) = แสดงข้อความเดิมให้พยาบาลเห็น */
+        dose: lastGiven.esa_dose || (_pe ? (_pe.hold ? null : ((!_pe.custom && _pe.per_injection) ? String(_pe.per_injection) : (d.prescribed?.esa_dose || null))) : (d.prescribed?.esa_dose || null)),
         route: lastGiven.esa_route || null,
         drug: lastGiven.esa_drug || d.prescribed?.esa_drug || null
       };

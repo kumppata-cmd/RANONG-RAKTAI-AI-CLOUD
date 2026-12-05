@@ -478,6 +478,15 @@ def hospital_hn_key(v):
     return "".join(ch for ch in str(v or "") if ch.isdigit()).lstrip("0")
 
 
+def registry_esa_brand(code):
+    """รหัส ESA จากทะเบียน LINE ('E4') → ชื่อยา ('Epiao') ตามพจนานุกรมกลาง · แปลงไม่ได้/ผิดพลาด → คืนค่าตามเดิม"""
+    try:
+        from hd_module import esa_catalog
+        return (esa_catalog.resolve_drug(code)["brand"] or str(code or ""))[:50]
+    except Exception:  # noqa: BLE001
+        return str(code or "")[:50]
+
+
 def registry_row_allowed(p, existing, hosp_keys):
     """5 ธ.ค. 2569: แถวจากทะเบียนฝั่ง LINE นำเข้า HD ได้ไหม
     มีใน HD แล้ว → ได้ (อัปเดตเฉพาะช่องเสริม ไม่แตะสถานะ/ชื่อ) · รายใหม่ต้อง: มีชื่อ + มี HN คลินิก + ไม่ใช่ HN รพ. ของคนที่มีอยู่"""
@@ -539,6 +548,8 @@ def sync_patients_to_hd_db(master_registry):
             return
 
         # Upsert into hd_patient_mapping (insert new + update existing)
+        # 5 ธ.ค. 2569 (แพทย์อนุมัติ — ESA ระบบเดียว): HD เป็นทะเบียนหลักของยา ESA · ค่าจากทะเบียน LINE เติมเฉพาะคนไข้ใหม่/ช่องที่ยังว่าง
+        #   (เดิมรหัสจากทะเบียน LINE เขียนทับค่าที่แพทย์แก้ใน HD ทุกครั้งที่ระบบเริ่มใหม่) และแปลงรหัส (E4) เป็นชื่อยา (Epiao)
         # 5 ธ.ค. 2569 (แพทย์อนุมัติ): งานนี้รันทุกครั้งที่ระบบเริ่มใหม่ และเดิมตั้ง is_active = TRUE ทุกคน
         # → ผู้ป่วยที่แพทย์ระงับ (เสียชีวิต/HN ผิด) กลับมาทุกครั้งที่ deploy · HD เป็นทะเบียนหลัก:
         #   (1) ไม่เปิดใช้งานผู้ป่วยที่ระงับ (2) ไม่สร้างรายการที่ไม่มีชื่อ/มีแต่ HN รพ./ซ้ำ HN รพ. ของคนเดิม (3) ไม่เขียนชื่อทับ
@@ -565,8 +576,8 @@ def sync_patients_to_hd_db(master_registry):
                             patient_name = CASE WHEN COALESCE(hd_patient_mapping.patient_name, '') = '' THEN EXCLUDED.patient_name ELSE hd_patient_mapping.patient_name END,
                             vascular_access = CASE WHEN EXCLUDED.vascular_access != '' THEN EXCLUDED.vascular_access ELSE hd_patient_mapping.vascular_access END,
                             schedule_days = CASE WHEN EXCLUDED.schedule_days != '' THEN EXCLUDED.schedule_days ELSE hd_patient_mapping.schedule_days END,
-                            esa_drug = CASE WHEN EXCLUDED.esa_drug != '' THEN EXCLUDED.esa_drug ELSE hd_patient_mapping.esa_drug END,
-                            esa_dose = CASE WHEN EXCLUDED.esa_dose != '' THEN EXCLUDED.esa_dose ELSE hd_patient_mapping.esa_dose END
+                            esa_drug = CASE WHEN COALESCE(hd_patient_mapping.esa_drug, '') = '' THEN EXCLUDED.esa_drug ELSE hd_patient_mapping.esa_drug END,
+                            esa_dose = CASE WHEN COALESCE(hd_patient_mapping.esa_dose, '') = '' THEN EXCLUDED.esa_dose ELSE hd_patient_mapping.esa_dose END
                     """, (
                         p.get("hn", ""),
                         p.get("hospital_hn", ""),
@@ -574,7 +585,7 @@ def sync_patients_to_hd_db(master_registry):
                         p.get("vascular_access", ""),
                         p.get("dry_weight"),
                         p.get("schedule_days", ""),
-                        p.get("esa_drug", "") or p.get("esa_code", ""),
+                        registry_esa_brand(p.get("esa_drug", "") or p.get("esa_code", "")),
                         p.get("esa_dose", ""),
                         p.get("primary_diagnosis", "CKD-G5 on HD"),
                         p.get("source_registry_hash", ""),

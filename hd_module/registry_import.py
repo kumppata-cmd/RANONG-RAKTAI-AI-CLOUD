@@ -32,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 VA_MAP = {"AVF": "AVF", "AVG": "AVG", "PC": "Perm Cath", "PERM": "Perm Cath", "PERMCATH": "Perm Cath",
           "DLC": "DLC", "CVC": "CVC"}
-ESA_PREFIX = {"E": "Epiao", "H": "Hema-plus", "HM": "Hemax", "HYPERCRIT": "Hypercrit", "EPOSIS": "Eposis"}
 SHIFT_MAP = {"เช้า": "morning", "เช่า": "morning", "เชัา": "morning", "1": "morning", "บ่าย": "afternoon", "บาย": "afternoon", "2": "afternoon",
              "ค่ำ": "evening", "คำ": "evening", "เย็น": "evening", "3": "evening", "ดึก": "evening"}
 TH_MONTH = {"มค": 1, "ม.ค": 1, "กพ": 2, "ก.พ": 2, "มีค": 3, "มี.ค": 3, "เมย": 4, "เม.ย": 4, "พค": 5, "พ.ค": 5,
@@ -120,51 +119,18 @@ def normalize_va(raw):
 
 
 def normalize_esa(raw):
-    """'E4' → ('Epiao', '4000 IU'); 'H4+H10' → ('Hema-plus', '4000+10000 IU'); 'hypercrit' → ('Hypercrit', '')."""
-    s = _clean(raw)
-    if not s or "…" in s or len(s) > 30:
-        return "", ""
-    drugs, doses = [], []
-    for tok in re.split(r"[+/,]", s):
-        tok = tok.strip()
-        m = re.match(r"^([A-Za-z]+)\s*(\d+)?$", tok)
-        if not m:
-            continue
-        prefix, num = m.group(1).upper(), m.group(2)
-        name = ESA_PREFIX.get(prefix) or ESA_PREFIX.get(prefix[:2]) or ESA_PREFIX.get(prefix[0]) or tok
-        if name not in drugs:
-            drugs.append(name)
-        if num:
-            doses.append(str(int(num) * 1000) if int(num) < 100 else num)
-    return "+".join(drugs), ("+".join(doses) + " IU") if doses else ""
+    """'E4' → ('Epiao', '4000 IU'); 'H4' → ('Hemax', '4000 IU'); 'HM' → ('Hema-plus', '4000 IU');
+    'H4+H10' → ('Hemax 4000+10000', '4000+10000 IU'); 'hypercrit' → ('Hypercrit', '4000 IU').
+    ใช้พจนานุกรม ESA กลาง (esa_catalog) — ความหมายรหัสที่แพทย์ยืนยัน 5 ธ.ค. 2569 (เดิม H/HM สลับกัน)"""
+    from hd_module import esa_catalog
+    return esa_catalog.normalize_code(raw)
 
 
 def parse_regimen(raw):
     """'8000ū 2time/wk' → {"weekly_iu": 8000, "per_week": 2, "dose_iu": 4000, "text": '4000 IU x2/สัปดาห์'}
-    '4000ū 1time/wk' → 4000/1/4000 · '10000ū q 2 wk' → 5000/0.5/10000 · 'hold' → {"hold": True}."""
-    s = _clean(raw)
-    if not s:
-        return None
-    if re.search(r"hold|งด|off", s, re.I):
-        return {"hold": True, "text": "hold"}
-    m = re.search(r"(\d[\d,]*)\s*[uūU]?", s)
-    if not m:
-        return None
-    total = float(m.group(1).replace(",", ""))
-    t = re.search(r"(\d+)\s*time", s, re.I)
-    q = re.search(r"q\s*(\d+)\s*w", s, re.I)
-    if t:
-        per_week = float(t.group(1))
-        dose = total / per_week if per_week else total
-        weekly = total
-    elif q:
-        per_week = round(1.0 / float(q.group(1)), 2)
-        dose = total
-        weekly = total * per_week
-    else:
-        per_week, dose, weekly = 1.0, total, total
-    txt = f"{dose:g} IU x{per_week:g}/สัปดาห์" if per_week >= 1 else f"{dose:g} IU ทุก {round(1 / per_week):g} สัปดาห์"
-    return {"weekly_iu": round(weekly), "per_week": per_week, "dose_iu": round(dose), "text": txt}
+    '4000ū 1time/wk' → 4000/1/4000 · '10000ū q 2 wk' → 5000/0.5/10000 · 'hold' → {"hold": True} · อ่านไม่ออก → None"""
+    from hd_module import esa_catalog
+    return esa_catalog.parse_regimen(raw)
 
 
 def normalize_shift(raw):
@@ -309,6 +275,8 @@ def _parse_sheet(all_rows, sm=None):
                 esa_dose = "hold"
             else:
                 esa_dose, esa_per_week = reg["text"], reg["per_week"]
+        elif "esa_regimen" in cols and _clean(g("esa_regimen")):
+            esa_dose = _clean(g("esa_regimen"))[:50]      # อ่านไม่ออก → เก็บตามที่พยาบาลเขียน (ระบบไม่เดา)
         hdw = _clean(g("hd_per_week"))
         lab_vals = []
         for ci, (field, d) in labs.items():

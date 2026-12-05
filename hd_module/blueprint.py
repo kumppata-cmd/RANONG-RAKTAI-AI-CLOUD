@@ -3342,6 +3342,13 @@ def anemia_center():
         items = collect(conn, _anemia_limits())
     finally:
         conn.close()
+    try:        # 5 ธ.ค. 2569 (ESA ระบบเดียว): ข้อความ ESA รูปแบบเดียวกับทุกหน้า — แสดงผลอย่างเดียว ไม่แตะการคำนวณของ Anemia Center
+        from hd_module import esa_catalog as _esa_cat
+        for i in items:
+            _t = _esa_cat.describe(i.get("esa_drug"), i.get("esa_dose"))["text"]
+            i["esa_text"] = _t if _t != "-" else ""
+    except Exception as _esa_e:  # noqa: BLE001
+        logger.info("anemia: ESA text skipped (%s)", type(_esa_e).__name__)
     counts = {}
     for i in items:
         counts[i["tag"]] = counts.get(i["tag"], 0) + 1
@@ -10007,6 +10014,16 @@ def edit_patient(hn):
     allowed = {"patient_name", "hospital_hn", "vascular_access", "schedule_days",
                "dry_weight", "default_shift", "esa_drug", "esa_dose", "primary_diagnosis"}
     updates = {k: v for k, v in data.items() if k in allowed and v is not None}
+    # 5 ธ.ค. 2569 (แพทย์อนุมัติ — ESA ระบบเดียว): ฟอร์ม ESA 4 ช่องส่งมาเป็น data["esa"] → แปลงเป็นรูปแบบที่เก็บด้วยพจนานุกรมกลาง
+    # ไม่ส่ง "esa" = ไม่แตะข้อมูล ESA (ทางเดิม esa_drug/esa_dose ยังใช้ได้เหมือนเดิม)
+    if isinstance(data.get("esa"), dict):
+        from hd_module import esa_catalog
+        esa_fields, esa_err = esa_catalog.from_form(data["esa"])
+        if esa_err:
+            return jsonify({"error": esa_err}), 400
+        updates.pop("esa_drug", None)
+        updates.pop("esa_dose", None)
+        updates.update(esa_fields)          # esa_per_week อาจเป็น None (ไม่ได้รับ ESA) → เขียน NULL
     if not updates:
         return jsonify({"error": "ไม่มีข้อมูลที่จะแก้"}), 400
     conn = psycopg2.connect(db_url, connect_timeout=5)
@@ -10113,6 +10130,18 @@ def _latest_measured_labs(cur, pids):
     return out
 
 
+def _esa_profile_map(cur):
+    """{patient_id: {"esa_drug", "esa_dose", "esa_per_week", "esa": รูปแบบแสดงผลจากพจนานุกรมกลาง}} ของคนไข้ที่ยังใช้งาน"""
+    from hd_module import esa_catalog
+    cur.execute("SELECT id, esa_drug, esa_dose, esa_per_week FROM hd_patient_mapping WHERE is_active = TRUE")
+    out = {}
+    for pid, drug, dose, epw in cur.fetchall():
+        epw_f = float(epw) if epw is not None else None
+        out[pid] = {"esa_drug": drug or "", "esa_dose": dose or "", "esa_per_week": epw_f,
+                    "esa": esa_catalog.describe(drug, dose, epw_f)}
+    return out
+
+
 @hd_bp.route("/patients/with-lab-summary", methods=["GET"])
 @require_role("physician", "nurse", "admin", "auditor")
 def patients_with_lab_summary():
@@ -10157,6 +10186,12 @@ def patients_with_lab_summary():
                 except Exception as e2:
                     logger.error("with-lab-summary fallback also failed: %s", e2)
                     rows = []
+            esa_map = {}
+            try:        # 5 ธ.ค. 2569: ESA ของคนไข้ (แยกคำสั่งอ่าน — พลาดก็ไม่กระทบรายชื่อ/ผล Lab)
+                esa_map = _esa_profile_map(cur)
+            except Exception as esa_err:  # noqa: BLE001
+                logger.warning("lab summary: ESA profile failed (%s) — ไม่แสดง ESA", type(esa_err).__name__)
+                esa_map = {}
             meas = {}
             try:
                 meas = _latest_measured_labs(cur, [r[12] for r in rows])
@@ -10189,6 +10224,8 @@ def patients_with_lab_summary():
                 "hct_date": r[11].isoformat() if r[11] else None,
                 # 5 ธ.ค. 2569: ให้กล่อง "แก้ไขข้อมูลคนไข้" ของหน้า Lab แสดงค่าจริง (เดิมว่าง → กดบันทึกแล้วเขียนค่าว่างทับ)
                 "hospital_hn": r[13] or "", "dry_weight": float(r[14]) if r[14] is not None else None,
+                # 5 ธ.ค. 2569: ESA ที่เก็บจริง + รูปแบบแสดงผลเดียวทั้งระบบ (กล่องแก้ไขในทะเบียนคนไข้เดิมว่าง → บันทึกแล้วเขียนค่าว่างทับ)
+                **(esa_map.get(r[12]) or {"esa_drug": "", "esa_dose": "", "esa_per_week": None, "esa": None}),
             })
         return jsonify({"patients": patients, "total": len(patients)})
     except Exception as e:
@@ -11525,6 +11562,18 @@ def get_patient(hn):
                     sero = _sero_latest(cur, [row[0]]).get(row[0])
                 except Exception:
                     sero = None
+        # 5 ธ.ค. 2569 (ESA ระบบเดียว): ข้อความ ESA รูปแบบเดียวกับทุกหน้า — อ่านแยก พลาดก็ไม่กระทบหน้าคนไข้
+        esa_view, esa_pw = None, None
+        if row:
+            try:
+                from hd_module import esa_catalog as _esa_cat
+                with conn.cursor() as _ecur2:
+                    _ecur2.execute("SELECT esa_per_week FROM hd_patient_mapping WHERE id = %s", (row[0],))
+                    _epr = _ecur2.fetchone()
+                esa_pw = float(_epr[0]) if _epr and _epr[0] is not None else None
+                esa_view = _esa_cat.describe(row[11], row[12], esa_pw)
+            except Exception as _esa_e:  # noqa: BLE001
+                logger.info("patient detail: ESA view skipped (%s)", type(_esa_e).__name__)
         conn.close()
         if not row:
             return jsonify({"hn": hn, "status": "not_found"}), 404
@@ -11537,6 +11586,7 @@ def get_patient(hn):
             "va_location": va_loc,
             "dry_weight": float(row[9]) if row[9] else None,
             "schedule_days": row[10], "esa_drug": row[11], "esa_dose": row[12],
+            "esa_per_week": esa_pw, "esa": esa_view,
             "primary_diagnosis": row[13], "is_active": row[14],
             "created_at": row[15].isoformat() if row[15] else None,
             "bfr": row[16] if row[16] else None,
@@ -15257,6 +15307,19 @@ def patient_esa_history(hn):
             prow = cur.fetchone()
             prescribed = {"esa_drug": prow[0] if prow else None,
                           "esa_dose": prow[1] if prow else None}
+            # 5 ธ.ค. 2569 (ESA ระบบเดียว): ชื่อยา + ขนาดต่อครั้ง จากพจนานุกรมกลาง → หน้ารอบฟอกเลือกยา/ขนาดได้ถูกแม้ค่าที่เก็บเป็นรหัส
+            # ช่องเดิม esa_drug / esa_dose ไม่เปลี่ยน · อ่านไม่ได้ = ไม่ใส่ ("esa": None) หน้ารอบฟอกทำงานแบบเดิม
+            prescribed["esa"] = None
+            if prow:
+                try:
+                    from hd_module import esa_catalog as _esa_cat
+                    cur.execute("SELECT esa_per_week FROM hd_patient_mapping WHERE hn = %s", (hn,))
+                    _epr = cur.fetchone()
+                    prescribed["esa"] = _esa_cat.describe(
+                        prow[0], prow[1], float(_epr[0]) if _epr and _epr[0] is not None else None)
+                except Exception as _esa_e:  # noqa: BLE001
+                    conn.rollback()
+                    logger.info("esa history: ESA view skipped (%s)", type(_esa_e).__name__)
 
             # Get last 10 sessions with ESA/lab data
             cur.execute("""

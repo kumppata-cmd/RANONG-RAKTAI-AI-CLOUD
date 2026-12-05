@@ -308,7 +308,7 @@ document.addEventListener('DOMContentLoaded', loadUfCoachCard);
       document.getElementById('pVa').innerHTML = p.vascular_access ? '<span class="access-badge">'+p.vascular_access+'</span>' : '-';
       document.getElementById('pSched').textContent = p.schedule_days||'-';
       document.getElementById('pDw').textContent = p.dry_weight ? p.dry_weight+' kg' : '-';
-      document.getElementById('pEsa').textContent = p.esa_drug||'-';
+      document.getElementById('pEsa').textContent = (p.esa && p.esa.text && p.esa.text !== '-') ? p.esa.text : (p.esa_drug||'-');   /* 5 ธ.ค. 2569: ESA รูปแบบเดียวทั้งระบบ */
       document.getElementById('pDx').textContent = p.primary_diagnosis||'-';
       /* Avatar initials */
       const parts = name.trim().split(/\s+/);
