@@ -171,7 +171,7 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
 <div class="stats-bar" id="statsBar">
   <div class="stat-item"><span class="stat-num" id="statActive" style="color:var(--success);">0</span><span class="stat-label">กำลังฟอก</span></div>
   <div class="stat-item"><span class="stat-num" id="statPre" style="color:var(--info);">0</span><span class="stat-label">รอเริ่ม</span></div>
-  <div class="stat-item"><span class="stat-num" id="statScheduled" style="color:var(--accent);">0</span><span class="stat-label">📅 นัดวันนี้</span></div>
+  <div class="stat-item"><span class="stat-num" id="statScheduled" style="color:var(--accent);">0</span><span class="stat-label" id="statScheduledLabel">📅 นัดวันนี้</span></div>
   <div class="stat-item"><span class="stat-num" id="statAvailable" style="color:var(--fg-muted);">{{ config.TOTAL_BEDS if config else 25 }}</span><span class="stat-label">ว่าง</span></div>
   <div class="stat-item"><span class="stat-num" id="statWarning" style="color:var(--warning);">0</span><span class="stat-label">⚠️ เฝ้าระวัง</span></div>
   <div class="stat-item"><span class="stat-num" id="statCritical" style="color:var(--danger);">0</span><span class="stat-label">🚨 วิกฤต</span></div>
@@ -179,7 +179,9 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
 
 <!-- Day-of-Week Selector -->
 <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
-  <span style="font-size:.8rem;font-weight:600;color:var(--fg-muted);margin-right:4px;">📅</span>
+  <!-- 6 ธ.ค. 2569 (แพทย์อนุมัติ): เลือกวันที่ย้อนหลัง/ล่วงหน้าได้ — เดิมรูปปฏิทินกดไม่ได้ ดูได้แค่ ±3 วันจากปุ่ม จ.–อา. -->
+  <label for="dayPick" style="font-size:.8rem;font-weight:600;color:var(--fg-muted);margin-right:2px;cursor:pointer;" title="เลือกวันที่">📅</label>
+  <input type="date" id="dayPick" onchange="pickDate(this.value)" title="เลือกวันที่ที่ต้องการดู" style="padding:5px 8px;border:2px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-card);color:var(--fg);font-size:.8rem;font-weight:600;margin-right:4px;">
   <button class="day-btn" data-day="1" onclick="selectDay(1)">จ.</button>
   <button class="day-btn" data-day="2" onclick="selectDay(2)">อ.</button>
   <button class="day-btn" data-day="3" onclick="selectDay(3)">พ.</button>
@@ -188,7 +190,9 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
   <button class="day-btn" data-day="6" onclick="selectDay(6)">ส.</button>
   <button class="day-btn" data-day="0" onclick="selectDay(0)">อา.</button>
   <span id="dayLabel" style="font-size:.8rem;color:var(--fg-muted);margin-left:8px;"></span>
+  <button id="dayTodayBtn" class="day-btn" onclick="goToday()" style="display:none;border-color:var(--success);color:var(--success);">↩ กลับวันนี้</button>
 </div>
+<div id="dayBanner" style="display:none;margin-bottom:12px;padding:10px 14px;border-radius:var(--radius-sm);background:#fff4e5;border:2px solid #f39c12;color:#8a4b00;font-weight:700;font-size:.9rem;"></div>
 
 <!-- View Mode Toggle -->
 <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
@@ -199,7 +203,7 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
   <button class="btn btn-outline" onclick="autoAssignBeds()" style="color:var(--info);border-color:var(--info);font-size:.8rem;">🤖 จัดเตียง</button>
   <button class="btn btn-outline" onclick="toggleTvMode()" id="tvModeBtn" style="font-size:.8rem;">📺 TV</button>
   <button class="btn btn-outline" onclick="toggleEndwarnSound()" id="endwarnBtn" style="font-size:.8rem;" title="เสียงเตือนใกล้ครบเวลาฟอก (30/15/5 นาที)">🔔 ครบเวลา</button>
-  <a id="newSessionLink" href="/hd/session/new" class="btn btn-success" style="font-size:.85rem;" onclick="this.href='/hd/session/new?shift='+currentShift">➕ เริ่มฟอก</a>
+  <a id="newSessionLink" href="/hd/session/new" class="btn btn-success" style="font-size:.85rem;" onclick="if(!hdStartGuard())return false;this.href='/hd/session/new?shift='+currentShift">➕ เริ่มฟอก</a>
 </div>
 
 <!-- Quick Filter Tabs (RNRT context switch) -->
@@ -249,7 +253,7 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
 </div>
 <div class="bed-grid" id="bedGrid">
   {% for i in range(1, config.TOTAL_BEDS + 1 if config else 26) %}
-  <div class="bed-card bed-available" onclick="window.location.href='/hd/session/new?bed={{ i }}&shift='+currentShift">
+  <div class="bed-card bed-available" onclick="if(hdStartGuard())window.location.href='/hd/session/new?bed={{ i }}&shift='+currentShift">
     <div class="bed-num">{{ i }}</div>
     <div class="bed-patient"></div>
     <div class="bed-status">⬜ ว่าง</div>
@@ -626,6 +630,7 @@ function renderBeds(beds){
     const _onclick = () => {
       if(b.session_id) window.location.href='/hd/session/'+b.session_id;
       else {
+        if(!hdStartGuard()) return;      /* ดูวันอื่นอยู่ → ถามยืนยันก่อนเริ่มรอบของวันนี้ */
         let url = '/hd/session/new?bed='+b.bed_number+'&shift='+currentShift;
         if(hn) url += '&hn='+encodeURIComponent(hn);
         window.location.href = url;
@@ -1065,7 +1070,7 @@ function fetchBeds(){
             + (function(){ const ci = p.checkin ? {symptoms: p.checkin.symptoms, meds: p.checkin.meds, flagged: p.checkin.flagged} : null; const b = hwBadges(p.home, ci, p.hn, p.name); return b ? b.replace(/^<div>/,' <span>').replace(/<\/div>$/,'</span>') : ''; })()
             + attBadge(p.attend)
             +(p.va?' <span class="bed-access '+(function(v){var u=(v||'').toUpperCase();if(u.includes('AVF'))return'bed-access-avf';if(u.includes('AVG'))return'bed-access-avg';if(u.includes('DLC')||u.includes('CVC'))return'bed-access-dlc';return'bed-access-avf'})(p.va)+'">'+p.va+'</span>':' <span style="font-size:.65rem;color:var(--fg-muted);">ไม่ระบุ VA</span>')+'</span>'
-            + '<a href="/hd/session/new?hn='+encodeURIComponent(p.hn)+'&shift='+currentShift+'" style="font-size:.8rem;color:var(--success);font-weight:600;text-decoration:none;">▶ เริ่มฟอก</a>'
+            + '<a href="/hd/session/new?hn='+encodeURIComponent(p.hn)+'&shift='+currentShift+'" onclick="return hdStartGuard()" style="font-size:.8rem;color:var(--success);font-weight:600;text-decoration:none;">▶ เริ่มฟอก</a>'
             + '</div>'
           ).join('') + '</div>';
       }
@@ -1216,6 +1221,53 @@ function initDayButtons(){
     }
   });
   updateDayLabel(thai);
+  syncDayUi();
+}
+
+/* ── 6 ธ.ค. 2569 (แพทย์อนุมัติ): เลือกวันที่จากปฏิทิน + กันเริ่มรอบผิดวัน ──
+   _selectedDate = null หรือ = วันนี้ → ทำงานเหมือนเดิมทุกอย่าง (ไม่มีแถบ ไม่ถามยืนยัน) */
+function viewingOtherDay(){
+  return !!_selectedDate && _selectedDate !== formatDate(getTodayThai());
+}
+function thaiDateText(iso){
+  const p = String(iso).split('-').map(Number);
+  const d = new Date(p[0], p[1]-1, p[2]);
+  const thaiDays = ['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'];
+  return 'วัน'+thaiDays[d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1)+'/'+(d.getFullYear()+543);
+}
+function syncDayUi(){
+  const today = formatDate(getTodayThai()), other = viewingOtherDay();
+  const pick = document.getElementById('dayPick'); if(pick) pick.value = _selectedDate || today;
+  const btn = document.getElementById('dayTodayBtn'); if(btn) btn.style.display = other ? '' : 'none';
+  const lbl = document.getElementById('statScheduledLabel'); if(lbl) lbl.textContent = other ? '📅 นัดวันที่เลือก' : '📅 นัดวันนี้';
+  const ban = document.getElementById('dayBanner');
+  if(ban){
+    ban.style.display = other ? '' : 'none';
+    ban.textContent = other ? ('⚠️ กำลังดู' + thaiDateText(_selectedDate) + ' — ไม่ใช่วันนี้ (' + thaiDateText(today) + ') · กด "↩ กลับวันนี้" เพื่อกลับ') : '';
+  }
+}
+function hdStartGuard(){
+  /* เริ่มรอบฟอก = เริ่มของ "วันนี้" เสมอ → ถ้ากำลังดูวันอื่นให้ยืนยันก่อน */
+  if(!viewingOtherDay()) return true;
+  return confirm('กำลังดู' + thaiDateText(_selectedDate) + ' ซึ่งไม่ใช่วันนี้\n\nรอบฟอกที่จะเริ่มเป็นของ "วันนี้" (' + thaiDateText(formatDate(getTodayThai())) + ')\nต้องการเริ่มรอบของวันนี้ใช่หรือไม่?');
+}
+function _applyDay(){
+  const iso = _selectedDate || formatDate(getTodayThai());
+  const p = iso.split('-').map(Number), d = new Date(p[0], p[1]-1, p[2]);
+  document.querySelectorAll('.day-btn[data-day]').forEach(b=>b.classList.toggle('active', parseInt(b.dataset.day) === d.getDay()));
+  updateDayLabel(d);
+  syncDayUi();
+  if(_viewMode === 'all') fetchAllRounds();
+  else fetchBeds();
+}
+function pickDate(v){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v || '')){ syncDayUi(); return; }      /* ลบค่าในช่อง = ไม่เปลี่ยนวัน */
+  _selectedDate = (v === formatDate(getTodayThai())) ? null : v;
+  _applyDay();
+}
+function goToday(){
+  _selectedDate = null;
+  _applyDay();
 }
 
 function selectDay(dow){
@@ -1232,6 +1284,7 @@ function selectDay(dow){
   const btn = document.querySelector('.day-btn[data-day="'+dow+'"]');
   if(btn) btn.classList.add('active');
   updateDayLabel(target);
+  syncDayUi();
 
   if(_viewMode === 'all') fetchAllRounds();
   else fetchBeds();
@@ -1775,6 +1828,7 @@ function _bedsNextDelay(){
   return backoff + Math.floor(Math.random() * 5000);
 }
 function _bedsPollLoop(){
+  try{ syncDayUi(); }catch(e){}      /* ข้ามเที่ยงคืนขณะเปิดหน้าค้าง → แถบ "ไม่ใช่วันนี้" ขึ้นเอง */
   try{ if(_viewMode==='all') fetchAllRounds(); else fetchBeds(); }catch(e){}
   setTimeout(_bedsPollLoop, _bedsNextDelay());
 }
