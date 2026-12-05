@@ -46,6 +46,7 @@
   <h4 style="margin:0 0 8px;font-size:.9rem">📈 Lab Trend</h4>
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
     <button class="btn btn-sm" onclick="drawTrend('hemoglobin','Hb','g/dL')" style="font-size:.75rem;padding:4px 10px">Hb</button>
+    <button class="btn btn-sm" onclick="drawTrend('hematocrit','Hct','%')" style="font-size:.75rem;padding:4px 10px">Hct</button>
     <button class="btn btn-sm" onclick="drawTrend('potassium','K','mEq/L')" style="font-size:.75rem;padding:4px 10px">K</button>
     <button class="btn btn-sm" onclick="drawTrend('kt_v','Kt/V','')" style="font-size:.75rem;padding:4px 10px">Kt/V</button>
     <button class="btn btn-sm" onclick="drawTrend('phosphate','PO4','mg/dL')" style="font-size:.75rem;padding:4px 10px">PO4</button>
@@ -55,6 +56,7 @@
     <button class="btn btn-sm" onclick="drawTrend('hco3','HCO3','mEq/L')" style="font-size:.75rem;padding:4px 10px">HCO3</button>
     <button class="btn btn-sm" onclick="drawTrend('wbc','WBC','×10³/µL')" style="font-size:.75rem;padding:4px 10px">WBC</button>
   </div>
+  <div style="font-size:.7rem;color:var(--fg-muted);margin-bottom:4px">กราฟ Hb / Hct: จุดทึบ = ค่าที่วัดจริง · จุดโปร่งขอบส้ม (≈) = ค่าประมาณจากอีกค่า (Hb ≈ Hct ÷ 3)</div>
   <canvas id="trendCanvas" width="700" height="220" style="width:100%;max-width:700px;background:var(--bg-card);border:1px solid var(--border);border-radius:8px"></canvas>
 </div>
 
@@ -67,7 +69,7 @@
 <div class="lab-history">
   <h4 style="margin:0 0 8px;font-size:.9rem">📋 ประวัติ Lab</h4>
   <table class="lab-tbl">
-    <thead><tr><th>วันที่</th><th>ที่มา</th><th>BUN</th><th>Cr</th><th>K</th><th>Na</th><th>Ca</th><th>PO4</th><th>Alb</th><th>Hb</th><th>PLT</th><th>HCO3</th><th>WBC</th><th>Ferritin</th><th>iPTH</th><th>Kt/V</th><th>HBsAg</th></tr></thead>
+    <thead><tr><th>วันที่</th><th>ที่มา</th><th>BUN</th><th>Cr</th><th>K</th><th>Na</th><th>Ca</th><th>PO4</th><th>Alb</th><th>Hb</th><th>Hct</th><th>PLT</th><th>HCO3</th><th>WBC</th><th>Ferritin</th><th>iPTH</th><th>Kt/V</th><th>HBsAg</th></tr></thead>
     <tbody id="labHistoryBody"><tr><td colspan="11" style="color:var(--fg-muted)">กำลังโหลด...</td></tr></tbody>
   </table>
 </div>
@@ -243,12 +245,20 @@ loadLabs = function(){
     for(const[k,label] of Object.entries(LABELS)){
       const hit = lat[k]; const v = hit ? hit.value : latest[k]; const cls=flagClass(k,v); const r=RANGES[k];
       const when = hit && hit.date && hit.date!==latest.date ? '<div style="font-size:.6rem;color:var(--fg-muted)">'+hit.date.slice(5)+(hit.pending?' ⏳':'')+'</div>' : (hit&&hit.pending?'<div style="font-size:.6rem;color:#a04000">⏳ รอยืนยัน</div>':'');
-      cards.innerHTML+=`<div class="lab-card ${cls}"><div class="name">${label}</div><div class="val">${v!=null?v:'—'}</div>${when}<div class="unit">${UNITS[k]||''}</div><div class="range">${r?r[0]+'-'+r[1]:''}</div></div>`;
+      let est='';
+      if(k==='hemoglobin'||k==='hematocrit'){
+        const o = lat[k==='hemoglobin'?'hematocrit':'hemoglobin'];
+        if(o && o.value!=null && (!hit || !hit.date || (o.date && o.date>hit.date))){
+          const ev = k==='hemoglobin' ? Math.round(o.value/3*10)/10 : Math.round(o.value*3*10)/10;
+          est = '<div style="font-size:.66rem;color:#a04000" title="ค่าประมาณ ไม่ใช่ค่าที่วัดจริง">≈ '+ev+' <span style="color:var(--fg-muted)">(จาก '+(k==='hemoglobin'?'Hct':'Hb')+' '+(o.date?o.date.slice(5):'')+')</span></div>';
+        }
+      }
+      cards.innerHTML+=`<div class="lab-card ${cls}"><div class="name">${label}</div><div class="val">${v!=null?v:'—'}</div>${when}${est}<div class="unit">${UNITS[k]||''}</div><div class="range">${r?r[0]+'-'+r[1]:''}</div></div>`;
     }
     const tbody=document.getElementById('labHistoryBody');
-    if(!d.labs||!d.labs.length){tbody.innerHTML='<tr><td colspan="17" style="color:var(--fg-muted)">ยังไม่มีผล Lab</td></tr>';return}
-    const SHOWN=['bun','creatinine','potassium','sodium','calcium','phosphate','albumin','hemoglobin','plt','hco3','wbc','ferritin','ipth','kt_v','hep_b'];
-    const OTHER_LABEL={hematocrit:'Hct',tsat:'TSAT',urr:'URR',iron:'Iron',tibc:'TIBC',vitamin_d:'VitD',hep_c:'HCV',anti_hbs:'HBsAb',anti_hbc:'HBcAb',anti_hiv:'HIV'};
+    if(!d.labs||!d.labs.length){tbody.innerHTML='<tr><td colspan="18" style="color:var(--fg-muted)">ยังไม่มีผล Lab</td></tr>';return}
+    const SHOWN=['bun','creatinine','potassium','sodium','calcium','phosphate','albumin','hemoglobin','hematocrit','plt','hco3','wbc','ferritin','ipth','kt_v','hep_b'];   // 5 ธ.ค. 2569: Hct มีคอลัมน์ของตัวเอง
+    const OTHER_LABEL={tsat:'TSAT',urr:'URR',iron:'Iron',tibc:'TIBC',vitamin_d:'VitD',hep_c:'HCV',anti_hbs:'HBsAb',anti_hbc:'HBcAb',anti_hiv:'HIV'};
     tbody.innerHTML=d.labs.map(l=>{
       function cell(k){const v=l[k];if(v==null)return'<td>—</td>';const c=flagClass(k,v);return'<td class="'+(c==='high'?'flag-high':c==='low'?'flag-low':'')+'">'+v+'</td>'}
       const srcs = (l.sources && l.sources.length) ? l.sources : [l.source_type];
@@ -258,9 +268,9 @@ loadLabs = function(){
       const blank = SHOWN.every(k=>l[k]==null);
       if(blank){
         const others = Object.keys(OTHER_LABEL).filter(k=>l[k]!=null).map(k=>OTHER_LABEL[k]+' '+(typeof l[k]==='string'?(l[k]==='positive'?'+':'−'):l[k]));
-        return'<tr><td>'+l.date+'</td>'+srcTag+'<td colspan="15" style="color:var(--fg-muted);font-size:.74rem;text-align:left">'+(others.length?'ค่าอื่น: '+others.join(' · '):'(ไม่มีค่าในชุดนี้)')+'</td></tr>';
+        return'<tr><td>'+l.date+'</td>'+srcTag+'<td colspan="16" style="color:var(--fg-muted);font-size:.74rem;text-align:left">'+(others.length?'ค่าอื่น: '+others.join(' · '):'(ไม่มีค่าในชุดนี้)')+'</td></tr>';
       }
-      return'<tr><td>'+l.date+'</td>'+srcTag+cell('bun')+cell('creatinine')+cell('potassium')+cell('sodium')+cell('calcium')+cell('phosphate')+cell('albumin')+cell('hemoglobin')+cell('plt')+cell('hco3')+cell('wbc')+cell('ferritin')+cell('ipth')+cell('kt_v')+'<td>'+(l.hep_b?(l.hep_b==='positive'?'<span style="color:var(--danger);font-weight:700">+</span>':'−'):'')+'</td></tr>';
+      return'<tr><td>'+l.date+'</td>'+srcTag+cell('bun')+cell('creatinine')+cell('potassium')+cell('sodium')+cell('calcium')+cell('phosphate')+cell('albumin')+hbHctCell(l,'hemoglobin')+hbHctCell(l,'hematocrit')+cell('plt')+cell('hco3')+cell('wbc')+cell('ferritin')+cell('ipth')+cell('kt_v')+'<td>'+(l.hep_b?(l.hep_b==='positive'?'<span style="color:var(--danger);font-weight:700">+</span>':'−'):'')+'</td></tr>';
     }).join('');
     /* Store for trend + compare */
     _labHistory = (d.labs||[]).slice().reverse(); // oldest first for chart
@@ -275,8 +285,30 @@ loadLabs = function(){
   }).catch(()=>{document.getElementById('labPatient').textContent='โหลดไม่สำเร็จ'});
 };
 
+/* ── 5 ธ.ค. 2569 (แพทย์อนุมัติ): Hb ↔ Hct แสดงคู่กันเสมอ ──
+   ค่าที่ไม่ได้วัดจริงคำนวณตอนแสดงเท่านั้น (Hb ≈ Hct ÷ 3 · Hct ≈ Hb × 3) มีเครื่องหมาย ≈ กำกับ · ไม่บันทึกลงฐานข้อมูล
+   Anemia Center / ESA / ตัวชี้วัด ยังใช้เฉพาะค่าที่วัดจริงเหมือนเดิม */
+function hbHctEst(row, key){
+  if(!row) return null;
+  if(key==='hemoglobin' && row.hemoglobin==null && row.hematocrit!=null) return Math.round(row.hematocrit/3*10)/10;
+  if(key==='hematocrit' && row.hematocrit==null && row.hemoglobin!=null) return Math.round(row.hemoglobin*3*10)/10;
+  return null;
+}
+function hbHctCell(l, key){
+  const v = l[key];
+  if(v!=null){ const c=flagClass(key,v); return '<td class="'+(c==='high'?'flag-high':c==='low'?'flag-low':'')+'">'+v+'</td>'; }
+  const e = hbHctEst(l, key);
+  return e==null ? '<td>—</td>' : '<td style="color:var(--fg-muted);font-style:italic" title="ค่าประมาณ — คำนวณจาก '+(key==='hemoglobin'?'Hct ÷ 3':'Hb × 3')+' (ไม่ใช่ค่าที่วัดจริง)">≈'+e+'</td>';
+}
+function trendPts(key){
+  return _labHistory.map(l=>{
+    if(l[key]!=null) return {d:l.date, v:l[key]};
+    const e = (key==='hemoglobin'||key==='hematocrit') ? hbHctEst(l, key) : null;
+    return e==null ? null : {d:l.date, v:e, est:true};
+  }).filter(Boolean);
+}
 function drawTrend(key, label, unit){
-  const pts = _labHistory.filter(l=>l[key]!=null).map(l=>({d:l.date, v:l[key]}));
+  const pts = trendPts(key);
   if(!pts.length) return;
   const c = document.getElementById('trendCanvas');
   const ctx = c.getContext('2d');
@@ -306,9 +338,11 @@ function drawTrend(key, label, unit){
   ctx.fillStyle='#0d6efd';
   pts.forEach((p,i)=>{
     const x=pad.l+i*xStep, y=H-pad.b-(p.v-yMin)/(yMax-yMin)*(H-pad.t-pad.b);
-    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2);
+    if(p.est){ ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--bg-card')||'#fff'; ctx.fill(); ctx.strokeStyle='#e67e22'; ctx.lineWidth=2; ctx.stroke(); ctx.strokeStyle='#0d6efd'; ctx.lineWidth=2.5; }
+    else ctx.fill();
     ctx.fillStyle=getComputedStyle(document.body).getPropertyValue('--fg')||'#333'; ctx.font='10px sans-serif'; ctx.textAlign='center';
-    ctx.fillText(p.v.toFixed(1), x, y-8);
+    ctx.fillText((p.est?'≈':'')+p.v.toFixed(1), x, y-8);
     ctx.fillStyle='#0d6efd';
   });
   // X labels (dates)
