@@ -400,6 +400,7 @@ function previewImport(){
     const ok = (d.matched||[]).filter(r=>!r.duplicate).length;
     document.getElementById('importStatus').innerHTML=
       `<span style="color:var(--success)">✅ พบ ${d.matched.length} แถว — บันทึกได้ ${ok} (ซ้ำ ${dup})</span>` +
+      (d.sheets&&d.sheets.length ? `<br><span style="color:var(--fg-muted)">📑 อ่าน ${d.sheets.length} แผ่นงาน: ${d.sheets.map(x=>String(x.name).replace(/[<>&]/g,'')+' ('+x.rows+' แถว)').join(' · ')} — วันที่ผล = วันที่ 1 ของเดือนนั้น</span>` : '') +
       (d.unmatched&&d.unmatched.length ? `<br><span style="color:#e67e22">⚠️ จับคู่ HN ไม่ได้ ${d.unmatched.length} แถว: ${d.unmatched.slice(0,5).map(u=>u.hn).join(', ')}${d.unmatched.length>5?'…':''}</span>` : '') +
       (d.errors&&d.errors.length ? `<br><span style="color:var(--danger)">${d.errors.slice(0,5).join('; ')}</span>` : '');
     const prev = document.getElementById('importPreview');

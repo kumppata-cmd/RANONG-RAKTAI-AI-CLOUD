@@ -5337,7 +5337,7 @@ def labs_import_preview():
     if len(data) > 10 * 1024 * 1024:
         return jsonify({"error": "ไฟล์ใหญ่เกิน 10 MB"}), 400
     try:
-        parsed = li.parse_rows(li.read_file(f.filename, data))
+        parsed = li.parse_workbook(li.read_sheets(f.filename, data), today=_thai_today())   # 5 ธ.ค. 2569: รองรับสมุดงานรายเดือน (แผ่นชื่อเดือน)
     except Exception as e:
         return jsonify({"error": f"อ่านไฟล์ไม่ได้: {e}"}), 400
     if not parsed["rows"]:
@@ -5353,7 +5353,7 @@ def labs_import_preview():
     finally:
         conn.close()
     return jsonify({"filename": f.filename, "fields": parsed["fields"], "default_date": parsed["default_date"],
-                    "errors": parsed["errors"], "matched": matched, "unmatched": unmatched,
+                    "errors": parsed["errors"], "matched": matched, "unmatched": unmatched, "sheets": parsed.get("sheets") or [],
                     "duplicates": sum(1 for r in matched if r["duplicate"]), "summary": li.summary(matched)})
 
 

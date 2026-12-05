@@ -16,7 +16,7 @@ from datetime import date, datetime
 
 # header text (lower, spaces removed) → hd_lab_results column
 COLUMN_MAP = [
-    (("hn", "เลขhn", "รหัสผู้ป่วย"), "hn"),
+    (("hn", "เลขhn", "รหัสผู้ป่วย", "hnclinic", "hnคลินิก", "hn(clinic)", "hn(คลินิก)"), "hn"),   # 5 ธ.ค. 2569: ไฟล์ "ข้อมูล Pt ประจำเดือน" ใช้หัว HN clinic (HN รพ ไม่นับ)
     (("ชื่อ-สกุล", "ชื่อ", "name", "patient"), "name"),
     (("วันที่ตรวจ", "วันที่", "date", "labdate"), "lab_date"),
     (("hb(g/dl)", "hb", "hemoglobin", "ฮีโมโกลบิน"), "hemoglobin"),
@@ -105,8 +105,9 @@ def _title_date(rows):
     return None
 
 
-def parse_rows(raw_rows):
-    """raw_rows: list of lists (any width). → {"rows": [...], "fields": [...], "default_date": iso|None, "errors": [...]}"""
+def parse_rows(raw_rows, default_date=None):
+    """raw_rows: list of lists (any width). → {"rows": [...], "fields": [...], "default_date": iso|None, "errors": [...]}
+    default_date (5 ธ.ค. 2569): วันที่ของแผ่นงานรายเดือน — ไม่ส่ง = หาจากชื่อรายงานเหมือนเดิม"""
     header, hdr_i = None, -1
     for i, r in enumerate(raw_rows[:40]):
         header = _map_header(r)
@@ -115,7 +116,8 @@ def parse_rows(raw_rows):
             break
     if not header:
         return {"rows": [], "fields": [], "default_date": None, "errors": ["ไม่พบแถวหัวตาราง (ต้องมีคอลัมน์ HN และผลแล็บอย่างน้อย 1 ค่า เช่น Hb/Hct)"]}
-    default_date = _title_date(raw_rows)
+    default_date = default_date or _title_date(raw_rows)
+    hdr_cells = raw_rows[hdr_i]
     fields = [f for f in header.values() if f in NUMERIC or f in TEXT]
     out, errors = [], []
     for n, r in enumerate(raw_rows[hdr_i + 1:], start=hdr_i + 2):
@@ -123,9 +125,14 @@ def parse_rows(raw_rows):
         for i, f in header.items():
             v = r[i] if i < len(r) else None
             if f == "hn":
+                if isinstance(v, float) and v.is_integer():     # Excel เก็บ HN เป็นตัวเลข 56001.0 → "56001"
+                    v = int(v)
                 rec["hn"] = str(v or "").strip().upper()
             elif f == "name":
                 rec["name"] = str(v or "").strip()
+                # 5 ธ.ค. 2569: หัว "ชื่อ-สกุล" ผสานเซลล์คร่อมคำนำหน้า+ชื่อ → ต่อช่องถัดไปที่ไม่มีหัวคอลัมน์ (ใช้แสดงในหน้าตัวอย่างเท่านั้น)
+                if i + 1 not in header and i + 1 < len(r) and not _norm(hdr_cells[i + 1] if i + 1 < len(hdr_cells) else "") and r[i + 1]:
+                    rec["name"] = (rec["name"] + " " + str(r[i + 1]).strip()).strip()
             elif f == "lab_date":
                 rec["lab_date"] = parse_date(v, default_date)
             elif f in NUMERIC:
@@ -163,6 +170,75 @@ def read_file(filename, data):
         txt = data.decode("utf-8-sig", errors="replace")
         return [row for row in csv.reader(io.StringIO(txt))]
     raise ValueError("รองรับเฉพาะ .xlsx หรือ .csv")
+
+
+# ── 5 ธ.ค. 2569 (แพทย์อนุมัติ): สมุดงานรายเดือน — แผ่นงานชื่อเดือน เช่น "ตค69", "พย69", "ธค 69" ──
+_TH_ABBR = ["มค", "กพ", "มีค", "เมย", "พค", "มิย", "กค", "สค", "กย", "ตค", "พย", "ธค"]
+_TH_FULL = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม",
+            "พฤศจิกายน", "ธันวาคม"]
+
+
+def sheet_month(name):
+    """ชื่อแผ่นงาน "ตค69" / "ธค 69" / "พ.ย. 2569" / "ตุลาคม 2569" → วันที่ 1 ของเดือนนั้น (ค.ศ.) หรือ None
+    ปี 2 หลัก = พ.ศ. 25xx"""
+    n = re.sub(r"[\s.\-_/]", "", str(name or ""))
+    m = re.match(r"^(\D+?)(\d{4}|\d{2})$", n)
+    if not m:
+        return None
+    mon, y = m.group(1), int(m.group(2))
+    if mon in _TH_ABBR:
+        month = _TH_ABBR.index(mon) + 1
+    elif mon in _TH_FULL:
+        month = _TH_FULL.index(mon) + 1
+    else:
+        return None
+    if y < 100:
+        y += 2500
+    if y > 2400:
+        y -= 543
+    if not 2015 <= y <= 2100:
+        return None
+    return date(y, month, 1)
+
+
+def read_sheets(filename, data):
+    """→ [(ชื่อแผ่นงาน, raw rows)] ทุกแผ่นที่ไม่ว่าง · csv = แผ่นเดียวชื่อว่าง"""
+    name = (filename or "").lower()
+    if name.endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        out = []
+        for ws in wb.worksheets:
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            if rows:
+                out.append((ws.title, rows))
+        return out
+    return [("", read_file(filename, data))]
+
+
+def parse_workbook(sheets, today=None):
+    """แผ่นงานชื่อเดือนอย่างน้อย 1 แผ่น → อ่านทุกแผ่นที่ชื่อเป็นเดือน (วันที่ผล = วันที่ 1 ของเดือน เมื่อไม่มีคอลัมน์วันที่ตรวจ)
+    ไม่มีแผ่นชื่อเดือน → พฤติกรรมเดิมทุกประการ (แผ่นแรกที่ไม่ว่าง + วันที่จากชื่อรายงาน)"""
+    monthly = [(n, rows, sheet_month(n)) for n, rows in sheets]
+    monthly = [x for x in monthly if x[2]]
+    if not monthly:
+        res = parse_rows(sheets[0][1] if sheets else [])
+        res["sheets"] = []
+        return res
+    today = today or date.today()
+    out = {"rows": [], "fields": [], "default_date": None, "errors": [], "sheets": []}
+    for name, rows, month in monthly:
+        if month > today:
+            out["errors"].append(f"แผ่น {name}: เป็นเดือนในอนาคต — ข้าม")
+            continue
+        res = parse_rows(rows, default_date=month)
+        for r in res["rows"]:
+            r["sheet"] = name
+        out["rows"].extend(res["rows"])
+        out["fields"].extend(f for f in res["fields"] if f not in out["fields"])
+        out["errors"].extend(f"แผ่น {name}: {e}" for e in res["errors"])
+        out["sheets"].append({"name": name, "month": month.strftime("%Y-%m"), "rows": len(res["rows"])})
+    return out
 
 
 def match_patients(cur, rows):
