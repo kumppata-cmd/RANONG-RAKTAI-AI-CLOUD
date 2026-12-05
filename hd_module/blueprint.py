@@ -363,10 +363,19 @@ def hd_labs_index():
                             break  # สำเร็จ → ไม่ต้อง fallback
                         except Exception:
                             continue  # ลอง query ถัดไป
+                hct_map = {}   # 5 ธ.ค. 2569: Hct ล่าสุดที่มีค่าจริง — ล้ม = ไม่มีป้าย Hct (ส่วนอื่นเหมือนเดิม)
+                if pids:
+                    try:
+                        cur.execute("""SELECT DISTINCT ON (patient_id) patient_id, hct FROM hd_labs
+                                       WHERE patient_id = ANY(%s) AND hct IS NOT NULL
+                                       ORDER BY patient_id, lab_date DESC NULLS LAST""", (pids,))
+                        hct_map = {x[0]: float(x[1]) for x in cur.fetchall()}
+                    except Exception:
+                        hct_map = {}
                 for r in prows:
                     lb = lab_map.get(r[0], {})
                     patients.append({
-                        "hn": r[1], "name": r[2] or "", "va": r[3] or "", "sched": r[4] or "",
+                        "hn": r[1], "name": r[2] or "", "va": r[3] or "", "sched": r[4] or "", "hct": hct_map.get(r[0]),
                         "hb": lb.get("hb"), "k": lb.get("k"), "ktv": lb.get("ktv"),
                         "lab_date": lb.get("lab_date"), "lab_age": lb.get("lab_age"),
                     })
@@ -10088,12 +10097,16 @@ def patients_with_lab_summary():
             try:
                 cur.execute("""SELECT p.hn, p.patient_name, p.vascular_access, p.schedule_days,
                                       p.is_active, p.default_shift,
-                                      lb.lab_date, lb.hb, lb.k, lb.ktv
+                                      lb.lab_date, lb.hb, lb.k, lb.ktv, hc.hct, hc.lab_date
                                FROM hd_patient_mapping p
                                LEFT JOIN LATERAL (
                                    SELECT lab_date, hb, k, ktv FROM hd_labs
                                    WHERE patient_id = p.id ORDER BY lab_date DESC NULLS LAST LIMIT 1
                                ) lb ON TRUE
+                               LEFT JOIN LATERAL (   -- 5 ธ.ค. 2569: Hct ล่าสุดที่มีค่าจริง (แสดงบนการ์ดหน้ารวม Lab)
+                                   SELECT hct, lab_date FROM hd_labs
+                                   WHERE patient_id = p.id AND hct IS NOT NULL ORDER BY lab_date DESC NULLS LAST LIMIT 1
+                               ) hc ON TRUE
                                WHERE p.is_active = TRUE
                                ORDER BY lb.lab_date ASC NULLS FIRST, p.patient_name""")
                 rows = cur.fetchall()
@@ -10104,7 +10117,7 @@ def patients_with_lab_summary():
                 try:
                     cur.execute("""SELECT hn, patient_name, vascular_access, schedule_days,
                                          is_active, NULL::VARCHAR,
-                                         NULL::DATE, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC
+                                         NULL::DATE, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC, NULL::DATE
                                   FROM hd_patient_mapping WHERE is_active = TRUE
                                   ORDER BY patient_name""")
                     rows = cur.fetchall()
@@ -10123,6 +10136,8 @@ def patients_with_lab_summary():
                 "hb": float(r[7]) if r[7] else None,
                 "k": float(r[8]) if r[8] else None,
                 "ktv": float(r[9]) if r[9] else None,
+                "hct": float(r[10]) if r[10] is not None else None,
+                "hct_date": r[11].isoformat() if r[11] else None,
             })
         return jsonify({"patients": patients, "total": len(patients)})
     except Exception as e:
