@@ -24,6 +24,12 @@
   {% if not valid %}
   <div class="card" style="text-align:center">⏰ ลิงก์นี้หมดอายุแล้ว<br><span style="color:var(--muted);font-size:.85rem">ลิงก์ใหม่จะมาพร้อมข้อความผลแล็บใน LINE หรือขอจากเจ้าหน้าที่ได้</span></div>
   {% else %}
+  <!-- 5 ธ.ค. 2569: เปิดในแอป LINE → ปุ่มถ่ายรูปได้แค่หน้าเลือกไฟล์ (แอป LINE ไม่ส่งต่อกล้องให้หน้าเว็บ) → ให้ทางออกชัด ๆ -->
+  <div id="inAppNote" style="display:none;background:#fff7ed;border:1px solid #f59e0b;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:.86rem;line-height:1.5">
+    📵 หน้านี้เปิดอยู่ในแอป LINE — ปุ่มถ่ายรูปอาจเปิดกล้องไม่ได้<br>
+    <button class="shoot" style="margin:8px 0 4px;padding:10px;font-size:1rem" onclick="fcOpenExternal()">🌐 เปิดในเบราว์เซอร์ (Chrome) เพื่อถ่ายรูป</button>
+    <span style="color:var(--muted)">หรือถ่ายด้วยแอปกล้องก่อน แล้วกด "เลือกรูปที่ถ่ายไว้แล้ว"</span>
+  </div>
   <button class="shoot" onclick="document.getElementById('cam').click()">📸 ถ่ายรูปมื้อนี้</button>
   <button class="shoot" style="margin-top:8px;background:#fff;color:var(--p);border:2px solid var(--p)" onclick="document.getElementById('gal').click()">🖼 เลือกรูปที่ถ่ายไว้แล้ว</button>
   <input type="file" id="cam" accept="image/*" capture="environment" style="display:none" onchange="go(this)">
@@ -38,6 +44,29 @@
   {% endif %}
 </div>
 <script>
+/* 5 ธ.ค. 2569: ตรวจว่าเปิดในเบราว์เซอร์ของแอป (LINE/Facebook) — นอกแอป หน้านี้ทำงานเหมือนเดิมทุกอย่าง */
+const FC_IN_APP = /\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent || '');
+function fcExternalUrl(){
+  const u = new URL(location.href);
+  u.searchParams.set('openExternalBrowser', '1');
+  u.searchParams.set('x', String(Date.now()));          // บังคับให้เป็นการนำทางใหม่ (LINE ตรวจพารามิเตอร์ตอนเปิดลิงก์)
+  return u;
+}
+function fcOpenExternal(){
+  const u = fcExternalUrl();
+  if(/Android/i.test(navigator.userAgent || '')){
+    // Android: ขอให้ระบบเปิดด้วยเบราว์เซอร์ของเครื่อง · เปิดไม่ได้ → กลับไปใช้พารามิเตอร์ของ LINE
+    const intent = 'intent://' + u.host + u.pathname + u.search + '#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=' + encodeURIComponent(u.toString()) + ';end';
+    try{ location.href = intent; }catch(e){}
+    setTimeout(function(){ if(!document.hidden) location.href = u.toString(); }, 1500);
+  } else {
+    location.href = u.toString();
+  }
+}
+document.addEventListener('DOMContentLoaded', function(){
+  const n = document.getElementById('inAppNote');
+  if(n && FC_IN_APP) n.style.display = '';
+});
 const TOKEN = "{{ token }}";
 /* ย่อรูปในเครื่องก่อนส่ง: เร็วบนเน็ตมือถือ และได้ JPEG ที่ระบบอ่านได้แน่นอน */
 async function shrink(f){
