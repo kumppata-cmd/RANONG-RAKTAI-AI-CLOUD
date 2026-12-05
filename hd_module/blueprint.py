@@ -501,6 +501,12 @@ def hd_checkins_page():
     return render_template("hd_checkins.html")
 
 
+@hd_web.route("/registers")
+def hd_registers_page():
+    """🗂 ทะเบียนดูแลผู้ป่วย: วัคซีน · ติดเชื้อเส้นฟอก · รอปลูกถ่ายไต (5 ธ.ค. 2569) — API ตรวจสิทธิ์และสวิตช์"""
+    return render_template("hd_registers.html")
+
+
 @hd_web.route("/link-health")
 def hd_link_health_page():
     """🔗 สุขภาพการเชื่อม LINE ↔ HD (2 ธ.ค. 2569 ระยะ 1 ข้อ 4)"""
@@ -3978,6 +3984,152 @@ def checkin_board_api():
             logger.info("checkin board linked: %s", type(e).__name__)
     return jsonify({"day": which, "date": day.isoformat(), "rows": rows, "summary": cb.summarize(rows), "linked": with_linked,
                     "note": "น้ำหนักบ้านเป็นค่าอ้างอิงเท่านั้น ไม่ใช้คำนวณ UF"})
+
+
+# ── 🗂 ทะเบียนดูแลผู้ป่วย: วัคซีน · ติดเชื้อเส้นฟอก · รอปลูกถ่ายไต (5 ธ.ค. 2569 · แพทย์อนุมัติ) ──
+#    สวิตช์ 3 ตัว ค่าเริ่มต้นปิด (ปิด = ทุก route ตอบ 404 "ปิดใช้งาน") · ไม่ส่ง LINE · ไม่ลบ (ซ่อนเท่านั้น)
+def _reg_call(kind, fn, write=False):
+    """เปิด connection → fn(cur) → jsonify · สวิตช์ปิด = 404 · ผิดพลาด = 500 (ไม่ใส่ข้อมูลผู้ป่วยใน log)"""
+    from . import care_registers as cr
+    if not cr.enabled(get_setting_value, cr.KIND_SWITCH[kind]):
+        return jsonify({"error": "ปิดใช้งาน — เปิดได้ที่ ⚙️ ตั้งค่า"}), 404
+    try:
+        conn = _hd_conn()
+        try:
+            with conn.cursor() as cur:
+                out = fn(cur, cr)
+            if write:
+                conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("care register %s: %s", kind, type(e).__name__)
+        return jsonify({"error": "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง"}), 500
+    if isinstance(out, tuple):
+        return jsonify(out[0]), out[1]
+    return jsonify(out)
+
+
+def _reg_add(kind, validator_name, action):
+    """POST เพิ่มรายการ: ตรวจข้อมูล → หา HN ในทะเบียน HD → บันทึก + audit (ไม่มีชื่อ/HN ใน audit)"""
+    body = request.get_json(silent=True) or {}
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+
+    def run(cur, cr):
+        clean, err = getattr(cr, validator_name)(body, _thai_today())
+        if err:
+            return {"error": err}, 400
+        pt = cr.patient_by_hn(cur, body.get("hn"))
+        if not pt:
+            return {"error": "ไม่พบ HN นี้ในทะเบียนผู้ป่วย HD"}, 404
+        return {"ok": True, "id": cr.insert(cur, kind, pt, clean, who), "_pid": pt[0]}
+    resp = _reg_call(kind, run, write=True)
+    try:
+        if not isinstance(resp, tuple):
+            d = resp.get_json() or {}
+            log_action(user_id=g.get("hd_user_id"), action=action, resource_type="patient", resource_id=d.get("_pid"),
+                       ip_address=request.remote_addr or "")
+    except Exception:
+        pass
+    return resp
+
+
+@hd_bp.route("/registers/status", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def registers_status():
+    from . import care_registers as cr
+    return jsonify(cr.status(get_setting_value))
+
+
+@hd_bp.route("/registers/vaccines", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def registers_vaccines():
+    return _reg_call("vaccines", lambda cur, cr: cr.vaccine_board(cur, _thai_today()))
+
+
+@hd_bp.route("/registers/vaccines", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def registers_vaccines_add():
+    return _reg_add("vaccines", "validate_vaccine", "register.vaccine_add")
+
+
+@hd_bp.route("/registers/infections", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def registers_infections():
+    try:
+        months = int(request.args.get("months") or 12)
+    except ValueError:
+        months = 12
+    return _reg_call("infections", lambda cur, cr: cr.infection_board(cur, _thai_today(), months))
+
+
+@hd_bp.route("/registers/infections", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def registers_infections_add():
+    return _reg_add("infections", "validate_infection", "register.infection_add")
+
+
+@hd_bp.route("/registers/catheters", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def registers_catheters_add():
+    return _reg_add("catheters", "validate_catheter", "register.catheter_add")
+
+
+@hd_bp.route("/registers/catheters/<int:row_id>/remove", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def registers_catheters_remove(row_id):
+    body = request.get_json(silent=True) or {}
+
+    def run(cur, cr):
+        rd, err = cr.parse_removed(body, _thai_today())
+        if err:
+            return {"error": err}, 400
+        if not cr.close_catheter(cur, row_id, rd, body.get("removal_reason")):
+            return {"error": "บันทึกไม่ได้ — รายการนี้ถอดแล้ว หรือวันที่ถอดอยู่ก่อนวันที่ใส่"}, 400
+        return {"ok": True}
+    resp = _reg_call("catheters", run, write=True)
+    try:
+        if not isinstance(resp, tuple):
+            log_action(user_id=g.get("hd_user_id"), action="register.catheter_remove", resource_type="register",
+                       resource_id=row_id, ip_address=request.remote_addr or "")
+    except Exception:
+        pass
+    return resp
+
+
+@hd_bp.route("/registers/transplant", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def registers_transplant():
+    return _reg_call("transplant", lambda cur, cr: cr.transplant_board(cur, _thai_today()))
+
+
+@hd_bp.route("/registers/transplant", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def registers_transplant_add():
+    return _reg_add("transplant", "validate_transplant", "register.transplant_set")
+
+
+@hd_bp.route("/registers/<kind>/<int:row_id>/hide", methods=["POST"])
+@require_role("physician", "admin")
+def registers_hide(kind, row_id):
+    """ซ่อนรายการที่กรอกผิด (ไม่ลบ) — แพทย์/แอดมิน"""
+    from . import care_registers as _cr
+    if kind not in _cr.TABLES:
+        return jsonify({"error": "ไม่พบทะเบียน"}), 404
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+
+    def run(cur, cr):
+        if not cr.hide(cur, kind, row_id, who):
+            return {"error": "ไม่พบรายการ หรือซ่อนไปแล้ว"}, 404
+        return {"ok": True}
+    resp = _reg_call(kind, run, write=True)
+    try:
+        if not isinstance(resp, tuple):
+            log_action(user_id=g.get("hd_user_id"), action=f"register.{kind}_hide", resource_type="register",
+                       resource_id=row_id, ip_address=request.remote_addr or "")
+    except Exception:
+        pass
+    return resp
 
 
 @hd_bp.route("/checkin-digest", methods=["GET"])
@@ -13888,6 +14040,7 @@ def update_settings():
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
         "deploy_notify_mode", "night_report_mode", "handover_resend_confirm",   # 4 ธ.ค. 2569: ลดข้อความระบบถึงแพทย์ (ข้อ 5, 7, 9 · ค่าเริ่ม = แบบเดิม)
+        "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)
         "patient_absent_report",                                      # 2 ธ.ค. 2569 ระยะ 2 ข้อ 6: เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (default off)

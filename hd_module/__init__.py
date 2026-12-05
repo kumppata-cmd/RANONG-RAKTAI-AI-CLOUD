@@ -289,6 +289,12 @@ def _run_hd_migrations():
                 fixes.extend([_att_sql, _oa_sql, _ls_sql])
             except Exception as _p2e:  # noqa: BLE001
                 logger.warning("phase2 boot tables: %s", type(_p2e).__name__)
+            # ── 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด — ตารางใหม่ 4 ตาราง สร้างตอนบูต (ว่างจนกว่าจะเปิดสวิตช์)
+            try:
+                from .care_registers import SQL as _cr_sql
+                fixes.extend(_cr_sql)
+            except Exception as _cre:  # noqa: BLE001
+                logger.warning("care registers boot tables: %s", type(_cre).__name__)
             # ── Family Link: ญาติรับสรุปหลังฟอกทาง LINE (ผูกด้วยรหัสจากเจ้าหน้าที่) ──
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_family_codes (

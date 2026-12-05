@@ -394,6 +394,32 @@
   </div>
 </div>
 
+<!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด — หน้า /hd/registers -->
+<div class="card setting-card">
+  <div class="card-header"><span>💉 ทะเบียนวัคซีน</span><button class="btn btn-primary save-btn" onclick="saveSetting('vaccine_register')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_vaccine_register"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — บันทึกวัคซีนรายคน + รายชื่อครบกำหนด/เลยกำหนด</option></select>
+    <div class="setting-desc">หน้า 🗂 ทะเบียน → แท็บวัคซีน · วันครบกำหนดใช้ค่าที่กรอก (ไข้หวัดใหญ่ไม่กรอก = 1 ปีหลังเข็มล่าสุด) · ไม่ส่ง LINE · ต้องกรอกประวัติวัคซีนเดิมครั้งแรก</div>
+    <div class="setting-status" id="status_vaccine_register"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🦠 เฝ้าระวังการติดเชื้อเส้นฟอก</span><button class="btn btn-primary save-btn" onclick="saveSetting('access_infection_log')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_access_infection_log"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — บันทึกวันใส่/ถอดสาย + เหตุการณ์ติดเชื้อ → อัตราต่อ 1,000 วันใส่สาย</option></select>
+    <div class="setting-desc">หน้า 🗂 ทะเบียน → แท็บติดเชื้อ · อัตราจะถูกต้องเมื่อบันทึกวันใส่/ถอดสายครบทุกราย · ไม่ส่ง LINE</div>
+    <div class="setting-status" id="status_access_infection_log"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🫘 สถานะรอปลูกถ่ายไต</span><button class="btn btn-primary save-btn" onclick="saveSetting('transplant_register')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_transplant_register"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — สถานะรายคน + วันครบกำหนดส่งเลือด/ประเมินซ้ำ</option></select>
+    <div class="setting-desc">หน้า 🗂 ทะเบียน → แท็บปลูกถ่าย · เก็บประวัติการเปลี่ยนสถานะ · ไม่ส่ง LINE</div>
+    <div class="setting-status" id="status_transplant_register"></div>
+  </div>
+</div>
+
 <!-- 3 ธ.ค. 2569 (แพทย์อนุมัติ): ตอบกลับ LINE ล้ม → ส่ง push แทน -->
 <div class="card setting-card">
   <div class="card-header"><span>📨 ตอบกลับ LINE ไม่สำเร็จ → ส่งแบบ push แทน</span><button class="btn btn-primary save-btn" onclick="saveSetting('line_reply_fallback_push')">💾 บันทึก</button></div>

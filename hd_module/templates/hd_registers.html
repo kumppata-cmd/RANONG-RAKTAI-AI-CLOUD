@@ -1,0 +1,166 @@
+{% extends "hd_base.html" %}
+{% block title %}🗂 ทะเบียนดูแลผู้ป่วย{% endblock %}
+{% block extra_css %}
+<style>
+.rg-wrap{max-width:1100px;margin:0 auto;padding:10px}
+.rg-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:10px}
+.rg-boxes{display:flex;flex-wrap:wrap;gap:8px}
+.rg-box{flex:1;min-width:96px;border:1px solid var(--border);border-radius:8px;padding:6px 8px;text-align:center}
+.rg-big{font-size:1.3rem;font-weight:800}
+.rg-sub{font-size:.72rem;color:var(--fg-muted)}
+.rg-table{width:100%;border-collapse:collapse;font-size:.8rem}
+.rg-table th,.rg-table td{padding:6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+.rg-table th{font-size:.72rem;color:var(--fg-muted);white-space:nowrap}
+.rg-pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.7rem;font-weight:700;color:#fff;white-space:nowrap}
+.rg-ok{background:var(--success,#27ae60)} .rg-red{background:var(--danger,#c0392b)} .rg-warn{background:#e67e22} .rg-gray{background:#7f8c8d}
+.rg-tabs button.on{outline:3px solid var(--primary,#2980b9)}
+.rg-h{font-weight:800;margin-bottom:6px}
+.rg-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.rg-form label{font-size:.72rem;color:var(--fg-muted);display:block}
+.rg-form .form-control{min-width:120px}
+.rg-msg{font-size:.8rem;margin-top:6px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="rg-wrap">
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+    <h2 style="margin:0">🗂 ทะเบียนดูแลผู้ป่วย</h2>
+    <div class="rg-tabs">
+      <button class="btn btn-secondary btn-sm" id="rgTab_vaccines" onclick="rgTab('vaccines')">💉 วัคซีน</button>
+      <button class="btn btn-secondary btn-sm" id="rgTab_infections" onclick="rgTab('infections')">🦠 ติดเชื้อเส้นฟอก</button>
+      <button class="btn btn-secondary btn-sm" id="rgTab_transplant" onclick="rgTab('transplant')">🫘 รอปลูกถ่ายไต</button>
+      <button class="btn btn-secondary btn-sm" onclick="rgLoad()">🔄</button>
+    </div>
+  </div>
+  <div id="rgBody"><div class="rg-card rg-sub">กำลังโหลด…</div></div>
+  <div class="rg-sub" style="margin-top:10px">ระบบแสดงวันครบกำหนดตามที่กรอก — แพทย์เป็นผู้ตัดสินใจ · รายการที่กรอกผิด แพทย์/แอดมินกด "ซ่อน" ได้ (ไม่มีการลบ)</div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+let rgKind = 'vaccines', rgOn = {}, rgData = null;
+const RG_API = '/hd/api/v1/registers/';
+function rgEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function rgD(s){ if(!s) return '-'; const p = String(s).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + (parseInt(p[0], 10) + 543) : rgEsc(s); }
+function rgBox(n, label, color){ return '<div class="rg-box"><div class="rg-big"' + (color ? ' style="color:' + color + '"' : '') + '>' + n + '</div><div class="rg-sub">' + label + '</div></div>'; }
+function rgPill(state){ return state === 'overdue' ? '<span class="rg-pill rg-red">เลยกำหนด</span>' : state === 'soon' ? '<span class="rg-pill rg-warn">ใกล้ครบกำหนด</span>' : ''; }
+function rgOpts(map, blank){ return (blank ? '<option value="">' + blank + '</option>' : '') + Object.keys(map).map(k => '<option value="' + k + '">' + rgEsc(map[k]) + '</option>').join(''); }
+function rgF(id, label, html){ return '<div><label for="' + id + '">' + label + '</label>' + html + '</div>'; }
+function rgIn(id, type, extra){ return '<input class="form-control" id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '>'; }
+function rgVal(id){ const el = document.getElementById(id); return el ? el.value.trim() : ''; }
+function rgCanHide(){ try{ const p = (getHdToken() || '').split('.'); const r = (JSON.parse(atob(p[1].replace(/-/g,'+').replace(/_/g,'/'))).role || '').toLowerCase(); return r === 'physician' || r === 'admin'; }catch(e){ return false; } }
+function rgHideBtn(kind, id){ return rgCanHide() ? ' <a href="#" onclick="rgHide(\'' + kind + '\',' + id + ');return false" class="rg-sub">ซ่อน</a>' : ''; }
+function rgTab(k){ rgKind = k; ['vaccines','infections','transplant'].forEach(x => document.getElementById('rgTab_' + x).classList.toggle('on', x === k)); rgLoad(); }
+async function rgPost(path, payload, msgId){
+  const m = document.getElementById(msgId); if(m){ m.textContent = 'กำลังบันทึก…'; m.style.color = ''; }
+  try{
+    const r = await hdFetch(RG_API + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    const d = await r.json();
+    if(!r.ok){ if(m){ m.textContent = '⚠️ ' + (d.error || 'บันทึกไม่สำเร็จ'); m.style.color = 'var(--danger,#c0392b)'; } return false; }
+    await rgLoad(); return true;
+  }catch(e){ if(m){ m.textContent = '⚠️ บันทึกไม่สำเร็จ — ลองใหม่'; m.style.color = 'var(--danger,#c0392b)'; } return false; }
+}
+async function rgHide(kind, id){
+  if(!confirm('ซ่อนรายการนี้? (ข้อมูลไม่ถูกลบ แต่จะไม่แสดงและไม่ถูกนับ)')) return;
+  await rgPost(kind + '/' + id + '/hide', {}, 'rgMsg');
+}
+async function rgLoad(){
+  const body = document.getElementById('rgBody');
+  try{
+    const s = await hdFetch(RG_API + 'status'); rgOn = s.ok ? await s.json() : {};
+    if(!rgOn[rgKind]){ body.innerHTML = '<div class="rg-card">ทะเบียนนี้ยังปิดอยู่ — แพทย์/แอดมินเปิดได้ที่ ⚙️ ตั้งค่า</div>'; return; }
+    const r = await hdFetch(RG_API + rgKind + (rgKind === 'infections' ? '?months=12' : ''));
+    const d = await r.json();
+    if(!r.ok){ body.innerHTML = '<div class="rg-card">⚠️ ' + rgEsc(d.error || 'โหลดไม่สำเร็จ') + '</div>'; return; }
+    rgData = d;
+    body.innerHTML = ({vaccines: rgVaccines, infections: rgInfections, transplant: rgTransplant})[rgKind](d);
+  }catch(e){ body.innerHTML = '<div class="rg-card">⚠️ โหลดไม่สำเร็จ — ลองกด 🔄 อีกครั้ง</div>'; }
+}
+/* ── 💉 วัคซีน ── */
+function rgVaccines(d){
+  const s = d.summary, V = d.vaccines;
+  let h = '<div class="rg-card"><div class="rg-boxes">' + rgBox(s.patients, 'ผู้ป่วย') + rgBox(s.overdue, 'เลยกำหนด', s.overdue ? 'var(--danger,#c0392b)' : '') +
+    rgBox(s.soon, 'ครบกำหนดใน 30 วัน', s.soon ? '#e67e22' : '') + rgBox(s.no_flu, 'ไม่มีประวัติไข้หวัดใหญ่') + rgBox(s.no_hbv, 'ไม่มีประวัติตับอักเสบบี') + '</div></div>';
+  h += '<div class="rg-card"><div class="rg-h">➕ บันทึกวัคซีน</div><div class="rg-form">' +
+    rgF('vHn', 'HN', rgIn('vHn', 'text', 'style="width:110px"')) + rgF('vVac', 'วัคซีน', '<select class="form-control" id="vVac">' + rgOpts(V) + '</select>') +
+    rgF('vDose', 'เข็มที่', rgIn('vDose', 'number', 'min="1" max="10" style="width:80px"')) + rgF('vGiven', 'วันที่ฉีด', rgIn('vGiven', 'date')) +
+    rgF('vDue', 'ครบกำหนดครั้งถัดไป', rgIn('vDue', 'date')) + rgF('vPlace', 'สถานที่ฉีด', rgIn('vPlace')) + rgF('vNotes', 'หมายเหตุ', rgIn('vNotes')) +
+    '<button class="btn btn-primary" onclick="rgAddVaccine()">บันทึก</button></div><div class="rg-msg" id="rgMsg"></div></div>';
+  h += '<div class="rg-card"><div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><div class="rg-h">รายชื่อ</div>' +
+    '<select id="vFilter" class="form-control" style="width:auto" onchange="rgVacRows()"><option value="due">เลยกำหนด / ใกล้ครบ</option><option value="all">ทุกคน</option><option value="none">ยังไม่มีประวัติ</option></select></div>' +
+    '<div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>ผู้ป่วย</th>' + Object.keys(V).filter(k => k !== 'other').map(k => '<th>' + rgEsc(V[k]) + '</th>').join('') + '<th>รายการ</th></tr></thead><tbody id="vRows"></tbody></table></div></div>';
+  setTimeout(rgVacRows, 0);
+  return h;
+}
+function rgVacRows(){
+  const d = rgData, V = d.vaccines, f = rgVal('vFilter') || 'due', cols = Object.keys(V).filter(k => k !== 'other');
+  const rows = d.rows.filter(r => f === 'all' || (f === 'due' && (r.worst === 'overdue' || r.worst === 'soon')) || (f === 'none' && r.worst === 'none'));
+  document.getElementById('vRows').innerHTML = rows.map(r => '<tr><td><b>' + rgEsc(r.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(r.hn) + '</div></td>' +
+    cols.map(k => { const s = r.status[k]; return '<td>' + (s ? rgD(s.last) + ' <span class="rg-sub">(' + s.doses + ' เข็ม)</span>' + (s.due ? '<div class="rg-sub">ครบ ' + rgD(s.due) + ' ' + rgPill(s.state) + '</div>' : '') : '-') + '</td>'; }).join('') +
+    '<td>' + (r.records.length ? '<details><summary class="rg-sub">' + r.records.length + ' รายการ</summary>' + r.records.map(x => '<div class="rg-sub">' + rgD(x.given_date) + ' ' + rgEsc(V[x.vaccine] || x.vaccine) + (x.dose_no ? ' เข็ม ' + x.dose_no : '') + (x.place ? ' · ' + rgEsc(x.place) : '') + (x.notes ? ' · ' + rgEsc(x.notes) : '') + rgHideBtn('vaccines', x.id) + '</div>').join('') + '</details>' : '-') + '</td></tr>').join('') ||
+    '<tr><td colspan="' + (cols.length + 2) + '" class="rg-sub">ไม่มีรายการตามตัวกรอง</td></tr>';
+}
+function rgAddVaccine(){ rgPost('vaccines', {hn: rgVal('vHn'), vaccine: rgVal('vVac'), dose_no: rgVal('vDose'), given_date: rgVal('vGiven'), next_due: rgVal('vDue'), place: rgVal('vPlace'), notes: rgVal('vNotes')}, 'rgMsg'); }
+/* ── 🦠 ติดเชื้อเส้นฟอก ── */
+function rgInfections(d){
+  const s = d.summary, L = d.labels, rate = v => v == null ? 'คำนวณไม่ได้' : v.toFixed(2);
+  let h = '<div class="rg-card"><div class="rg-sub">ช่วง ' + rgD(d.period.start) + ' – ' + rgD(d.period.end) + ' (' + d.period.months + ' เดือน)</div><div class="rg-boxes" style="margin-top:6px">' +
+    rgBox(rate(s.bsi_rate_per_1000), 'ติดเชื้อในกระแสเลือดจากสาย ต่อ 1,000 วันใส่สาย') + rgBox(s.catheter_bsi, 'ครั้ง (กระแสเลือด · สาย)') + rgBox(s.catheter_days, 'วันใส่สายรวม') +
+    rgBox(s.open_catheters, 'สายที่ยังใส่อยู่') + rgBox(s.events, 'ติดเชื้อเส้นฟอกทุกชนิด') + '</div><div class="rg-sub" style="margin-top:6px">' + rgEsc(d.note) + '</div></div>';
+  h += '<div class="rg-card"><div class="rg-h">➕ บันทึกการติดเชื้อ</div><div class="rg-form">' +
+    rgF('iHn', 'HN', rgIn('iHn', 'text', 'style="width:110px"')) + rgF('iDate', 'วันที่พบ', rgIn('iDate', 'date')) +
+    rgF('iAcc', 'เส้นฟอก', '<select class="form-control" id="iAcc">' + rgOpts(L.access) + '</select>') + rgF('iType', 'ชนิดการติดเชื้อ', '<select class="form-control" id="iType">' + rgOpts(L.infection) + '</select>') +
+    rgF('iCul', 'เพาะเชื้อ', '<select class="form-control" id="iCul"><option value="">ไม่ระบุ</option><option value="1">ส่งแล้ว</option><option value="0">ไม่ได้ส่ง</option></select>') +
+    rgF('iOrg', 'เชื้อที่พบ', rgIn('iOrg')) + rgF('iTx', 'การรักษา', rgIn('iTx')) + rgF('iOut', 'ผลลัพธ์', '<select class="form-control" id="iOut">' + rgOpts(L.outcome) + '</select>') + rgF('iNotes', 'หมายเหตุ', rgIn('iNotes')) +
+    '<button class="btn btn-primary" onclick="rgAddInfection()">บันทึก</button></div><div class="rg-msg" id="rgMsg"></div></div>';
+  h += '<div class="rg-card"><div class="rg-h">➕ บันทึกการใส่สาย</div><div class="rg-form">' +
+    rgF('cHn', 'HN', rgIn('cHn', 'text', 'style="width:110px"')) + rgF('cType', 'ชนิดสาย', '<select class="form-control" id="cType">' + rgOpts(L.cath) + '</select>') +
+    rgF('cSite', 'ตำแหน่ง', rgIn('cSite')) + rgF('cIns', 'วันที่ใส่', rgIn('cIns', 'date')) + rgF('cRem', 'วันที่ถอด (ถ้าถอดแล้ว)', rgIn('cRem', 'date')) + rgF('cNotes', 'หมายเหตุ', rgIn('cNotes')) +
+    '<button class="btn btn-primary" onclick="rgAddCatheter()">บันทึก</button></div><div class="rg-msg" id="rgMsg2"></div></div>';
+  h += '<div class="rg-card"><div class="rg-h">เหตุการณ์ติดเชื้อ (' + d.events.length + ')</div><div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>วันที่</th><th>ผู้ป่วย</th><th>เส้นฟอก</th><th>ชนิด</th><th>เชื้อ</th><th>การรักษา</th><th>ผลลัพธ์</th></tr></thead><tbody>' +
+    (d.events.map(e => '<tr><td>' + rgD(e.event_date) + '</td><td><b>' + rgEsc(e.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(e.hn) + '</div></td><td>' + rgEsc(L.access[e.access_type] || e.access_type) + '</td><td>' + rgEsc(L.infection[e.infection_type] || e.infection_type) +
+      '</td><td>' + rgEsc(e.organism || (e.culture_done === false ? 'ไม่ได้เพาะเชื้อ' : '-')) + '</td><td>' + rgEsc(e.treatment || '-') + '</td><td>' + rgEsc(L.outcome[e.outcome] || '-') + (e.notes ? '<div class="rg-sub">' + rgEsc(e.notes) + '</div>' : '') + rgHideBtn('infections', e.id) + '</td></tr>').join('') ||
+      '<tr><td colspan="7" class="rg-sub">ไม่มีเหตุการณ์ในช่วงนี้</td></tr>') + '</tbody></table></div></div>';
+  h += '<div class="rg-card"><div class="rg-h">ทะเบียนสาย (' + d.catheters.length + ')</div><div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>ผู้ป่วย</th><th>ชนิด</th><th>ตำแหน่ง</th><th>ใส่</th><th>ถอด</th><th>จำนวนวัน</th></tr></thead><tbody>' +
+    (d.catheters.map(c => '<tr><td><b>' + rgEsc(c.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(c.hn) + '</div></td><td>' + rgEsc(L.cath[c.cath_type] || c.cath_type) + '</td><td>' + rgEsc(c.site || '-') + '</td><td>' + rgD(c.inserted_date) +
+      '</td><td>' + (c.removed_date ? rgD(c.removed_date) + (c.removal_reason ? '<div class="rg-sub">' + rgEsc(c.removal_reason) + '</div>' : '') : '<span class="rg-pill rg-warn">ยังใส่อยู่</span> <a href="#" class="rg-sub" onclick="rgRemoveCatheter(' + c.id + ');return false">บันทึกถอดสาย</a>') +
+      '</td><td>' + c.days + rgHideBtn('catheters', c.id) + '</td></tr>').join('') || '<tr><td colspan="6" class="rg-sub">ยังไม่มีการบันทึกสาย</td></tr>') + '</tbody></table></div></div>';
+  return h;
+}
+function rgAddInfection(){ rgPost('infections', {hn: rgVal('iHn'), event_date: rgVal('iDate'), access_type: rgVal('iAcc'), infection_type: rgVal('iType'), culture_done: rgVal('iCul'), organism: rgVal('iOrg'), treatment: rgVal('iTx'), outcome: rgVal('iOut'), notes: rgVal('iNotes')}, 'rgMsg'); }
+function rgAddCatheter(){ rgPost('catheters', {hn: rgVal('cHn'), cath_type: rgVal('cType'), site: rgVal('cSite'), inserted_date: rgVal('cIns'), removed_date: rgVal('cRem'), notes: rgVal('cNotes')}, 'rgMsg2'); }
+function rgRemoveCatheter(id){
+  const day = prompt('วันที่ถอดสาย (ปี ค.ศ.-เดือน-วัน เช่น 2026-12-05)'); if(!day) return;
+  const why = prompt('เหตุผลที่ถอด (เว้นว่างได้)') || '';
+  rgPost('catheters/' + id + '/remove', {removed_date: day.trim(), removal_reason: why}, 'rgMsg2');
+}
+/* ── 🫘 รอปลูกถ่ายไต ── */
+function rgTransplant(d){
+  const s = d.summary, L = d.labels, c = s.counts, du = s.due;
+  let h = '<div class="rg-card"><div class="rg-boxes">' + rgBox(s.patients, 'ผู้ป่วย') + rgBox(c.listed_active || 0, 'ขึ้นทะเบียน (active)', 'var(--success,#27ae60)') + rgBox(c.evaluating || 0, 'กำลังประเมิน') +
+    rgBox(c.unset + (c.not_evaluated || 0), 'ยังไม่ได้ประเมิน/ไม่ระบุ') + rgBox(du.serum_overdue + du.review_overdue, 'เลยกำหนด', (du.serum_overdue + du.review_overdue) ? 'var(--danger,#c0392b)' : '') +
+    rgBox(du.serum_soon + du.review_soon, 'ครบกำหนดใน 30 วัน', (du.serum_soon + du.review_soon) ? '#e67e22' : '') + '</div></div>';
+  h += '<div class="rg-card"><div class="rg-h">✏️ บันทึก/เปลี่ยนสถานะ</div><div class="rg-form">' +
+    rgF('tHn', 'HN', rgIn('tHn', 'text', 'style="width:110px"')) + rgF('tSt', 'สถานะ', '<select class="form-control" id="tSt">' + rgOpts(L) + '</select>') + rgF('tCen', 'ศูนย์ปลูกถ่าย', rgIn('tCen')) +
+    rgF('tList', 'วันที่ขึ้นทะเบียน', rgIn('tList', 'date')) + rgF('tSer', 'ส่งเลือดล่าสุด', rgIn('tSer', 'date')) + rgF('tSerDue', 'ครบกำหนดส่งเลือด', rgIn('tSerDue', 'date')) +
+    rgF('tRev', 'ครบกำหนดประเมินซ้ำ', rgIn('tRev', 'date')) + rgF('tNotes', 'หมายเหตุ', rgIn('tNotes')) +
+    '<button class="btn btn-primary" onclick="rgAddTransplant()">บันทึก</button></div><div class="rg-msg" id="rgMsg"></div><div class="rg-sub">บันทึกใหม่ = สถานะปัจจุบัน · ของเดิมเก็บเป็นประวัติ</div></div>';
+  h += '<div class="rg-card"><div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><div class="rg-h">รายชื่อ</div>' +
+    '<select id="tFilter" class="form-control" style="width:auto" onchange="rgTxRows()"><option value="set">มีสถานะแล้ว</option><option value="due">เลยกำหนด / ใกล้ครบ</option><option value="unset">ยังไม่ระบุ</option><option value="all">ทุกคน</option></select></div>' +
+    '<div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>ผู้ป่วย</th><th>สถานะ</th><th>ศูนย์</th><th>ขึ้นทะเบียน</th><th>ส่งเลือด</th><th>ประเมินซ้ำ</th><th>หมายเหตุ</th></tr></thead><tbody id="tRows"></tbody></table></div></div>';
+  setTimeout(rgTxRows, 0);
+  return h;
+}
+function rgTxRows(){
+  const d = rgData, L = d.labels, f = rgVal('tFilter') || 'set', isDue = r => ['overdue', 'soon'].includes(r.serum_state) || ['overdue', 'soon'].includes(r.review_state);
+  const rows = d.rows.filter(r => f === 'all' || (f === 'set' && r.status) || (f === 'unset' && !r.status) || (f === 'due' && r.status && isDue(r)));
+  document.getElementById('tRows').innerHTML = rows.map(r => '<tr><td><b>' + rgEsc(r.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(r.hn) + '</div></td>' + (r.status ?
+    '<td>' + rgEsc(L[r.status] || r.status) + '<div class="rg-sub">' + rgD(r.recorded_at) + '</div></td><td>' + rgEsc(r.center || '-') + '</td><td>' + rgD(r.listed_date) + '</td><td>' + rgD(r.last_serum_date) +
+    (r.next_serum_due ? '<div class="rg-sub">ครบ ' + rgD(r.next_serum_due) + ' ' + rgPill(r.serum_state) + '</div>' : '') + '</td><td>' + (r.next_review_due ? rgD(r.next_review_due) + ' ' + rgPill(r.review_state) : '-') +
+    '</td><td>' + rgEsc(r.notes || '-') + rgHideBtn('transplant', r.id) + '</td>' : '<td colspan="6" class="rg-sub">ยังไม่ระบุ</td>') + '</tr>').join('') ||
+    '<tr><td colspan="7" class="rg-sub">ไม่มีรายการตามตัวกรอง</td></tr>';
+}
+function rgAddTransplant(){ rgPost('transplant', {hn: rgVal('tHn'), status: rgVal('tSt'), center: rgVal('tCen'), listed_date: rgVal('tList'), last_serum_date: rgVal('tSer'), next_serum_due: rgVal('tSerDue'), next_review_due: rgVal('tRev'), notes: rgVal('tNotes')}, 'rgMsg'); }
+rgTab('vaccines');
+</script>
+{% endblock %}
