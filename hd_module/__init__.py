@@ -295,6 +295,12 @@ def _run_hd_migrations():
                 fixes.extend(_cr_sql)
             except Exception as _cre:  # noqa: BLE001
                 logger.warning("care registers boot tables: %s", type(_cre).__name__)
+            # ── 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🪪 เลขบัตร + สิทธิ์การรักษา — ตารางแยก 1 ตาราง (ว่างจนกว่าจะเปิดสวิตช์)
+            try:
+                from .patient_identity import SQL as _pi_sql
+                fixes.extend(_pi_sql)
+            except Exception as _pie:  # noqa: BLE001
+                logger.warning("patient identity boot table: %s", type(_pie).__name__)
             # ── Family Link: ญาติรับสรุปหลังฟอกทาง LINE (ผูกด้วยรหัสจากเจ้าหน้าที่) ──
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_family_codes (

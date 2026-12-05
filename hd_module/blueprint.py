@@ -3986,6 +3986,91 @@ def checkin_board_api():
                     "note": "น้ำหนักบ้านเป็นค่าอ้างอิงเท่านั้น ไม่ใช้คำนวณ UF"})
 
 
+# ── 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (5 ธ.ค. 2569 · แพทย์อนุมัติ) — ตารางแยก hd_patient_identity ──
+#    ⚙️ patient_identity_fields ค่าเริ่มต้นปิด · เลขบัตร: รายการรวม = ปิดหลัก · เลขเต็มเฉพาะแพทย์/แอดมิน + audit · ไม่เข้า log/LINE
+def _pid_run(fn, write=False):
+    from . import patient_identity as pi
+    if not pi.enabled(get_setting_value):
+        return jsonify({"on": False, "error": "ปิดใช้งาน — เปิดได้ที่ ⚙️ ตั้งค่า"}), 404
+    try:
+        conn = _hd_conn()
+        try:
+            with conn.cursor() as cur:
+                out = fn(cur, pi)
+            if write:
+                conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("patient identity: %s", type(e).__name__)
+        return jsonify({"error": "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง"}), 500
+    if isinstance(out, tuple):
+        return jsonify(out[0]), out[1]
+    return jsonify(out)
+
+
+@hd_bp.route("/patients/identity", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def patients_identity_map():
+    """สิทธิ์การรักษา + เลขบัตรแบบปิดหลัก ของทุกคน (ไม่มีเลขเต็ม)"""
+    from . import patient_identity as _pi
+    if not _pi.enabled(get_setting_value):
+        return jsonify({"on": False})          # ปิด = หน้าทะเบียนทำงานเหมือนเดิม (ไม่ใช่ข้อผิดพลาด)
+    return _pid_run(lambda cur, pi: {"on": True, "rows": pi.masked_map(cur), "schemes": pi.SCHEMES, "id_types": pi.ID_TYPES})
+
+
+@hd_bp.route("/patients/hn/<hn>/identity", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def patients_identity_save(hn):
+    body = request.get_json(silent=True) or {}
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+    done = {}
+
+    def run(cur, pi):
+        data, err = pi.clean(body)
+        if err:
+            return {"error": err}, 400
+        pt = pi.patient_by_hn(cur, hn)
+        if not pt:
+            return {"error": "ไม่พบผู้ป่วยในทะเบียน HD"}, 404
+        pi.upsert(cur, pt, data, who)
+        done.update(pid=pt[0], fields=sorted(data.keys()))
+        return {"ok": True}
+    resp = _pid_run(run, write=True)
+    try:
+        if done:
+            log_action(user_id=g.get("hd_user_id"), action="patient.identity_save", resource_type="patient", resource_id=done["pid"],
+                       new_values={"fields": done["fields"]}, ip_address=request.remote_addr or "")   # ชื่อช่องเท่านั้น ไม่มีค่า
+    except Exception:
+        pass
+    return resp
+
+
+@hd_bp.route("/patients/hn/<hn>/identity/full", methods=["GET"])
+@require_role("physician", "admin")
+def patients_identity_full(hn):
+    """เลขบัตรเต็มของผู้ป่วย 1 คน — แพทย์/แอดมิน เท่านั้น · บันทึก audit ทุกครั้ง (ไม่มีเลขใน audit)"""
+    seen = {}
+
+    def run(cur, pi):
+        pt = pi.patient_by_hn(cur, hn)
+        if not pt:
+            return {"error": "ไม่พบผู้ป่วยในทะเบียน HD"}, 404
+        nid, typ = pi.full_id(cur, pt[0])
+        seen["pid"] = pt[0]
+        return {"national_id": nid or "", "id_type": typ or ""}
+    resp = _pid_run(run)
+    try:
+        if seen:
+            log_action(user_id=g.get("hd_user_id"), action="patient.identity_view_full", resource_type="patient",
+                       resource_id=seen["pid"], ip_address=request.remote_addr or "")
+    except Exception:
+        pass
+    if not isinstance(resp, tuple):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 # ── 🗂 ทะเบียนดูแลผู้ป่วย: วัคซีน · ติดเชื้อเส้นฟอก · รอปลูกถ่ายไต (5 ธ.ค. 2569 · แพทย์อนุมัติ) ──
 #    สวิตช์ 3 ตัว ค่าเริ่มต้นปิด (ปิด = ทุก route ตอบ 404 "ปิดใช้งาน") · ไม่ส่ง LINE · ไม่ลบ (ซ่อนเท่านั้น)
 def _reg_call(kind, fn, write=False):
@@ -14040,6 +14125,7 @@ def update_settings():
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
         "deploy_notify_mode", "night_report_mode", "handover_resend_confirm",   # 4 ธ.ค. 2569: ลดข้อความระบบถึงแพทย์ (ข้อ 5, 7, 9 · ค่าเริ่ม = แบบเดิม)
+        "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)

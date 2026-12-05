@@ -394,6 +394,16 @@
   </div>
 </div>
 
+<!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา ในหน้าทะเบียนคนไข้ -->
+<div class="card setting-card">
+  <div class="card-header"><span>🪪 เลขบัตรประชาชน + สิทธิ์การรักษา</span><button class="btn btn-primary save-btn" onclick="saveSetting('patient_identity_fields')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_patient_identity_fields"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — หน้าทะเบียนคนไข้มีปุ่ม 🪪 + ป้ายสิทธิ์ + ตัวกรองสิทธิ์</option></select>
+    <div class="setting-desc">สิทธิ์: สปสช./ประกันสังคม/ข้าราชการ/อปท./จ่ายสด ฯลฯ · เลขบัตรแสดงเฉพาะ 4 หลักท้าย — เลขเต็มดูได้เฉพาะแพทย์/แอดมิน (บันทึกการดูทุกครั้ง) · ไม่ออก LINE / Passport / PDF / รายงาน</div>
+    <div class="setting-status" id="status_patient_identity_fields"></div>
+  </div>
+</div>
+
 <!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด — หน้า /hd/registers -->
 <div class="card setting-card">
   <div class="card-header"><span>💉 ทะเบียนวัคซีน</span><button class="btn btn-primary save-btn" onclick="saveSetting('vaccine_register')">💾 บันทึก</button></div>

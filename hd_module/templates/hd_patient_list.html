@@ -82,6 +82,7 @@
   <select id="filterShift" onchange="filterP()">
     <option value="">ทุกรอบ</option><option value="morning">🌅 เช้า</option><option value="afternoon">☀️ บ่าย</option><option value="evening">🌙 ค่ำ</option>
   </select>
+  <select id="filterScheme" onchange="filterP()" style="display:none"><option value="">ทุกสิทธิ์</option></select>
   <button class="btn-add" onclick="openAdd()">➕ เพิ่มคนไข้</button>
   <button class="btn-inactive" onclick="showInactive()">📦 ที่ระงับ</button>
 </div>
@@ -139,6 +140,27 @@
       <button class="mbtn mbtn-danger" onclick="deactivateFromEdit()" style="margin-right:auto">🗑️ ระงับ</button>
       <button class="mbtn mbtn-cancel" onclick="closeM('editModal')">ยกเลิก</button>
       <button class="mbtn mbtn-primary" onclick="submitEdit()">💾 บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<!-- 🪪 5 ธ.ค. 2569: เลขบัตร + สิทธิ์การรักษา (แสดงเมื่อเปิดสวิตช์ patient_identity_fields) -->
+<div class="modal-bg" id="idnModal">
+  <div class="modal">
+    <h3>🪪 สิทธิ์การรักษา / เลขบัตร <span id="idnTitle" style="font-size:.8rem;font-weight:400"></span></h3>
+    <input type="hidden" id="idnHn">
+    <label>สิทธิ์การรักษา</label>
+    <select id="idnScheme"></select>
+    <label>หมายเหตุสิทธิ์ (เช่น รพ.ต้นสังกัด)</label><input id="idnNote" maxlength="200">
+    <label>ชนิดเอกสาร</label>
+    <select id="idnType"><option value="thai">บัตรประชาชน 13 หลัก</option><option value="other">เอกสารอื่น (หนังสือเดินทาง/บัตรต่างด้าว)</option></select>
+    <label>เลขบัตร <span id="idnCur" style="font-weight:400"></span></label>
+    <input id="idnNumber" inputmode="numeric" autocomplete="off" placeholder="เว้นว่าง = ไม่เปลี่ยนเลขเดิม">
+    <div style="font-size:.72rem;color:var(--fg-muted);margin-top:4px">เลขบัตรแสดงเฉพาะ 4 หลักท้าย · <a href="#" id="idnShowFull" onclick="idnFull();return false" style="display:none">ดูเลขเต็ม (แพทย์/แอดมิน)</a></div>
+    <div id="idnMsg" style="font-size:.8rem;margin-top:6px"></div>
+    <div class="mbtn-row">
+      <button class="mbtn mbtn-cancel" onclick="closeM('idnModal')">ยกเลิก</button>
+      <button class="mbtn mbtn-primary" onclick="idnSave()">💾 บันทึก</button>
     </div>
   </div>
 </div>
@@ -230,6 +252,7 @@ function loadP(){
     buildFilters();
     renderStats();
     renderP(allP);
+    idnLoad();
   }).catch(()=>{document.getElementById('patientGrid').innerHTML='<div style="text-align:center;color:var(--danger);grid-column:1/-1">โหลดไม่ได้</div>';});
 }
 
@@ -274,8 +297,10 @@ function renderP(list){
       if(sero.antihcv==='positive')tags+=`<span class="tag tag-sero">🩸 Anti-HCV+</span>`;
     }
 
+    tags+=idnTags(hn);
     let btns=`<a class="abtn abtn-lab" href="/hd/labs/${hn}" onclick="event.stopPropagation()">🔬 Lab</a>`;
     btns+=`<a class="abtn abtn-360" href="/hd/patient/${hn}/360" onclick="event.stopPropagation()">🧭 360</a>`;
+    if(_idn.on&&idnCanEdit)btns+=`<button class="abtn abtn-edit" title="สิทธิ์การรักษา / เลขบัตร" onclick="event.stopPropagation();idnOpen('${hn}')">🪪</button>`;
     if(canEdit){
       btns+=`<button class="abtn abtn-edit" onclick="event.stopPropagation();openEdit('${hn}')">✏️</button>`;
       btns+=`<button class="abtn abtn-del" onclick="event.stopPropagation();deactivate('${hn}','${esc(nm)}')">🗑️</button>`;
@@ -294,6 +319,65 @@ function renderP(list){
   }).join('');
 }
 
+/* ── 🪪 5 ธ.ค. 2569: สิทธิ์การรักษา + เลขบัตร — สวิตช์ปิด: _idn.on=false → ไม่มีป้าย/ปุ่ม/ตัวกรอง (หน้าเหมือนเดิม) ── */
+let _idn={on:false,rows:{},schemes:{}};
+const idnCanEdit = ROLE==='admin'||ROLE==='physician'||ROLE==='nurse';
+function idnH(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function idnTags(hn){
+  if(!_idn.on)return '';
+  const r=_idn.rows[hn]||{};
+  let t=r.scheme?`<span class="tag tag-sched" title="${idnH(r.scheme_note||'')}">💳 ${idnH(r.scheme_label||r.scheme)}</span>`:`<span class="tag" style="opacity:.6">💳 ยังไม่ระบุสิทธิ์</span>`;
+  if(r.has_id)t+=`<span class="tag" style="opacity:.8">🪪 ${idnH(r.id_masked)}</span>`;
+  return t;
+}
+function idnLoad(){
+  hdFetch('/hd/api/v1/patients/identity').then(r=>r.ok?r.json():{on:false}).then(d=>{
+    if(!d||!d.on)return;
+    _idn={on:true,rows:d.rows||{},schemes:d.schemes||{}};
+    const sel=document.getElementById('filterScheme'),keep=sel.value;
+    sel.innerHTML='<option value="">ทุกสิทธิ์</option>'+Object.keys(_idn.schemes).map(k=>`<option value="${idnH(k)}">${idnH(_idn.schemes[k])}</option>`).join('')+'<option value="unset">ยังไม่ระบุสิทธิ์</option>';
+    sel.value=keep;sel.style.display='';
+    document.getElementById('idnScheme').innerHTML='<option value="">ยังไม่ระบุ</option>'+Object.keys(_idn.schemes).map(k=>`<option value="${idnH(k)}">${idnH(_idn.schemes[k])}</option>`).join('');
+    filterP();
+  }).catch(()=>{});
+}
+function idnOpen(hn){
+  const p=allP.find(x=>x.hn===hn)||{},r=_idn.rows[hn]||{};
+  document.getElementById('idnHn').value=hn;
+  document.getElementById('idnTitle').textContent=(p.patient_name||'')+' (HN '+hn+')';
+  document.getElementById('idnScheme').value=r.scheme||'';
+  document.getElementById('idnNote').value=r.scheme_note||'';
+  document.getElementById('idnType').value=r.id_type||'thai';
+  document.getElementById('idnNumber').value='';
+  document.getElementById('idnCur').textContent=r.has_id?'(ปัจจุบัน '+r.id_masked+')':'(ยังไม่มี)';
+  document.getElementById('idnShowFull').style.display=(r.has_id&&canEdit)?'':'none';
+  document.getElementById('idnMsg').textContent='';
+  document.getElementById('idnModal').classList.add('open');
+}
+function idnMsg(t,bad){const m=document.getElementById('idnMsg');m.textContent=t;m.style.color=bad?'var(--danger)':'';}
+function idnFull(){
+  const hn=document.getElementById('idnHn').value;
+  hdFetch('/hd/api/v1/patients/hn/'+encodeURIComponent(hn)+'/identity/full').then(r=>r.json()).then(d=>{
+    if(d.error){idnMsg('⚠️ '+d.error,true);return;}
+    document.getElementById('idnCur').textContent='(ปัจจุบัน '+(d.national_id||'-')+')';
+  }).catch(()=>idnMsg('⚠️ ดูเลขเต็มไม่สำเร็จ',true));
+}
+function idnPost(body){
+  const hn=document.getElementById('idnHn').value;
+  idnMsg('กำลังบันทึก…');
+  hdFetch('/hd/api/v1/patients/hn/'+encodeURIComponent(hn)+'/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json()).then(d=>{
+      if(d.error){idnMsg('⚠️ '+d.error,true);return;}
+      closeM('idnModal');idnLoad();
+    }).catch(()=>idnMsg('⚠️ บันทึกไม่สำเร็จ — ลองใหม่',true));
+}
+function idnSave(){
+  const body={scheme:document.getElementById('idnScheme').value,scheme_note:document.getElementById('idnNote').value.trim()};
+  const num=document.getElementById('idnNumber').value.trim();
+  if(num){body.national_id=num;body.id_type=document.getElementById('idnType').value;}
+  idnPost(body);
+}
+
 let _fTag='';
 function filterByTag(tag){_fTag=(_fTag===tag)?'':tag;filterP();}
 function filterP(){
@@ -304,6 +388,8 @@ function filterP(){
   if(q)f=f.filter(p=>(p.hn||'').toLowerCase().includes(q)||(p.patient_name||'').toLowerCase().includes(q));
   if(sched)f=f.filter(p=>(p.schedule_days||'').includes(sched));
   if(shift)f=f.filter(p=>p.default_shift===shift);
+  const scheme=_idn.on?document.getElementById('filterScheme').value:'';
+  if(scheme)f=f.filter(p=>((_idn.rows[p.hn]||{}).scheme||'unset')===scheme);
   if(_fTag==='nolab')f=f.filter(p=>!p.lab_date);
   if(_fTag==='oldlab')f=f.filter(p=>p.lab_age_days&&p.lab_age_days>30);
   if(_fTag==='hblow')f=f.filter(p=>p.hb&&p.hb<10);
