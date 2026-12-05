@@ -26,7 +26,8 @@ def wipe():
 
 wipe()
 for hn in (A, B, C):
-    cur.execute("INSERT INTO hd_patient_mapping (hn, patient_name, is_active) VALUES (%s,%s,TRUE)", (hn, "ทดสอบ " + hn))
+    cur.execute("INSERT INTO hd_patient_mapping (hn, patient_name, is_active, hospital_hn, dry_weight, default_shift) VALUES (%s,%s,TRUE,%s,%s,%s)",
+                (hn, "ทดสอบ " + hn, "000" + hn if hn == A else None, 48.5 if hn == A else None, "evening" if hn == A else None))
 ins = "INSERT INTO hd_lab_results (patient_id, lab_date, hemoglobin, hematocrit, kt_v, source) SELECT id, %s::date, %s, %s, %s, 'itest' FROM hd_patient_mapping WHERE hn = %s"
 cur.execute(ins, ("2026-10-01", None, 25, 0.8, A))
 cur.execute(ins, ("2026-11-02", 8.6, 26, None, A))
@@ -70,6 +71,10 @@ sp = {p["hn"]: p for p in json.loads(m.group(1))} if m else {}
 check("หน้าเว็บ preload: A ได้ Hb 8.6 (11-02) · Kt/V 0.8 (10-01) · Hct 24", bool(sp) and sp[A]["hb"] == 8.6 and sp[A]["hb_date"] == "2026-11-02"
       and sp[A]["ktv"] == 0.8 and sp[A]["ktv_date"] == "2026-10-01" and sp[A]["hct"] == 24.0 and sp[A]["lab_date"] == "2026-12-01", sp.get(A))
 check("หน้าเว็บ preload: B ไม่มีวันที่กำกับ", bool(sp) and sp[B]["hb"] == 11.2 and sp[B]["hb_date"] is None and sp[B]["hct"] is None, sp.get(B))
+check("API: ส่ง Hospital HN / DW จริงให้กล่องแก้ไข (A มี · B ว่าง)", rows[A]["hospital_hn"] == "000" + A and rows[A]["dry_weight"] == 48.5
+      and rows[B]["hospital_hn"] == "" and rows[B]["dry_weight"] is None, (rows[A], rows[B]))
+check("หน้าเว็บ preload: ส่ง Hospital HN / DW / รอบ จริง", bool(sp) and sp[A]["hosp_hn"] == "000" + A and sp[A]["dw"] == 48.5 and sp[A]["shift"] == "evening"
+      and sp[B]["hosp_hn"] == "" and sp[B]["dw"] is None, sp.get(A))
 wipe()
 print("\nRESULT:", "PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

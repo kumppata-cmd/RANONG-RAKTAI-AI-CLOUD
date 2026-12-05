@@ -333,7 +333,7 @@ def hd_labs_index():
             conn = psycopg2.connect(db_url, connect_timeout=5)
             conn.autocommit = True
             with conn.cursor() as cur:
-                cur.execute("SELECT id, hn, patient_name, vascular_access, schedule_days FROM hd_patient_mapping WHERE is_active = TRUE ORDER BY patient_name LIMIT 300")
+                cur.execute("SELECT id, hn, patient_name, vascular_access, schedule_days, hospital_hn, dry_weight, default_shift FROM hd_patient_mapping WHERE is_active = TRUE ORDER BY patient_name LIMIT 300")
                 prows = cur.fetchall()
                 # ดึง Lab ล่าสุดแต่ละคน — ลอง hd_labs VIEW ก่อน, fallback ไป hd_lab_results
                 lab_map = {}  # patient_id → {hb, k, ktv, lab_date}
@@ -385,6 +385,7 @@ def hd_labs_index():
                             lb[_k + "_date"] = _d.isoformat()
                     patients.append({
                         "hn": r[1], "name": r[2] or "", "va": r[3] or "", "sched": r[4] or "", "hct": hct_map.get(r[0]),
+                        "hosp_hn": r[5] or "", "dw": float(r[6]) if r[6] is not None else None, "shift": r[7] or None,
                         "hb_date": lb.get("hb_date"), "k_date": lb.get("k_date"), "ktv_date": lb.get("ktv_date"),
                         "hb": lb.get("hb"), "k": lb.get("k"), "ktv": lb.get("ktv"),
                         "lab_date": lb.get("lab_date"), "lab_age": lb.get("lab_age"),
@@ -10129,7 +10130,7 @@ def patients_with_lab_summary():
             try:
                 cur.execute("""SELECT p.hn, p.patient_name, p.vascular_access, p.schedule_days,
                                       p.is_active, p.default_shift,
-                                      lb.lab_date, lb.hb, lb.k, lb.ktv, hc.hct, hc.lab_date, p.id
+                                      lb.lab_date, lb.hb, lb.k, lb.ktv, hc.hct, hc.lab_date, p.id, p.hospital_hn, p.dry_weight
                                FROM hd_patient_mapping p
                                LEFT JOIN LATERAL (
                                    SELECT lab_date, hb, k, ktv FROM hd_labs
@@ -10149,7 +10150,7 @@ def patients_with_lab_summary():
                 try:
                     cur.execute("""SELECT hn, patient_name, vascular_access, schedule_days,
                                          is_active, NULL::VARCHAR,
-                                         NULL::DATE, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC, NULL::DATE, id
+                                         NULL::DATE, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC, NULL::NUMERIC, NULL::DATE, id, hospital_hn, dry_weight
                                   FROM hd_patient_mapping WHERE is_active = TRUE
                                   ORDER BY patient_name""")
                     rows = cur.fetchall()
@@ -10186,6 +10187,8 @@ def patients_with_lab_summary():
                 "hb_date": hb_d, "k_date": k_d, "ktv_date": ktv_d,       # มีค่าเมื่อค่านั้นมาจากวันที่เก่ากว่าแถวล่าสุด
                 "hct": float(r[10]) if r[10] is not None else None,
                 "hct_date": r[11].isoformat() if r[11] else None,
+                # 5 ธ.ค. 2569: ให้กล่อง "แก้ไขข้อมูลคนไข้" ของหน้า Lab แสดงค่าจริง (เดิมว่าง → กดบันทึกแล้วเขียนค่าว่างทับ)
+                "hospital_hn": r[13] or "", "dry_weight": float(r[14]) if r[14] is not None else None,
             })
         return jsonify({"patients": patients, "total": len(patients)})
     except Exception as e:

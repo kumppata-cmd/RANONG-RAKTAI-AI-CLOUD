@@ -80,7 +80,7 @@
     <label>รอบ</label>
     <select id="addShift"><option value="morning">เช้า</option><option value="afternoon">บ่าย</option><option value="evening">ค่ำ</option></select>
     <div class="btn-row">
-      <button class="btn-cancel" onclick="closeModal('addModal')">ยกเลิก</button>
+      <button class="btn-cancel" onclick="labsCloseModal('addModal')">ยกเลิก</button>
       <button class="btn-primary" onclick="submitAdd()">บันทึก</button>
     </div>
   </div>
@@ -99,7 +99,7 @@
     <label>รอบ</label>
     <select id="editShift"><option value="morning">เช้า</option><option value="afternoon">บ่าย</option><option value="evening">ค่ำ</option></select>
     <div class="btn-row">
-      <button class="btn-cancel" onclick="closeModal('editModal')">ยกเลิก</button>
+      <button class="btn-cancel" onclick="labsCloseModal('editModal')">ยกเลิก</button>
       <button class="btn-primary" onclick="submitEdit()">บันทึก</button>
     </div>
   </div>
@@ -124,7 +124,7 @@
     <div id="importStatus" style="font-size:.8rem;margin-top:8px;min-height:20px"></div>
     <div id="importPreview" style="font-size:.78rem;max-height:240px;overflow-y:auto;margin-top:8px;display:none"></div>
     <div class="btn-row">
-      <button class="btn-cancel" onclick="closeModal('importModal')">ปิด</button>
+      <button class="btn-cancel" onclick="labsCloseModal('importModal')">ปิด</button>
       <button class="btn-primary" id="btnImportPreview" onclick="previewImport()">ดูตัวอย่าง</button>
       <button class="btn-primary" id="btnImportCommit" onclick="commitImport()" style="display:none;background:#198754">✅ บันทึก</button>
     </div>
@@ -136,7 +136,7 @@
   <div class="modal">
     <h3>📦 คนไข้ที่ระงับ</h3>
     <div id="inactiveList" style="font-size:.85rem">กำลังโหลด...</div>
-    <div class="btn-row"><button class="btn-cancel" onclick="closeModal('inactiveModal')">ปิด</button></div>
+    <div class="btn-row"><button class="btn-cancel" onclick="labsCloseModal('inactiveModal')">ปิด</button></div>
   </div>
 </div>
 
@@ -153,7 +153,7 @@ function loadPatients(){
   if(_serverPatients.length){
     _patients = _serverPatients.map(p=>({
       hn: p.hn, patient_name: p.name, vascular_access: p.va,
-      schedule_days: p.sched, default_shift: null,
+      schedule_days: p.sched, default_shift: p.shift||null, hospital_hn: p.hosp_hn||'', dry_weight: p.dw==null?null:p.dw,
       hb: p.hb||null, k: p.k||null, ktv: p.ktv||null, hct: p.hct==null?null:p.hct,
       hb_date: p.hb_date||null, k_date: p.k_date||null, ktv_date: p.ktv_date||null,
       lab_date: p.lab_date||null, lab_age_days: p.lab_age||null
@@ -267,7 +267,8 @@ function filterPatients(){
 
 /* ── Add ── */
 function openAddModal(){ document.getElementById('addModal').classList.add('open'); document.getElementById('addHn').focus(); }
-function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+/* 5 ธ.ค. 2569: เดิมชื่อ closeModal — ถูกฟังก์ชันชื่อเดียวกันของแม่แบบหลัก (โหลดทีหลัง ลบคลาส 'show') ทับ → กล่องของหน้านี้ปิดไม่ได้ */
+function labsCloseModal(id){ document.getElementById(id).classList.remove('open'); }
 function submitAdd(){
   const hn=document.getElementById('addHn').value.trim();
   const name=document.getElementById('addName').value.trim();
@@ -280,11 +281,19 @@ function submitAdd(){
       default_shift:document.getElementById('addShift').value})
   }).then(r=>r.json()).then(d=>{
     if(d.error){alert(d.error);return;}
-    closeModal('addModal'); loadPatients();
+    labsCloseModal('addModal'); loadPatients();
   });
 }
 
 /* ── Edit ── */
+/* 5 ธ.ค. 2569: เดิมกล่องนี้เปิดมาด้วย Hospital HN ว่าง (รายการไม่มีข้อมูลนี้) แล้วกดบันทึก = เขียนค่าว่างทับของจริง
+   แก้: (1) รายการส่ง hospital_hn / dry_weight มาแล้ว (2) ส่งเฉพาะช่องที่ผู้ใช้แก้จริง — ไม่แก้อะไร = ปิดกล่องเฉย ๆ */
+let _editOrig = null;
+function _editVals(){
+  return {patient_name:document.getElementById('editName').value.trim(), hospital_hn:document.getElementById('editHospHn').value.trim(),
+          vascular_access:document.getElementById('editVA').value.trim(), schedule_days:document.getElementById('editSched').value.trim(),
+          dry_weight:document.getElementById('editDW').value.trim(), default_shift:document.getElementById('editShift').value};
+}
 function openEdit(hn,name,hospHn,va,sched,dw,shift){
   document.getElementById('editHn').value=hn;
   document.getElementById('editName').value=name;
@@ -293,21 +302,22 @@ function openEdit(hn,name,hospHn,va,sched,dw,shift){
   document.getElementById('editSched').value=sched;
   document.getElementById('editDW').value=dw;
   document.getElementById('editShift').value=shift;
+  _editOrig = _editVals();
   document.getElementById('editModal').classList.add('open');
 }
 function submitEdit(){
   const hn=document.getElementById('editHn').value;
+  const now=_editVals(), orig=_editOrig||{}, body={};
+  Object.keys(now).forEach(k=>{ if(now[k]!==orig[k]) body[k]=now[k]; });
+  if('patient_name' in body && !body.patient_name){ alert('ชื่อ-สกุลเว้นว่างไม่ได้'); return; }
+  if('dry_weight' in body){ const w=parseFloat(body.dry_weight); if(isNaN(w)){ delete body.dry_weight; } else body.dry_weight=w; }
+  if(!Object.keys(body).length){ labsCloseModal('editModal'); return; }      // ไม่ได้แก้อะไร = ไม่ส่ง ไม่เขียนทับ
   hdFetch('/hd/api/v1/patients/'+hn+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({patient_name:document.getElementById('editName').value.trim(),
-      hospital_hn:document.getElementById('editHospHn').value.trim(),
-      vascular_access:document.getElementById('editVA').value.trim(),
-      schedule_days:document.getElementById('editSched').value.trim(),
-      dry_weight:parseFloat(document.getElementById('editDW').value)||null,
-      default_shift:document.getElementById('editShift').value})
+    body:JSON.stringify(body)
   }).then(r=>r.json()).then(d=>{
     if(d.error){alert(d.error);return;}
-    closeModal('editModal'); loadPatients();
-  });
+    labsCloseModal('editModal'); loadPatients();
+  }).catch(()=>alert('บันทึกไม่สำเร็จ — ลองใหม่'));
 }
 
 /* ── Deactivate ── */
@@ -459,7 +469,7 @@ function commitImport(){
     document.getElementById('importPreview').style.display='none';
     _importData=null;
     loadPatients();
-    if(!abn) setTimeout(()=>{closeModal('importModal');},1800); /* มีค่าผิดปกติ → ค้างไว้ให้อ่าน กดปิดเอง */
+    if(!abn) setTimeout(()=>{labsCloseModal('importModal');},1800); /* มีค่าผิดปกติ → ค้างไว้ให้อ่าน กดปิดเอง */
   }).catch(e=>{document.getElementById('importStatus').innerHTML='<span style="color:var(--danger)">❌ '+e.message+'</span>';});
 }
 
