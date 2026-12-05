@@ -163,7 +163,7 @@ select.form-control { appearance: none; background-image: url("data:image/svg+xm
   font-size: .9rem; font-weight: 500; box-shadow: 0 4px 12px rgba(0,0,0,.2);
   animation: slideIn .3s ease; min-width: 280px; display: flex; align-items: center; gap: 10px;
 }
-.toast-danger { background: var(--danger); }
+.toast-danger, .toast-error { background: var(--danger); }   /* 6 ธ.ค. 2569: บางหน้าเรียก showToast(..., 'error') — เดิมไม่มีพื้นหลัง ตัวหนังสือขาวอ่านไม่ออก */
 .toast-warning { background: var(--warning); }
 .toast-success { background: var(--success); }
 .toast-info { background: var(--info); }
@@ -390,7 +390,7 @@ function showToast(msg, type='info', duration=5000){
   const c = document.getElementById('toastContainer');
   const t = document.createElement('div');
   t.className = 'toast toast-' + type;
-  t.innerHTML = (type==='danger'?'🚨 ':type==='warning'?'⚠️ ':type==='success'?'✅ ':'ℹ️ ') + msg;
+  t.innerHTML = ((type==='danger'||type==='error')?'🚨 ':type==='warning'?'⚠️ ':type==='success'?'✅ ':'ℹ️ ') + msg;
   c.appendChild(t);
   setTimeout(()=>{ t.style.opacity='0'; setTimeout(()=>t.remove(), 300); }, duration);
 }

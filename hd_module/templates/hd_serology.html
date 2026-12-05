@@ -17,6 +17,24 @@
 .sr-pos{color:#b91c1c;font-weight:800}
 .sr-neg{color:var(--fg-muted)}
 .sr-none{color:var(--fg-dim)}
+/* 6 ธ.ค. 2569 (แพทย์ขอ): ผลบวก HBsAg/HCV/HIV = แดงหนา · ผลปกติ = น้ำเงินหนา · Anti-HBs ลบ (ยังไม่มีภูมิ) = ส้มหนา */
+.sr-v{font-size:1.2rem;font-weight:900;line-height:1.1;display:block}
+.sr-v small{font-size:.66rem;font-weight:800;display:block}
+.sr-v.bad{color:#c81e1e}
+.sr-v.ok{color:#1d4ed8}
+.sr-v.warn{color:#c2410c}
+.sr-v.unk{color:var(--fg-dim);font-weight:700}
+.sr-sum{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+@media(max-width:640px){.sr-sum{grid-template-columns:repeat(2,1fr)}}
+.sr-card{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--bg-card);cursor:pointer}
+.sr-card.active{outline:3px solid var(--accent)}
+.sr-card .n{font-size:1.7rem;font-weight:900;line-height:1.1}
+.sr-card .l{font-size:.8rem;font-weight:800}
+.sr-card .d{font-size:.66rem;color:var(--fg-muted);line-height:1.35;margin-top:2px}
+.sr-card.ok .n,.sr-card.ok .l{color:#1d4ed8}
+.sr-card.bad .n,.sr-card.bad .l{color:#c81e1e}
+.sr-card.warn .n,.sr-card.warn .l{color:#c2410c}
+.sr-card.unk .n,.sr-card.unk .l{color:var(--fg-muted)}
 .sr-tag{display:inline-block;border-radius:6px;padding:1px 6px;font-size:.66rem;font-weight:700;margin:1px 2px 1px 0}
 .sr-tag.red{background:#fde8e8;color:#9b1c1c}
 .sr-tag.amber{background:#fef3c7;color:#92400e}
@@ -29,19 +47,20 @@
 #srModal label{display:block;font-size:.78rem;margin:8px 0 3px;color:var(--fg-muted)}
 #srModal select,#srModal input{width:100%;padding:8px;border:1px solid var(--border);border-radius:8px;font-size:.95rem;background:var(--bg);color:var(--fg)}
 #srModal .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-@media print { .sr-chips,.btn,nav,header{display:none!important} }
+@media print { .sr-chips,.btn,nav,header{display:none!important} .sr-card{cursor:default} }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="sr-note">
-  สถานะล่าสุดจากทุกแหล่ง (กรอกมือ/Excel + รูปถ่าย LINE ที่ไม่ถูกปฏิเสธ) · ตัวบวกแสดง<b class="sr-pos">แดงหนา</b>ตามข้อตกลง 14 พ.ย.
+  สถานะล่าสุดจากทุกแหล่ง (กรอกมือ/Excel + รูปถ่าย LINE ที่ไม่ถูกปฏิเสธ) · ผลบวก HBsAg/HCV/HIV แสดง<b style="color:#c81e1e">แดงหนา</b> · ผลปกติ<b style="color:#1d4ed8">น้ำเงินหนา</b> · Anti-HBs ลบ (ยังไม่มีภูมิ)<b style="color:#c2410c">ส้มหนา</b>
   · หน้านี้<b>จัดกลุ่มเพื่อช่วยงาน IC เท่านั้น ไม่ใช่คำสั่งการรักษา</b> · Anti-HIV เห็นเฉพาะผู้ login ไม่ส่งออก LINE
 </div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
   <button class="sr-chip" onclick="srExport()">📥 Export Excel</button>
   <button class="sr-chip" onclick="srOpenManual('')">✍️ กรอกผลเอง</button>
 </div>
+<div class="sr-sum" id="srSum"></div>
 <div class="sr-chips" id="srChips">กำลังโหลด...</div>
 <div class="sr-wrap">
 <table class="sr-table">
@@ -85,10 +104,33 @@ const G_LABEL = {
 };
 let _srData = null, _srFilter = '';
 
-function srCell(v, d){
-  if(v === 'positive') return '<td><span class="sr-pos">+</span><span class="sr-date">' + (d || '') + '</span></td>';
-  if(v === 'negative') return '<td><span class="sr-neg">−</span><span class="sr-date">' + (d || '') + '</span></td>';
-  return '<td><span class="sr-none">?</span></td>';
+const SR_INF = ['hbsag','antihcv','antihiv'];      /* 3 ตัวที่ "บวก = ผิดปกติ" · Anti-HBs บวก = มีภูมิ (ดี) */
+function srCell(v, d, field){
+  const dt = '<span class="sr-date">' + (d || '') + '</span>';
+  if(field === 'antihbs'){
+    if(v === 'positive') return '<td><span class="sr-v ok">+<small>มีภูมิ</small></span>' + dt + '</td>';
+    if(v === 'negative') return '<td><span class="sr-v warn">−<small>ยังไม่มีภูมิ</small></span>' + dt + '</td>';
+    return '<td><span class="sr-v unk">?</span></td>';
+  }
+  if(v === 'positive') return '<td><span class="sr-v bad">+<small>บวก</small></span>' + dt + '</td>';
+  if(v === 'negative') return '<td><span class="sr-v ok">−<small>ปกติ</small></span>' + dt + '</td>';
+  return '<td><span class="sr-v unk">?</span></td>';
+}
+/* สรุปรายคน — ใช้ทั้งการ์ดสรุปและตัวกรอง (แสดงผลอย่างเดียว ไม่ใช่คำสั่งการรักษา)
+   abnormal   = HBsAg / Anti-HCV / Anti-HIV บวกอย่างน้อย 1 ตัว
+   normal     = ทั้ง 3 ตัวมีผลและเป็นลบทั้งหมด
+   incomplete = ไม่มีตัวบวก แต่ยังขาดผลอย่างน้อย 1 ใน 3 ตัว
+   vaccine    = HBsAg ลบ และ Anti-HBs ลบ (ตรวจแล้ว ภูมิยังไม่ขึ้น) — นับแยก ซ้อนกับ 3 กลุ่มบนได้ */
+function srClass(p){
+  const vals = SR_INF.map(f => p[f]);
+  const main = vals.includes('positive') ? 'abnormal' : (vals.every(v => v === 'negative') ? 'normal' : 'incomplete');
+  return {main: main, vaccine: p.hbsag === 'negative' && p.antihbs === 'negative'};
+}
+function srMatch(p, f){
+  if(!f) return true;
+  if(f === 'x_vaccine') return srClass(p).vaccine;
+  if(f.indexOf('x_') === 0) return srClass(p).main === f.slice(2);
+  return (p.groups || []).includes(f);
 }
 function srTags(groups){
   return (groups || []).map(g => {
@@ -102,6 +144,15 @@ function srRender(){
   const chip = (key, label, cls) =>
     '<span class="sr-chip ' + cls + (_srFilter === key ? ' active' : '') + '" onclick="srSetFilter(\'' + key + '\')">' +
     label + ' <b>' + (c[key] != null ? c[key] : 0) + '</b></span>';
+  const pts = d.patients || [], n = k => pts.filter(p => srMatch(p, k)).length;
+  const card = (key, cls, label, desc) =>
+    '<div class="sr-card ' + cls + (_srFilter === key ? ' active' : '') + '" onclick="srSetFilter(\'' + (_srFilter === key ? '' : key) + '\')">' +
+    '<div class="n">' + n(key) + '</div><div class="l">' + label + '</div><div class="d">' + desc + '</div></div>';
+  document.getElementById('srSum').innerHTML =
+    card('x_normal', 'ok', 'ผลปกติ', 'HBsAg · HCV · HIV ลบครบ 3 ตัว') +
+    card('x_abnormal', 'bad', 'ผิดปกติ', 'บวกอย่างน้อย 1 ตัว') +
+    card('x_vaccine', 'warn', 'รอฉีดวัคซีน', 'HBsAg ลบ และ Anti-HBs ลบ') +
+    card('x_incomplete', 'unk', 'ผลยังไม่ครบ', 'ไม่มีตัวบวก แต่ขาดผลบางตัว');
   document.getElementById('srChips').innerHTML =
     '<span class="sr-chip' + (_srFilter === '' ? ' active' : '') + '" onclick="srSetFilter(\'\')">ทั้งหมด <b>' + (c.total || 0) + '</b></span>' +
     chip('hbsag_pos', '🔴 HBsAg+', 'red') +
@@ -110,11 +161,11 @@ function srRender(){
     chip('no_immunity', '💉 ภูมิ HBs ยังไม่ขึ้น', 'amber') +
     chip('annual_due', '⏰ ครบปี', 'amber') +
     chip('never_tested', '❓ ไม่เคยตรวจ', 'amber');
-  const rows = (d.patients || []).filter(p => !_srFilter || (p.groups || []).includes(_srFilter));
+  const rows = pts.filter(p => srMatch(p, _srFilter));
   document.getElementById('srBody').innerHTML = rows.length ? rows.map(p =>
     '<tr><td><b>' + p.hn + '</b></td><td>' + (p.name || '') + '</td>' +
-    srCell(p.hbsag, p.hbsag_date) + srCell(p.antihbs, p.antihbs_date) +
-    srCell(p.antihcv, p.antihcv_date) + srCell(p.antihiv, p.antihiv_date) +
+    srCell(p.hbsag, p.hbsag_date, 'hbsag') + srCell(p.antihbs, p.antihbs_date, 'antihbs') +
+    srCell(p.antihcv, p.antihcv_date, 'antihcv') + srCell(p.antihiv, p.antihiv_date, 'antihiv') +
     '<td>' + (p.last_test ? p.last_test + (p.last_test_days != null ? '<span class="sr-date">(' + p.last_test_days + ' วัน)</span>' : '') : '—') + '</td>' +
     '<td>' + srTags(p.groups) + '</td>' +
     '<td style="white-space:nowrap">' +
