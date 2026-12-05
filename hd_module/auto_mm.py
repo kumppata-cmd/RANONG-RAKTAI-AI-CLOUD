@@ -119,6 +119,23 @@ def _iso(v):
     return v.isoformat() if hasattr(v, "isoformat") else (str(v) if v is not None else None)
 
 
+def event_time_th(case):
+    """เวลาเหตุการณ์สำหรับแสดง (เวลาไทย) — 5 ธ.ค. 2569
+    เหตุการณ์ในรอบฟอก: event_at เป็นเวลาสากล (UTC) → +7 ชม. · เหตุการณ์จากแล็บ/ขาดนัด (ไม่มีรอบฟอก): เก็บเป็นวันที่ → แสดงเฉพาะวัน"""
+    raw = str((case or {}).get("event_at") or "")
+    if not raw:
+        return "-"
+    if not (case or {}).get("session_id"):
+        return raw[:10]
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return (dt + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M") + " น."
+    except ValueError:
+        return raw[:16].replace("T", " ")
+
+
 def is_enabled(get_setting=None):
     try:
         if get_setting is None:
@@ -666,7 +683,7 @@ def case_pdf(case):
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=12 * mm, bottomMargin=12 * mm, title=f"Auto-M&M #{case['id']}")
     el = [Paragraph(f"รายงานทบทวนเหตุการณ์อัตโนมัติ (Auto-M&amp;M) - เคส #{case['id']}", st["h1"]),
-          Paragraph(f"{_esc(case.get('kind_th'))} · {_esc(case.get('name'))} (HN {_esc(case.get('hn'))}) · เหตุการณ์ {_esc((case.get('event_at') or '')[:16].replace('T', ' '))} · "
+          Paragraph(f"{_esc(case.get('kind_th'))} · {_esc(case.get('name'))} (HN {_esc(case.get('hn'))}) · เหตุการณ์ {_esc(event_time_th(case))} · "
                     f"ระดับ {'รุนแรง' if case.get('severity') == 'high' else 'ปานกลาง'} · สถานะ {_esc(case.get('status'))}", st["muted"]),
           Paragraph(_esc(case.get("title")), st["base"]), Spacer(1, 4)]
     rp, tw, fp = S.get("replay") or {}, S.get("twin_live") or {}, S.get("fingerprint") or {}

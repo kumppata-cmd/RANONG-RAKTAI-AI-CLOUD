@@ -59,7 +59,10 @@
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let DATA = null, KIND = '', STATUS = '';
 const HN = new URLSearchParams(location.search).get('hn') || '';
-const fmt = iso => iso ? new Date(iso).toLocaleString('th-TH',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '-';
+/* 5 ธ.ค. 2569: เวลา UTC จากฐานข้อมูล → แสดงเป็นเวลาไทยเสมอ (เดิมช้าไป 7 ชม.) */
+const fmt = iso => { const d = hdParseUtc(iso); return d ? d.toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '-'; };
+const fmtDay = iso => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(iso||'')); return m ? new Date(Date.UTC(+m[1], +m[2]-1, +m[3], 12)).toLocaleDateString('th-TH',{timeZone:'UTC',day:'2-digit',month:'short'}) : '-'; };
+const fmtEv = c => c && c.session_id ? fmt(c.event_at) : fmtDay(c && c.event_at);
 
 async function mmLoad(){
   try{
@@ -92,7 +95,7 @@ function renderList(){
       <div class="mm-title">${esc(c.kind_th)} — ${esc(c.name||'')} <span class="mm-sub">HN ${esc(c.hn)}</span>
         <span class="tag ${c.severity==='high'?'high':''}" ${c.severity==='low'?'style="opacity:.7"':''}>${c.severity==='high'?'รุนแรง':(c.severity==='low'?'ต่ำ':'ปานกลาง')}</span>
         <span class="tag ${esc(c.status)}">${({new:'ใหม่',ready:'รอทบทวน',agenda:'วาระ M&M',reviewed:'ทบทวนแล้ว',dismissed:'ไม่เข้าเกณฑ์'})[c.status]||c.status}</span></div>
-      <div class="mm-meta">${esc(c.title)} · ${fmt(c.event_at)}${c.lead_min!=null?' · 🔮 Twin ควรเตือนก่อน '+c.lead_min+' นาที':''}${c.n_cf?' · "ถ้า…" '+c.n_cf+' ข้อ':''}${c.line_sent?' · 📨 ส่งแพทย์แล้ว':''}</div>
+      <div class="mm-meta">${esc(c.title)} · ${fmtEv(c)}${c.lead_min!=null?' · 🔮 Twin ควรเตือนก่อน '+c.lead_min+' นาที':''}${c.n_cf?' · "ถ้า…" '+c.n_cf+' ข้อ':''}${c.line_sent?' · 📨 ส่งแพทย์แล้ว':''}</div>
     </div><div style="color:var(--fg-muted)">›</div></div>`).join('');
 }
 document.querySelectorAll('#mmFilters button').forEach(b => b.addEventListener('click', () => {

@@ -1028,7 +1028,7 @@ sgLockSaves(true);
         if(key === 'tpl_weight_reply') weightPreview();
         const st = document.getElementById('status_'+key);
         if(st && s[key].updated_at){
-          st.innerHTML = '✅ อัปเดตล่าสุด: '+new Date(s[key].updated_at).toLocaleString('th-TH');
+          st.innerHTML = '✅ อัปเดตล่าสุด: '+(hdParseUtc(s[key].updated_at)||new Date(s[key].updated_at)).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'});   // 5 ธ.ค. 2569: UTC → เวลาไทย
           st.style.color = 'var(--success)';
         }
       });

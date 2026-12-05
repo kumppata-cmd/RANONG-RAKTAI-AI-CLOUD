@@ -59,7 +59,12 @@
 <script>
 const CID = {{ case_id }};
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmt = iso => iso ? new Date(iso).toLocaleString('th-TH',{day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-';
+/* 5 ธ.ค. 2569: เวลาในฐานข้อมูลเป็นเวลาสากล (UTC) ไม่มีตัวบอกโซน → เดิมถูกอ่านเป็นเวลาเครื่อง แสดงช้าไป 7 ชม.
+   แก้: อ่านเป็น UTC (hdParseUtc) แล้วแสดงเป็นเวลาไทยเสมอ ไม่ขึ้นกับโซนเวลาของเครื่องที่เปิด */
+const fmt = iso => { const d = hdParseUtc(iso); return d ? d.toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '-'; };
+/* เหตุการณ์จากแล็บ/ขาดนัด (ไม่มีรอบฟอก) เก็บเป็นวันที่ → แสดงเฉพาะวัน */
+const fmtDay = iso => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(iso||'')); return m ? new Date(Date.UTC(+m[1], +m[2]-1, +m[3], 12)).toLocaleDateString('th-TH',{timeZone:'UTC',day:'2-digit',month:'short',year:'2-digit'}) : '-'; };
+const fmtEv = c => c && c.session_id ? fmt(c.event_at) : fmtDay(c && c.event_at);
 let C = null, charts = [];
 
 async function load(){
@@ -69,7 +74,7 @@ async function load(){
   const S = C.summary || {};
   document.getElementById('head').innerHTML = `<div class="c-head"><div style="font-size:1.8rem">${C.icon}</div><div style="flex:1">
     <div class="c-title">${esc(C.kind_th)} — ${esc(C.name||'')} <span class="c-sub">HN ${esc(C.hn)}</span> <span class="pill ${C.severity==='high'?'hi':''}">${C.severity==='high'?'รุนแรง':(C.severity==='low'?'ต่ำ':'ปานกลาง')}</span> <span class="pill">${esc(C.status)}</span></div>
-    <div class="c-sub">${esc(C.title)} · เหตุการณ์ ${fmt(C.event_at)} · ตรวจพบอัตโนมัติ ${fmt(C.detected_at)}${C.session_id?` · <a href="/hd/blackbox/${C.session_id}">📼 Black Box</a> · <a href="/hd/session/${C.session_id}">รอบฟอก</a>`:''} · <a href="/hd/patient/${esc(C.hn)}">หน้าผู้ป่วย</a> · <a href="/hd/patient/${esc(C.hn)}/time-machine">⏳ Time Machine</a></div>
+    <div class="c-sub">${esc(C.title)} · เหตุการณ์ ${fmtEv(C)} · ตรวจพบอัตโนมัติ ${fmt(C.detected_at)}${C.session_id?` · <a href="/hd/blackbox/${C.session_id}">📼 Black Box</a> · <a href="/hd/session/${C.session_id}">รอบฟอก</a>`:''} · <a href="/hd/patient/${esc(C.hn)}">หน้าผู้ป่วย</a> · <a href="/hd/patient/${esc(C.hn)}/time-machine">⏳ Time Machine</a></div>
   </div></div>`;
   renderReplay(S.replay, S.twin_live, S.fingerprint);
   renderCf(S.counterfactuals);
