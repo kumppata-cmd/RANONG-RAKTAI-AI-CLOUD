@@ -7884,14 +7884,26 @@ def _add_card_extras(summary):
                                          AND s2.status = 'completed' AND s2.post_weight IS NOT NULL
                                          AND (s2.session_date < s.session_date OR (s2.session_date = s.session_date AND s2.id < s.id))
                                        ORDER BY s2.session_date DESC, s2.id DESC LIMIT 1),
-                                      p.dry_weight
+                                      p.dry_weight, s.patient_id
                                FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id
                                WHERE s.id = %s""", (summary.get("session_id"),))
                 r = cur.fetchone()
+                # 6 ธ.ค. 2569 (⚙️ fluid_budget · ค่าเริ่ม off): งบน้ำส่วนตัวที่แพทย์เห็นชอบ → ใช้เป็นเกณฑ์ของการ์ดแทน % น้ำหนักแห้ง
+                _fb = None
+                try:
+                    from . import after_hd as _ah
+                    if r and r[3] and _ah.enabled(get_setting_value, _ah.SWITCH_BUDGET):
+                        _fb = _ah.approved_for(cur, r[4])
+                except Exception as _fbe:  # noqa: BLE001
+                    _fb = None
+                    logger.info("fluid budget (card): %s", type(_fbe).__name__)
         finally:
             conn.close()
         if r:
             pct = limit_pct(r[0], get_setting_value("idwg_limit_pct", ""))
+            if _fb:
+                pct = round(_fb[0] / float(r[3]) * 100.0, 2)
+                summary["fluid_budget"] = {"kg": _fb[0], "source": _fb[1]}
             res = idwg(r[1], r[2], r[3], pct) if (r[1] and r[2] and r[3]) else None
             summary["idwg_limit_pct"] = pct
             if res:
@@ -7952,12 +7964,26 @@ def send_patient_summary(session_id, summary=None, trigger="auto"):
     flex = build_flex(summary, history)
     push_multi = current_app.config.get("LINE_PUSH_MESSAGES_FN")
     push_fn = current_app.config.get("LINE_PUSH_FN")
+    # 6 ธ.ค. 2569 (⚙️ fluid_budget): แนบ "งบน้ำส่วนตัว" ท้ายสรุปหลังฟอก ในการส่งครั้งเดียวกัน (ไม่เพิ่มจำนวนข้อความ)
+    # ไม่มีงบที่เห็นชอบ / สวิตช์ปิด → _fb_note = "" → ส่งเหมือนเดิมทุกอย่าง
+    _fb_note = ""
+    try:
+        _fbs = summary.get("fluid_budget")
+        if _fbs:
+            from . import after_hd as _ah
+            from .patient_summary import DAY_TH as _DAY_TH, _d as _dfmt, next_schedule_day as _nsd
+            _nx = _nsd(summary.get("schedule_days"), _thai_today())
+            _fb_note = _ah.summary_note(_fbs["kg"], (summary.get("idwg") or {}).get("idwg_kg"),
+                                        f"วัน{_DAY_TH[_nx.weekday()]}ที่ {_dfmt(_nx)}" if _nx else "", _fbs.get("source"))
+    except Exception as _fne:  # noqa: BLE001
+        _fb_note = ""
+        logger.info("fluid budget note: %s", type(_fne).__name__)
     ok = False
     try:
         if push_multi:
-            ok = push_multi(uid, [flex]) is not False
+            ok = push_multi(uid, [flex] + ([{"type": "text", "text": _fb_note}] if _fb_note else [])) is not False
         if not ok and push_fn:
-            ok = push_fn(uid, build_text(summary, history)) is not False
+            ok = push_fn(uid, build_text(summary, history) + (("\n\n" + _fb_note) if _fb_note else "")) is not False
     except Exception as e:
         logger.warning("patient summary push: %s", e)
     log_action(user_id=g.get("hd_user_id") if trigger == "manual" else None, action="session.patient_summary_sent",
@@ -14280,6 +14306,8 @@ def update_settings():
         "registry_sync",                                              # 2 ธ.ค. 2569 ระยะ 1: ทะเบียนเดียว HD → LINE (off/shadow/on) default shadow
         "line_reports_hd",                                            # 2 ธ.ค. 2569 ระยะ 1: คำสั่งรายงาน LINE ตอบจาก HD (on/off) default on
         "deploy_notify_mode", "night_report_mode", "handover_resend_confirm",   # 4 ธ.ค. 2569: ลดข้อความระบบถึงแพทย์ (ข้อ 5, 7, 9 · ค่าเริ่ม = แบบเดิม)
+        "post_hd_recovery", "post_hd_recovery_delay_h", "post_hd_recovery_hns",   # 6 ธ.ค. 2569: 🌿 คำถามหลังฟอก (ค่าเริ่ม off)
+        "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
@@ -14825,6 +14853,266 @@ def prehd_send_now():
     from .patient_engage import send_prehd_checkins
     db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
     return jsonify(send_prehd_checkins(push_fn, db_url))
+
+
+# ═══════════ 🌿 ดูแลหลังฟอก: คำถามหลังฟอก + งบน้ำส่วนตัว (6 ธ.ค. 2569 · แพทย์อนุมัติ · สวิตช์ปิดเป็นค่าเริ่มต้น · ไม่แตะ server.py) ═══════════
+
+def _ah_consent_ok(hn):
+    """PDPA สำหรับข้อความถึงผู้ป่วย: ถอนความยินยอม = ไม่ส่งเสมอ · ⚙️ patient_push_requires_consent = ต้องมีบันทึกยินยอม — อ่านไม่ได้ = ส่งได้ (เหมือนสรุปหลังฟอก)"""
+    try:
+        from .pdpa import status_for
+        conn = _hd_conn()
+        try:
+            with conn.cursor() as cur:
+                st = status_for(cur, hn).get("line_messaging")
+        finally:
+            conn.close()
+        if st and st["status"] == "withdrawn":
+            return False
+        if (get_setting_value("patient_push_requires_consent", "off") or "off").lower() == "on" and not (st and st["status"] == "given"):
+            return False
+    except Exception as e:  # noqa: BLE001
+        logger.info("aftercare consent check: %s", type(e).__name__)
+    return True
+
+
+def run_recovery_cycle(dry_run=False):
+    """ส่งคำถามหลังฟอกให้รอบที่ถึงเวลา (scheduler ทุก 5 นาที เมื่อ ⚙️ post_hd_recovery เปิด) — คืนสถิติ"""
+    from . import after_hd as _ah
+    from .patient_engage import make_token
+    push_fn = current_app.config.get("LINE_PUSH_FN")
+    if not push_fn and not dry_run:
+        return {"error": "LINE push ยังไม่พร้อม"}
+    conn = _hd_conn()
+    try:
+        return _ah.send_due(conn, push_fn, _resolve_patient_line_id, get_setting_value, _w3_base_url(), make_token,
+                            dry_run=dry_run, consent_fn=_ah_consent_ok)
+    finally:
+        conn.close()
+
+
+def run_fluid_budget_refresh():
+    """คำนวณค่าที่เสนอของงบน้ำใหม่ทั้งหน่วย (สัปดาห์ละครั้ง เมื่อ ⚙️ fluid_budget เปิด) — ไม่แตะค่าที่แพทย์เห็นชอบ"""
+    from . import after_hd as _ah
+    conn = _hd_conn()
+    try:
+        return _ah.refresh(conn)
+    finally:
+        conn.close()
+
+
+@hd_web.route("/aftercare")
+def aftercare_page():
+    """🌿 หน้าเจ้าหน้าที่: คำตอบหลังฟอก + งบน้ำส่วนตัว"""
+    return render_template("hd_aftercare.html")
+
+
+@hd_web.route("/recovery/<int:session_id>/<token>")
+def recovery_form_page(session_id, token):
+    """หน้าตอบ 2 ข้อของผู้ป่วย — เข้าจากลิงก์ใน LINE, token HMAC ไม่ต้อง login"""
+    from . import after_hd as _ah
+    from .patient_engage import parse_token
+    hn, _day = parse_token(_ah.token_kind(session_id), token, max_age_days=_ah.TOKEN_DAYS)
+    return render_template("hd_recovery_form.html", valid=bool(hn), token=token, session_id=session_id,
+                           bands=_ah.BANDS, symptoms=_ah.SYMPTOMS, red=_ah.RED_SYMPTOMS, emergency=_ah.EMERGENCY_LINE)
+
+
+@hd_bp.route("/recovery/submit", methods=["POST"])
+def recovery_submit():
+    """รับคำตอบหลังฟอก (token-verified, no JWT) — บันทึก + อาการอันตรายแจ้งกลุ่มพยาบาล"""
+    from . import after_hd as _ah
+    from .patient_engage import parse_token
+    data = request.get_json(silent=True) or {}
+    try:
+        sid = int(data.get("session_id") or 0)
+    except (TypeError, ValueError):
+        sid = 0
+    hn, _day = parse_token(_ah.token_kind(sid), str(data.get("token", "")), max_age_days=_ah.TOKEN_DAYS) if sid else (None, None)
+    if not hn:
+        return jsonify({"error": "ลิงก์หมดอายุแล้ว — ขอบคุณที่ตั้งใจตอบ ครั้งหน้าระบบจะส่งลิงก์ใหม่หลังฟอก"}), 403
+    ans, err = _ah.parse_answer(data)
+    if err:
+        return jsonify({"error": err}), 400
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            rid = _ah.save_answer(cur, sid, hn, ans)
+            cur.execute("SELECT patient_name FROM hd_patient_mapping WHERE UPPER(hn) = %s", (str(hn).upper(),))
+            pr = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    if not rid:
+        return jsonify({"error": "ไม่พบรายการของรอบฟอกนี้"}), 404
+    if ans["flagged"]:
+        try:
+            push_nurse_group(_ah.flag_text((pr[0] if pr else "") or hn, hn, ans), fallback_recipients=False)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("recovery flag push: %s", type(e).__name__)
+    log_action(user_id=None, action="recovery.answer", resource_type="session", resource_id=sid,
+               new_values={"band": ans["band"], "flagged": ans["flagged"]}, ip_address=request.remote_addr or "")
+    msg = "ขอบคุณค่ะ/ครับ 💚 ทีมดูแลได้รับคำตอบแล้ว"
+    if ans["flagged"]:
+        msg += "\n\n" + _ah.EMERGENCY_LINE
+    return jsonify({"ok": True, "flagged": ans["flagged"], "message": msg})
+
+
+@hd_bp.route("/aftercare/status", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def aftercare_status():
+    from . import after_hd as _ah
+    return jsonify({"recovery_on": _ah.enabled(get_setting_value, _ah.SWITCH_RECOVERY),
+                    "budget_on": _ah.enabled(get_setting_value, _ah.SWITCH_BUDGET),
+                    "delay_h": _ah.delay_hours(get_setting_value), "pilot_hns": sorted(_ah.pilot_hns(get_setting_value)),
+                    "can_approve": g.get("hd_role") in ("physician", "admin")})
+
+
+@hd_bp.route("/aftercare/recovery", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def aftercare_recovery_list():
+    from . import after_hd as _ah
+    try:
+        days = max(1, min(90, int(request.args.get("days", 14))))
+    except (TypeError, ValueError):
+        days = 14
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            return jsonify(_ah.recent_reports(cur, days))
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/aftercare/recovery/<int:rid>/handled", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def aftercare_recovery_handled(rid):
+    who = (g.get("hd_username") or str(g.get("hd_user_id") or ""))[:80]
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE hd_recovery_reports SET handled_by = %s, handled_at = NOW() WHERE id = %s AND handled_at IS NULL RETURNING id",
+                        (who, rid))
+            ok = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    if ok:
+        log_action(user_id=g.get("hd_user_id"), action="recovery.handled", resource_type="recovery", resource_id=rid,
+                   ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "updated": bool(ok)})
+
+
+@hd_bp.route("/aftercare/recovery/run", methods=["POST"])
+@require_role("physician", "admin")
+def aftercare_recovery_run():
+    """ดูว่าตอนนี้จะส่งถึงใครบ้าง (dry_run ค่าเริ่มต้น) · ส่งจริงได้เฉพาะเมื่อสวิตช์เปิด"""
+    from . import after_hd as _ah
+    data = request.get_json(silent=True) or {}
+    dry = data.get("dry_run", True) is not False
+    if not dry and not _ah.enabled(get_setting_value, _ah.SWITCH_RECOVERY):
+        return jsonify({"error": "สวิตช์คำถามหลังฟอกยังปิดอยู่ — เปิดที่ ⚙️ ตั้งค่า ก่อนส่งจริง"}), 400
+    res = run_recovery_cycle(dry_run=dry)
+    if not dry:
+        log_action(user_id=g.get("hd_user_id"), action="recovery.run", resource_type="recovery", new_values=res,
+                   ip_address=request.remote_addr or "")
+    return jsonify(res)
+
+
+@hd_bp.route("/aftercare/budgets", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def aftercare_budgets():
+    from . import after_hd as _ah
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            return jsonify(_ah.budgets_list(cur))
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/aftercare/budgets/refresh", methods=["POST"])
+@require_role("physician", "admin")
+def aftercare_budgets_refresh():
+    res = run_fluid_budget_refresh()
+    log_action(user_id=g.get("hd_user_id"), action="fluid_budget.refresh", resource_type="fluid_budget", new_values=res,
+               ip_address=request.remote_addr or "")
+    return jsonify(res)
+
+
+def _ah_patient_id(cur, hn):
+    cur.execute("SELECT id FROM hd_patient_mapping WHERE UPPER(hn) = %s", (str(hn).upper(),))
+    r = cur.fetchone()
+    return r[0] if r else None
+
+
+@hd_bp.route("/aftercare/budgets/hn/<hn>/approve", methods=["POST"])
+@require_role("physician", "admin")
+def aftercare_budget_approve(hn):
+    """แพทย์เห็นชอบงบน้ำ: ไม่ส่ง kg = ใช้ค่าที่ระบบเสนอ · ส่ง kg = กำหนดเอง"""
+    from . import after_hd as _ah
+    data = request.get_json(silent=True) or {}
+    who = (g.get("hd_username") or str(g.get("hd_user_id") or ""))[:80]
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            pid = _ah_patient_id(cur, hn)
+            if not pid:
+                return jsonify({"error": "ไม่พบ HN"}), 404
+            val, err = _ah.approve(cur, pid, who, data.get("kg"))
+            if err:
+                conn.rollback()
+                return jsonify({"error": err}), 400
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="fluid_budget.approve", resource_type="patient", resource_id=hn,
+               new_values={"kg": val, "manual": data.get("kg") not in (None, "")}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "approved_kg": val})
+
+
+@hd_bp.route("/aftercare/budgets/hn/<hn>/revoke", methods=["POST"])
+@require_role("physician", "admin")
+def aftercare_budget_revoke(hn):
+    from . import after_hd as _ah
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            pid = _ah_patient_id(cur, hn)
+            if not pid:
+                return jsonify({"error": "ไม่พบ HN"}), 404
+            n = _ah.revoke(cur, pid)
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="fluid_budget.revoke", resource_type="patient", resource_id=hn,
+               ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "updated": n})
+
+
+@hd_bp.route("/aftercare/budgets/approve-all", methods=["POST"])
+@require_role("physician", "admin")
+def aftercare_budget_approve_all():
+    """เห็นชอบค่าที่ระบบเสนอทั้งชุด — เฉพาะคนที่ยังไม่มีค่าเห็นชอบ · basis: 'personal' (ค่าเริ่ม) หรือ 'all'"""
+    from . import after_hd as _ah
+    data = request.get_json(silent=True) or {}
+    basis = "all" if data.get("basis") == "all" else "personal"
+    who = (g.get("hd_username") or str(g.get("hd_user_id") or ""))[:80]
+    n = 0
+    conn = _hd_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT b.patient_id FROM hd_fluid_budgets b JOIN hd_patient_mapping p ON p.id = b.patient_id
+                           WHERE p.is_active = TRUE AND b.proposed_kg IS NOT NULL AND b.approved_kg IS NULL
+                             AND (%s = 'all' OR b.basis = 'personal')""", (basis,))
+            for (pid,) in cur.fetchall():
+                val, err = _ah.approve(cur, pid, who)
+                n += 0 if err else 1
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action="fluid_budget.approve_all", resource_type="fluid_budget",
+               new_values={"count": n, "basis": basis}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "approved": n, "basis": basis})
 
 
 @hd_web.route("/family")

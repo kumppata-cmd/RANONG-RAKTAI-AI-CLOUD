@@ -162,8 +162,22 @@ def weight_coach(cur, hn, weight, setting_pct=None, template=None, today=None):
     if not pc:
         return None, None
     pct = limit_pct(pc["patient_pct"], setting_pct)
+    # 6 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ fluid_budget ค่าเริ่ม off): งบน้ำส่วนตัวที่แพทย์เห็นชอบแล้ว ใช้แทนเกณฑ์ % ของน้ำหนักแห้ง
+    # สวิตช์ปิด / ยังไม่เห็นชอบ / อ่านไม่ได้ → personal = None = ทำงานเหมือนเดิมทุกอย่าง
+    personal = None
+    try:
+        from . import after_hd as _ah
+        personal = _ah.coach_budget(cur, pc["id"]) if pc["dw"] else None
+    except Exception:  # noqa: BLE001
+        personal = None
+    if personal:
+        pct = personal[0] / pc["dw"] * 100.0
     nxt = next_schedule_day(pc["schedule_days"], today or _thai_today())
     ctx = weight_reply_ctx(weight, pc["prev_post"], pc["dw"], pct, nxt, today)
+    if personal:
+        ctx["limit_pct"] = f"{round(pct, 1):g}"
+        ctx["status"] = (ctx.get("status") or "") + _ah.coach_tag(personal[1])
+        ctx["personal_budget_kg"] = personal[0]
     r = ctx.get("idwg")
     cur.execute(HOME_WEIGHT_SQL)
     cur.execute("INSERT INTO hd_home_weights (hn, weight, idwg_kg, over_limit) VALUES (%s, %s, %s, %s)",

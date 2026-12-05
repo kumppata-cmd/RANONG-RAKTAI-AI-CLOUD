@@ -301,6 +301,12 @@ def _run_hd_migrations():
                 fixes.extend(_pi_sql)
             except Exception as _pie:  # noqa: BLE001
                 logger.warning("patient identity boot table: %s", type(_pie).__name__)
+            # ── 6 ธ.ค. 2569 (แพทย์อนุมัติ): 🌿 ดูแลหลังฟอก — คำถามหลังฟอก + งบน้ำส่วนตัว (2 ตาราง ว่างจนกว่าจะเปิดสวิตช์)
+            try:
+                from .after_hd import SQL as _ah_sql
+                fixes.extend(_ah_sql)
+            except Exception as _ahe:  # noqa: BLE001
+                logger.warning("after-HD care boot tables: %s", type(_ahe).__name__)
             # ── Family Link: ญาติรับสรุปหลังฟอกทาง LINE (ผูกด้วยรหัสจากเจ้าหน้าที่) ──
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_family_codes (
@@ -1156,6 +1162,24 @@ def _start_daily_reminder_scheduler(app):
                                 logger.info("Shadow clone: %s", ops.run_guarded("shadow_clone", shadow_clone_scheduled, timeout=180))
                 except Exception as _sc_e:  # noqa: BLE001
                     logger.warning("shadow clone tick: %s", _sc_e)
+                # 🌿 6 ธ.ค. 2569 (แพทย์อนุมัติ): คำถามหลังฟอก — ทุกรอบของ scheduler เมื่อ ⚙️ post_hd_recovery เปิด (ค่าเริ่ม off = ไม่ทำอะไร)
+                # กันส่งซ้ำด้วยแถว UNIQUE(session_id) ในฐานข้อมูล · งดส่ง 21:00–07:00 อยู่ในตัวฟังก์ชัน
+                try:
+                    with app.app_context():
+                        from . import after_hd as _ah
+                        from .blueprint import get_setting_value as _gsv_ah
+                        if _ah.enabled(_gsv_ah, _ah.SWITCH_RECOVERY) and not _ah.is_quiet(now):
+                            from .blueprint import run_recovery_cycle
+                            _r_ah = ops.run_guarded("post_hd_recovery", run_recovery_cycle, timeout=120)
+                            if _r_ah and (_r_ah.get("sent") or _r_ah.get("failed")):
+                                logger.info("Post-HD recovery: %s", _r_ah)
+                        # 🎯 งบน้ำส่วนตัว: คำนวณ "ค่าที่เสนอ" ใหม่สัปดาห์ละครั้ง (อาทิตย์ 03:00) — ไม่แตะค่าที่แพทย์เห็นชอบ
+                        if (now.weekday() == 6 and now.hour == 3 and _ah.enabled(_gsv_ah, _ah.SWITCH_BUDGET)
+                                and _claim_once(app, "fluid_budget_refresh", now.date())):
+                            from .blueprint import run_fluid_budget_refresh
+                            logger.info("Fluid budget refresh: %s", ops.run_guarded("fluid_budget_refresh", run_fluid_budget_refresh, timeout=240))
+                except Exception as _ah_e:  # noqa: BLE001
+                    logger.warning("after-HD care tick: %s", _ah_e)
                 # 🌅 2 ธ.ค. 2569 (ระยะ 2 ข้อ 8): สรุปเช้าเข้ากลุ่มพยาบาล (⚙️ nurse_morning_brief · ชั่วโมง ⚙️ nurse_brief_hour ค่าเริ่ม 8)
                 try:
                     with app.app_context():

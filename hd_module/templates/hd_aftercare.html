@@ -1,0 +1,189 @@
+{% extends "hd_base.html" %}
+{% block title %}🌿 ดูแลหลังฟอก{% endblock %}
+{% block page_title %}🌿 ดูแลหลังฟอก{% endblock %}
+{% block extra_css %}
+<style>
+.ac-wrap{max-width:1100px;margin:0 auto}
+.ac-tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.ac-tab{padding:9px 16px;border:2px solid var(--border);border-radius:10px;background:var(--bg-card);color:var(--fg);font-weight:700;font-size:.88rem;cursor:pointer}
+.ac-tab.active{border-color:var(--accent);background:var(--accent);color:#fff}
+.ac-off{padding:10px 14px;border-radius:10px;background:#fff4e5;border:2px solid #f39c12;color:#8a4b00;font-weight:700;font-size:.85rem;margin-bottom:12px}
+.ac-note{font-size:.74rem;color:var(--fg-muted);line-height:1.6;margin-bottom:10px}
+.ac-sum{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+@media(max-width:640px){.ac-sum{grid-template-columns:repeat(2,1fr)}}
+.ac-card{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--bg-card)}
+.ac-card .n{font-size:1.6rem;font-weight:900;line-height:1.1}
+.ac-card .l{font-size:.78rem;font-weight:700;color:var(--fg-muted)}
+.ac-table{width:100%;border-collapse:collapse;font-size:.82rem;background:var(--bg-card);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.ac-table th{background:var(--bg);padding:8px 6px;text-align:left;font-size:.74rem;color:var(--fg-muted)}
+.ac-table td{padding:8px 6px;border-top:1px solid var(--border);vertical-align:top}
+.ac-wrapx{overflow-x:auto}
+.ac-btn{border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:8px;padding:5px 10px;font-size:.78rem;font-weight:700;cursor:pointer}
+.ac-btn.pri{background:var(--accent);color:#fff;border-color:var(--accent)}
+.ac-pill{display:inline-block;border-radius:8px;padding:2px 8px;font-size:.72rem;font-weight:800}
+.ac-pill.ok{background:rgba(39,174,96,.14);color:#15803d}.ac-pill.near{background:rgba(243,156,18,.18);color:#b45309}
+.ac-pill.over{background:rgba(231,76,60,.15);color:#b91c1c}.ac-pill.g{background:var(--bg);color:var(--fg-muted)}
+.ac-pill.b{background:#dbeafe;color:#1e40af}
+.ac-red{color:#b91c1c;font-weight:800}
+.ac-kg{width:70px;padding:5px 6px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg);font-size:.82rem}
+</style>
+{% endblock %}
+{% block content %}
+<div class="ac-wrap">
+  <div class="ac-tabs">
+    <button class="ac-tab active" id="tabRec" onclick="acTab('rec')">🌿 คำตอบหลังฟอก</button>
+    <button class="ac-tab" id="tabBud" onclick="acTab('bud')">🎯 งบน้ำส่วนตัว</button>
+  </div>
+
+  <div id="paneRec">
+    <div class="ac-off" id="recOff" style="display:none">สวิตช์ "คำถามหลังฟอก" ยังปิดอยู่ — ระบบยังไม่ส่งคำถามถึงผู้ป่วย (เปิดได้ที่ ⚙️ ตั้งค่า)</div>
+    <div class="ac-note">หลังจบรอบ <b id="recDelay">3</b> ชม. ระบบส่ง LINE ถามผู้ป่วย 1 ครั้ง: ใช้เวลานานแค่ไหนจึงรู้สึกเป็นปกติ + อาการ · งดส่ง 21:00–07:00 · ไม่ตอบ = ไม่ตีความ
+      · อาการอันตราย (เจ็บอก หอบ เลือดออกจากเส้น) แจ้งกลุ่มพยาบาลทันที · <b>ข้อมูลประกอบการดูแล ไม่ใช่คำวินิจฉัย</b></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
+      <select id="recDays" onchange="recLoad()" class="ac-kg" style="width:auto"><option value="7">7 วัน</option><option value="14" selected>14 วัน</option><option value="30">30 วัน</option><option value="90">90 วัน</option></select>
+      <button class="ac-btn" id="recPreviewBtn" onclick="recPreview()" style="display:none">👀 ดูว่าตอนนี้จะส่งถึงใคร (ไม่ส่งจริง)</button>
+      <span id="recPreviewOut" style="font-size:.78rem;color:var(--fg-muted)"></span>
+    </div>
+    <div class="ac-sum" id="recSum"></div>
+    <div class="ac-wrapx"><table class="ac-table">
+      <thead><tr><th>วันที่ฟอก</th><th>HN</th><th>ชื่อ</th><th>ฟื้นตัว</th><th>อาการ</th><th>ข้อความ</th><th>สถานะ</th><th></th></tr></thead>
+      <tbody id="recBody"><tr><td colspan="8">กำลังโหลด...</td></tr></tbody>
+    </table></div>
+  </div>
+
+  <div id="paneBud" style="display:none">
+    <div class="ac-off" id="budOff" style="display:none">สวิตช์ "งบน้ำส่วนตัว" ยังปิดอยู่ — เห็นชอบไว้ล่วงหน้าได้ แต่ระบบยังไม่ใช้งบนี้กับข้อความถึงผู้ป่วย (เปิดได้ที่ ⚙️ ตั้งค่า)</div>
+    <div class="ac-note">งบน้ำ = น้ำหนักที่ขึ้นได้ระหว่างรอบฟอก (เทียบน้ำหนักหลังฟอกครั้งก่อน) · ระบบ<b>เสนอ</b>จากรอบฟอกของผู้ป่วยเอง แพทย์<b>เห็นชอบ</b>รายคนจึงจะใช้
+      · ใช้ที่: คำตอบเมื่อผู้ป่วยส่งน้ำหนักทาง LINE และท้ายสรุปหลังฟอก · <b>ไม่ใช้คำนวณ UF</b> (UF ใช้น้ำหนักที่ชั่งที่คลินิกเท่านั้น) · ยังไม่เห็นชอบ = ใช้เกณฑ์ % น้ำหนักแห้งตามเดิม</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" id="budActions"></div>
+    <div class="ac-sum" id="budSum"></div>
+    <div class="ac-wrapx"><table class="ac-table">
+      <thead><tr><th>HN</th><th>ชื่อ</th><th>DW</th><th>ระบบเสนอ</th><th>ที่มาของตัวเลข</th><th>แพทย์เห็นชอบ</th><th>น้ำหนักบ้านล่าสุด</th><th></th></tr></thead>
+      <tbody id="budBody"><tr><td colspan="8">กำลังโหลด...</td></tr></tbody>
+    </table></div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const acEsc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let _acSt = {recovery_on:false, budget_on:false, can_approve:false, delay_h:3};
+function acTab(t){
+  document.getElementById('paneRec').style.display = t==='rec' ? '' : 'none';
+  document.getElementById('paneBud').style.display = t==='bud' ? '' : 'none';
+  document.getElementById('tabRec').classList.toggle('active', t==='rec');
+  document.getElementById('tabBud').classList.toggle('active', t==='bud');
+  if(t==='bud') budLoad();
+}
+function acCard(n, l, color){ return '<div class="ac-card"><div class="n"' + (color?' style="color:'+color+'"':'') + '>' + n + '</div><div class="l">' + l + '</div></div>'; }
+function acStatus(){
+  return hdFetch('/hd/api/v1/aftercare/status').then(r=>r.json()).then(d=>{
+    _acSt = d;
+    document.getElementById('recOff').style.display = d.recovery_on ? 'none' : '';
+    document.getElementById('budOff').style.display = d.budget_on ? 'none' : '';
+    document.getElementById('recDelay').textContent = d.delay_h;
+    document.getElementById('recPreviewBtn').style.display = d.can_approve ? '' : 'none';
+  }).catch(()=>{});
+}
+/* ── คำตอบหลังฟอก ── */
+const SEND_TH = {sent:'ส่งแล้ว รอคำตอบ', no_line:'ยังไม่ผูก LINE', blocked:'ไม่ยินยอมรับข้อความ', failed:'ส่งไม่สำเร็จ', sending:'กำลังส่ง'};
+function recLoad(){
+  hdFetch('/hd/api/v1/aftercare/recovery?days=' + document.getElementById('recDays').value).then(r=>r.json()).then(d=>{
+    const s = d.summary || {};
+    document.getElementById('recSum').innerHTML =
+      acCard((s.answered||0) + ' / ' + (s.asked||0), 'ตอบแล้ว / ส่งถาม' + (s.answer_rate_pct!=null ? ' (' + s.answer_rate_pct + '%)' : '')) +
+      acCard(s.median_hours!=null ? s.median_hours + ' ชม.' : '—', 'เวลาฟื้นตัว (ค่ากลาง)', '#1d4ed8') +
+      acCard(s.slow||0, 'ฟื้นช้า ≥ 6 ชม. / ยังไม่หาย', '#c2410c') +
+      acCard(s.flagged_open||0, 'อาการอันตราย รอรับทราบ', '#c81e1e');
+    const rows = d.rows || [];
+    document.getElementById('recBody').innerHTML = rows.length ? rows.map(r=>{
+      const slow = r.band==='6h' || r.band==='not_yet';
+      const st = r.answered_at ? '<span class="ac-pill ok">ตอบแล้ว</span>' : '<span class="ac-pill g">' + acEsc(SEND_TH[r.send_status]||r.send_status||'-') + '</span>';
+      const act = (r.flagged && !r.handled_at) ? '<button class="ac-btn pri" onclick="recHandled(' + r.id + ')">รับทราบ</button>'
+                : (r.flagged ? '<span class="ac-pill g">รับทราบโดย ' + acEsc(r.handled_by) + '</span>' : '');
+      return '<tr><td>' + acEsc(r.date||'') + '</td><td><b>' + acEsc(r.hn) + '</b></td><td><a href="/hd/patient/' + encodeURIComponent(r.hn) + '" style="color:inherit">' + acEsc(r.name) + '</a></td>' +
+        '<td>' + (r.band ? '<span class="ac-pill ' + (slow?'over':'b') + '">' + acEsc(r.band_th) + '</span>' : '—') + '</td>' +
+        '<td' + (r.flagged?' class="ac-red"':'') + '>' + (r.flagged?'🚨 ':'') + acEsc(r.symptoms) + '</td><td>' + acEsc(r.note) + '</td><td>' + st + '</td><td>' + act + '</td></tr>';
+    }).join('') : '<tr><td colspan="8" style="color:var(--fg-muted)">ยังไม่มีรายการในช่วงนี้</td></tr>';
+  }).catch(e=>{ document.getElementById('recBody').innerHTML = '<tr><td colspan="8">โหลดไม่สำเร็จ</td></tr>'; });
+}
+function recHandled(id){
+  hdFetch('/hd/api/v1/aftercare/recovery/' + id + '/handled', {method:'POST'}).then(r=>r.json()).then(()=>recLoad());
+}
+function recPreview(){
+  const out = document.getElementById('recPreviewOut'); out.textContent = 'กำลังตรวจ...';
+  hdFetch('/hd/api/v1/aftercare/recovery/run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run:true})})
+    .then(r=>r.json()).then(d=>{
+      out.textContent = d.error ? d.error : ('รอบที่ถึงเวลา ' + d.due + ' · จะส่ง ' + d.sent + ' · ยังไม่ผูก LINE ' + d.no_line + ' · ไม่ยินยอม ' + d.blocked +
+        (d.not_pilot ? ' · ไม่อยู่ในกลุ่มนำร่อง ' + d.not_pilot : '') + (d.quiet ? ' · ตอนนี้อยู่ในช่วงงดส่ง 21:00–07:00' : ''));
+    }).catch(()=>{ out.textContent = 'ตรวจไม่สำเร็จ'; });
+}
+/* ── งบน้ำส่วนตัว ── */
+function budLoad(){
+  hdFetch('/hd/api/v1/aftercare/budgets').then(r=>r.json()).then(d=>{
+    const c = d.counts || {};
+    document.getElementById('budSum').innerHTML =
+      acCard(c.approved||0, 'แพทย์เห็นชอบแล้ว', '#15803d') + acCard(c.pending||0, 'รอแพทย์เห็นชอบ', '#c2410c') +
+      acCard(c.personal||0, 'เสนอจากประวัติของตัวเอง', '#1d4ed8') + acCard(c.standard||0, 'ข้อมูลยังไม่พอ (ค่ามาตรฐาน)');
+    document.getElementById('budActions').innerHTML = _acSt.can_approve
+      ? '<button class="ac-btn" onclick="budRefresh()">🔄 คำนวณค่าที่เสนอใหม่</button>' +
+        '<button class="ac-btn pri" onclick="budApproveAll()">✅ เห็นชอบทั้งชุด (เฉพาะที่เสนอจากประวัติของผู้ป่วยเอง)</button>'
+      : '<span style="font-size:.78rem;color:var(--fg-muted)">การเห็นชอบงบน้ำทำได้เฉพาะแพทย์</span>';
+    const rows = d.rows || [];
+    document.getElementById('budBody').innerHTML = rows.length ? rows.map(r=>{
+      const hn = acEsc(r.hn), q = "'" + String(r.hn).replace(/'/g,'') + "'";
+      const prop = r.proposed_kg!=null ? '<b>' + r.proposed_kg.toFixed(1) + ' กก.</b> <span class="ac-pill ' + (r.basis==='personal'?'b':'g') + '">' + (r.basis==='personal'?'จากประวัติ':'ค่ามาตรฐาน') + '</span>'
+                 : (r.dry_weight==null ? '<span class="ac-pill g">ไม่มีน้ำหนักแห้ง</span>' : '<span class="ac-pill g">ยังไม่คำนวณ</span>');
+      const appr = r.approved_kg!=null ? '<b style="color:#15803d">' + r.approved_kg.toFixed(1) + ' กก.</b><div style="font-size:.68rem;color:var(--fg-muted)">' + acEsc(r.approved_by) + (r.source==='manual'?' · กำหนดเอง':'') + '</div>' : '—';
+      const home = r.home_weight!=null ? (r.home_weight + ' กก.' + (r.home_gain_kg!=null ? ' (ขึ้น ' + r.home_gain_kg + ')' : '') +
+                   (r.home_level ? ' <span class="ac-pill ' + r.home_level + '">' + ({ok:'อยู่ในงบ', near:'ใกล้เต็มงบ', over:'เกินงบ'}[r.home_level]) + '</span>' : '')) : '—';
+      const act = _acSt.can_approve
+        ? (r.proposed_kg!=null && r.approved_kg==null ? '<button class="ac-btn pri" onclick="budApprove(' + q + ')">เห็นชอบ</button> ' : '') +
+          '<input class="ac-kg" id="kg_' + hn + '" type="number" step="0.1" min="0.5" max="6" placeholder="กก."> <button class="ac-btn" onclick="budApprove(' + q + ', true)">กำหนดเอง</button>' +
+          (r.approved_kg!=null ? ' <button class="ac-btn" onclick="budRevoke(' + q + ')">ยกเลิก</button>' : '')
+        : '';
+      return '<tr><td><b>' + hn + '</b></td><td>' + acEsc(r.name) + '</td><td>' + (r.dry_weight!=null ? r.dry_weight : '—') + '</td><td>' + prop + '</td>' +
+        '<td style="font-size:.74rem;color:var(--fg-muted);max-width:280px">' + acEsc(r.reason) + '</td><td>' + appr + '</td><td>' + home + '</td><td style="white-space:nowrap">' + act + '</td></tr>';
+    }).join('') : '<tr><td colspan="8" style="color:var(--fg-muted)">ไม่มีผู้ป่วย</td></tr>';
+  }).catch(e=>{ document.getElementById('budBody').innerHTML = '<tr><td colspan="8">โหลดไม่สำเร็จ</td></tr>'; });
+}
+function budPost(url, body){
+  return hdFetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})})
+    .then(r=>r.json().then(d=>({ok:r.ok, d})));
+}
+function budRefresh(){
+  showToast('กำลังคำนวณ...', 'info', 2500);
+  budPost('/hd/api/v1/aftercare/budgets/refresh').then(x=>{
+    if(!x.ok){ showToast(x.d.error||'ไม่สำเร็จ', 'danger'); return; }
+    showToast('คำนวณแล้ว ' + x.d.computed + ' ราย (จากประวัติ ' + x.d.personal + ' · ค่ามาตรฐาน ' + x.d.standard + ')', 'success'); budLoad();
+  });
+}
+function budApprove(hn, manual){
+  const body = {};
+  if(manual){
+    const v = document.getElementById('kg_' + hn).value;
+    if(!v){ showToast('ใส่ตัวเลขงบน้ำ (กก.) ก่อน', 'warning'); return; }
+    body.kg = v;
+  }
+  budPost('/hd/api/v1/aftercare/budgets/hn/' + encodeURIComponent(hn) + '/approve', body).then(x=>{
+    if(!x.ok){ showToast(x.d.error||'ไม่สำเร็จ', 'danger'); return; }
+    showToast('เห็นชอบงบน้ำ ' + x.d.approved_kg + ' กก.', 'success'); budLoad();
+  });
+}
+function budRevoke(hn){
+  if(!confirm('ยกเลิกงบน้ำที่เห็นชอบของ HN ' + hn + '?\n\nผู้ป่วยจะกลับไปใช้เกณฑ์ % น้ำหนักแห้งตามเดิม (ค่าที่ระบบเสนอยังอยู่)')) return;
+  budPost('/hd/api/v1/aftercare/budgets/hn/' + encodeURIComponent(hn) + '/revoke').then(x=>{
+    if(!x.ok){ showToast(x.d.error||'ไม่สำเร็จ', 'danger'); return; }
+    showToast('ยกเลิกแล้ว', 'success'); budLoad();
+  });
+}
+function budApproveAll(){
+  if(!confirm('เห็นชอบค่าที่ระบบเสนอทั้งชุด?\n\n• เฉพาะผู้ป่วยที่ระบบเสนอจากประวัติการฟอกของตัวเอง และยังไม่มีค่าที่เห็นชอบ\n• ตรวจตัวเลขในตารางก่อนกด — ยกเลิกรายคนได้ภายหลัง')) return;
+  budPost('/hd/api/v1/aftercare/budgets/approve-all', {basis:'personal'}).then(x=>{
+    if(!x.ok){ showToast(x.d.error||'ไม่สำเร็จ', 'danger'); return; }
+    showToast('เห็นชอบแล้ว ' + x.d.approved + ' ราย', 'success'); budLoad();
+  });
+}
+acStatus().then(()=>recLoad());
+</script>
+{% endblock %}

@@ -404,6 +404,34 @@
   </div>
 </div>
 
+<!-- 6 ธ.ค. 2569 (แพทย์อนุมัติ): 🌿 ดูแลหลังฟอก — คำถามหลังฟอก + งบน้ำส่วนตัว · หน้า /hd/aftercare -->
+<div class="card setting-card">
+  <div class="card-header"><span>🌿 คำถามหลังฟอก (ถามผู้ป่วยทาง LINE)</span><button class="btn btn-primary save-btn" onclick="['post_hd_recovery','post_hd_recovery_delay_h','post_hd_recovery_hns'].forEach(saveSetting)">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_post_hd_recovery"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — หลังจบรอบ ระบบส่ง LINE ถามเวลาฟื้นตัว + อาการ รอบละ 1 ครั้ง</option></select>
+    <div class="setting-desc">ผู้ป่วยกดลิงก์ตอบ 2 ข้อ · งดส่ง 21:00–07:00 · ไม่ถามซ้ำ · อาการอันตรายแจ้งกลุ่มพยาบาล · เคารพ PDPA · ดูคำตอบที่หน้า 🌿 ดูแลหลังฟอก · เพิ่มข้อความถึงผู้ป่วย 1 ฉบับต่อรอบ (นับในงบข้อความ)</div>
+    <div class="setting-status" id="status_post_hd_recovery"></div>
+  </div>
+  <div class="form-group">
+    <label>ถามหลังจบรอบกี่ชั่วโมง (1–12)</label>
+    <input type="number" step="0.5" min="1" max="12" class="form-control" id="setting_post_hd_recovery_delay_h" placeholder="3">
+    <div class="setting-status" id="status_post_hd_recovery_delay_h"></div>
+  </div>
+  <div class="form-group">
+    <label>กลุ่มนำร่อง — HN ที่จะถาม (คั่นด้วย , · เว้นว่าง = ทุกคน)</label>
+    <input type="text" class="form-control" id="setting_post_hd_recovery_hns" placeholder="เช่น 56001, 57040">
+    <div class="setting-status" id="status_post_hd_recovery_hns"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🎯 งบน้ำส่วนตัว</span><button class="btn btn-primary save-btn" onclick="saveSetting('fluid_budget')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_fluid_budget"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — ใช้งบน้ำที่แพทย์เห็นชอบ แทนเกณฑ์ % น้ำหนักแห้ง ในข้อความถึงผู้ป่วย</option></select>
+    <div class="setting-desc">ใช้เฉพาะผู้ป่วยที่แพทย์กด "เห็นชอบ" ในหน้า 🌿 ดูแลหลังฟอก → แท็บงบน้ำ · มีผลกับ (1) คำตอบเมื่อผู้ป่วยส่งน้ำหนักทาง LINE (2) สรุปหลังฟอก · ไม่ใช้คำนวณ UF · ไม่เพิ่มจำนวนข้อความ · คนที่ยังไม่เห็นชอบใช้เกณฑ์เดิม</div>
+    <div class="setting-status" id="status_fluid_budget"></div>
+  </div>
+</div>
+
 <!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด — หน้า /hd/registers -->
 <div class="card setting-card">
   <div class="card-header"><span>💉 ทะเบียนวัคซีน</span><button class="btn btn-primary save-btn" onclick="saveSetting('vaccine_register')">💾 บันทึก</button></div>
