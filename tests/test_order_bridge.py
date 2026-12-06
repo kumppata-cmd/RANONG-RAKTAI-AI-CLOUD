@@ -23,6 +23,10 @@ class _Cur:
         if s.startswith("SELECT id, drug_name, drug_category, dose, frequency, verify_status FROM hd_medication_orders"):
             self._rows = [(r["id"], r["drug_name"], r["drug_category"], r["dose"], r["frequency"], r["verify_status"])
                           for r in self.db.rows if r["patient_id"] == params[0] and r["is_active"] and r["verify_status"] != "rejected"]
+        elif s.startswith("SELECT id, drug_name, drug_category, dose, route, frequency, verify_status, notes FROM hd_medication_orders"):
+            # 7 ธ.ค. 2569 (ชุด 1): สะพานอ่านยาที่ใช้อยู่ผ่าน med_form.active_rows (มี route เพื่อแยกเหล็ก IV กับเหล็กกิน)
+            self._rows = [(r["id"], r["drug_name"], r["drug_category"], r["dose"], r.get("route") or "", r["frequency"], r["verify_status"], r.get("notes"))
+                          for r in self.db.rows if r["patient_id"] == params[0] and r["is_active"] and r["verify_status"] not in ("rejected", "merged", "ai_draft")]
         elif s.startswith("UPDATE hd_medication_orders SET is_active = FALSE"):
             for r in self.db.rows:
                 if r["id"] == params[1]:
@@ -120,7 +124,8 @@ class LabApTest(unittest.TestCase):
         db = _Conn([])
         res = ob.sync_lab_ap(db, 7, "iron_iv", "Iron sucrose 100 mg IV ทุกรอบฟอก ×10", "kamphon")
         self.assertEqual(db.rows[0]["drug_category"], "iron")
-        self.assertEqual(db.rows[0]["dose"], "100 mg IV")
+        self.assertEqual(db.rows[0]["dose"], "100 mg")           # 7 ธ.ค. 2569: ทางให้ (IV) แยกไปอยู่ช่อง route ไม่ปนในขนาดยา
+        self.assertEqual(db.rows[0]["frequency"], "ทุกรอบฟอก")
         self.assertEqual(db.rows[0]["verify_status"], "pending")
         self.assertEqual(db.rows[0]["route"], "IV")
         self.assertIn("รอยืนยัน", res["done"])
@@ -138,6 +143,53 @@ class LabApTest(unittest.TestCase):
         res = ob.sync_lab_ap(db, 7, "iron_hold", "TSAT 45%", "kamphon")
         self.assertEqual(res["ids"], [1])
         self.assertFalse(db.rows[0]["is_active"])
+        self.assertTrue(db.rows[1]["is_active"])
+
+    # ── 7 ธ.ค. 2569 (ชุด 1 — แก้บั๊ก): จับคู่ตามตัวยา ไม่ใช่กลุ่มยา ──
+    def test_iv_iron_never_overwrites_oral_iron(self):
+        db = _Conn([_row(1, 7, "Ferrous fumarate", "iron", "200 mg", freq="1x3 pc")])
+        res = ob.sync_lab_ap(db, 7, "iron_iv", "Venofer 100 mg iv ทุก 1 week ติดต่อกัน 3เดือน", "kamphon")
+        self.assertEqual((db.rows[0]["drug_name"], db.rows[0]["dose"], db.rows[0]["frequency"]), ("Ferrous fumarate", "200 mg", "1x3 pc"))
+        self.assertEqual(len(db.rows), 2)
+        self.assertEqual((db.rows[1]["drug_name"], db.rows[1]["dose"], db.rows[1]["route"], db.rows[1]["verify_status"]), ("Venofer", "100 mg", "IV", "pending"))
+        self.assertEqual(res["ids"], [2])
+
+    def test_vitamin_d2_never_overwrites_active_vitamin_d(self):
+        db = _Conn([_row(1, 7, "Calcitriol", "vitd", "0.25 mcg", freq="หลังฟอก")])
+        ob.sync_lab_ap(db, 7, "vitd_supp", "เพิ่มVitamin D2 2 cap oralทุกวันจันทร์", "kamphon")
+        self.assertEqual((db.rows[0]["dose"], db.rows[0]["frequency"]), ("0.25 mcg", "หลังฟอก"))
+        self.assertEqual((db.rows[1]["drug_name"], db.rows[1]["dose"], db.rows[1]["frequency"]), ("Vitamin D2", "2 cap", "ทุกวันจันทร์"))
+
+    def test_new_binder_never_overwrites_a_different_binder(self):
+        db = _Conn([_row(1, 7, "CaCO3", "binder", "1 tab", freq="tid")])
+        ob.sync_lab_ap(db, 7, "binder_up", "Sevelamer 800 mg 1 tab tid ac", "kamphon")
+        self.assertEqual(db.rows[0]["dose"], "1 tab")
+        self.assertEqual(db.rows[1]["drug_name"], "Sevelamer")
+
+    def test_same_iv_iron_updates_that_row_only(self):
+        db = _Conn([_row(1, 7, "Ferrous fumarate", "iron", "200 mg"), _row(2, 7, "Iron sucrose", "iron", "100 mg", freq="ทุกรอบฟอก")])
+        res = ob.sync_lab_ap(db, 7, "iron_iv", "Venofer 200 mg iv สัปดาห์ละครั้ง", "kamphon")
+        self.assertEqual(res["ids"], [2])
+        self.assertEqual((db.rows[1]["dose"], db.rows[1]["frequency"]), ("200 mg", "สัปดาห์ละครั้ง"))
+        self.assertEqual(db.rows[0]["dose"], "200 mg")
+        self.assertEqual(len(db.rows), 2)
+
+    def test_two_rows_of_same_drug_is_ambiguous_so_adds_draft(self):
+        db = _Conn([_row(1, 7, "Venofer", "iron", "100 mg"), _row(2, 7, "Iron sucrose", "iron", "100 mg")])
+        ob.sync_lab_ap(db, 7, "iron_iv", "Venofer 200 mg iv สัปดาห์ละครั้ง", "kamphon")
+        self.assertEqual([r["dose"] for r in db.rows[:2]], ["100 mg", "100 mg"])
+        self.assertEqual(db.rows[2]["verify_status"], "pending")
+
+    def test_iron_hold_stops_iv_iron_only(self):
+        db = _Conn([_row(1, 7, "Venofer", "iron", "100 mg"), _row(2, 7, "Ferrous fumarate", "iron", "200 mg")])
+        res = ob.sync_lab_ap(db, 7, "iron_hold", "งดเหล็ก IV จนกว่าจะตรวจซ้ำ", "kamphon")
+        self.assertEqual(res["ids"], [1])
+        self.assertTrue(db.rows[1]["is_active"])
+
+    def test_active_vitd_hold_keeps_d2(self):
+        db = _Conn([_row(1, 7, "Calcitriol", "vitd", "0.25 mcg"), _row(2, 7, "Vitamin D2", "vitd", "20,000 IU")])
+        res = ob.sync_lab_ap(db, 7, "vitd_active_hold", "ลด/งด active vitamin D", "kamphon")
+        self.assertEqual(res["ids"], [1])
         self.assertTrue(db.rows[1]["is_active"])
 
     def test_non_drug_actions_skipped(self):

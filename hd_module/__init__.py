@@ -313,6 +313,12 @@ def _run_hd_migrations():
                 fixes.extend(_dwo_sql)
             except Exception as _dwoe:  # noqa: BLE001
                 logger.warning("dw order boot table: %s", type(_dwoe).__name__)
+            # ── 7 ธ.ค. 2569 (แพทย์อนุมัติ): 💊 วันครบคอร์ส + วันนัดตรวจซ้ำ ของรายการยา (คอลัมน์ว่าง = ทำงานเหมือนเดิม)
+            try:
+                from .med_form import SQL as _mf_sql
+                fixes.extend(_mf_sql)
+            except Exception as _mfe:  # noqa: BLE001
+                logger.warning("med form boot columns: %s", type(_mfe).__name__)
             # ── Family Link: ญาติรับสรุปหลังฟอกทาง LINE (ผูกด้วยรหัสจากเจ้าหน้าที่) ──
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_family_codes (

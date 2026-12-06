@@ -2842,10 +2842,17 @@ def lab_ap_proposals():
               "action_th": lap.ACTION_TH.get(r[7], r[7]), "proposed": r[8], "rationale": r[9], "priority": r[10],
               "status": r[11], "created_at": r[12].isoformat() if r[12] else None, "decided_by": r[13],
               "decided_at": r[14].isoformat() if r[14] else None, "note": r[15], "relayed": bool(r[16])} for r in rows]
-    return jsonify({"items": items, "enabled": lap.is_enabled(get_setting_value), "protocol": _lab_ap_protocol()})
+    _mf_on, _mf_actions = False, []
+    try:
+        from . import med_form as _mf
+        _mf_on, _mf_actions = _mf.is_on(get_setting_value), sorted(_mf.GROUPS_FOR_ACTION)
+    except Exception:
+        pass
+    return jsonify({"items": items, "enabled": lap.is_enabled(get_setting_value), "protocol": _lab_ap_protocol(),
+                    "med_form": _mf_on, "med_actions": _mf_actions})
 
 
-def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, user_id=None, ip=""):
+def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, user_id=None, ip="", med=None):
     """แกนการตัดสิน (ใช้ทั้งหน้าเว็บและคำสั่ง LINE) → (payload, http_status)
     อนุมัติ → อัปเดตสถานะ + ส่งคำสั่งเข้ากลุ่มพยาบาลผ่านท่อ physician_order เดิม"""
     import os
@@ -2874,9 +2881,21 @@ def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, 
                         ("approved" if decision == "approve" else "rejected", (who or "")[:100], note, override, int(pid)))
             cur.execute("SELECT patient_id FROM hd_lab_proposals WHERE id = %s", (int(pid),))
             _pid_row = cur.fetchone()
+            # 7 ธ.ค. 2569 (ชุด 2 · ⚙️ ap_med_form): แพทย์ยืนยันฟอร์ม "ลงรายการยา" → ลงตามช่องที่ยืนยันทุกตัวอักษร ในธุรกรรมเดียวกับการอนุมัติ
+            # ฟอร์มไม่ผ่าน = ไม่อนุมัติ ไม่เขียนอะไร (แพทย์แก้แล้วกดใหม่) · ไม่ส่ง med / สวิตช์ปิด = ทางเดิม
+            _med_res = None
+            if decision == "approve" and med is not None and _pid_row:
+                from . import med_form as _mf
+                if _mf.is_on(get_setting_value) and row["action"] in _mf.GROUPS_FOR_ACTION:
+                    _med_res, _med_err = _mf.apply(cur, _pid_row[0], med, who, user_id=user_id)
+                    if _med_err:
+                        conn.rollback()
+                        return {"error": _med_err, "code": "med_form"}, 400
         # 29 พ.ย. 2569 (แพ็ก 4.1b): สะพาน → hd_medication_orders (สวิตช์ ap_sync_orders) — ใช้ทั้งหน้าเว็บและคำสั่ง LINE เพราะผ่านแกนนี้
         bridge = None
-        if decision == "approve" and _pid_row:
+        if _med_res is not None:
+            bridge = {"ids": _med_res["ids"], "stopped": _med_res["stopped"], "done": _med_res["done"], "form": True}
+        elif decision == "approve" and _pid_row:
             try:
                 from . import order_bridge as _ob
                 if _ob.is_enabled():
@@ -2894,6 +2913,8 @@ def lab_ap_apply_decision(pid, decision, who, note="", override="", relay=True, 
     if decision == "approve" and relay:
         try:
             txt = lap.nurse_order_text(row, who) + (f"\nหมายเหตุ: {note}" if note else "")
+            if _med_res is not None and _med_res.get("nurse_lines"):      # รายการยาที่ลงจริง (จากช่องที่แพทย์ยืนยัน)
+                txt += "\n" + "\n".join(_med_res["nurse_lines"])
             relayed = _relay_order("lab_ap", row.get("id") or pid, row.get("hn"), None, row.get("proposed") or "", who, txt) or {"sent": False}
             if relayed.get("sent"):
                 conn = psycopg2.connect(db_url, connect_timeout=5)
@@ -2918,8 +2939,88 @@ def lab_ap_decide(pid):
     data = request.get_json(silent=True) or {}
     who = g.get("hd_username") or str(g.get("hd_user_id") or "")
     body, status = lab_ap_apply_decision(pid, data.get("decision"), who, note=data.get("note"), override=data.get("proposed"),
-                                         relay=data.get("relay", True), user_id=g.get("hd_user_id"), ip=request.remote_addr or "")
+                                         relay=data.get("relay", True), user_id=g.get("hd_user_id"), ip=request.remote_addr or "",
+                                         med=data.get("med") if isinstance(data.get("med"), dict) else None)
     return jsonify(body), status
+
+
+@hd_bp.route("/lab-ap/proposals/<int:pid>/med-form", methods=["GET"])
+@require_role("physician", "admin")
+def lab_ap_med_form(pid):
+    """💊 7 ธ.ค. 2569 (ชุด 2 · ⚙️ ap_med_form): ข้อมูลตั้งต้นของฟอร์ม "ลงรายการยา" — ยาเดิมของผู้ป่วยในกลุ่มที่เกี่ยว + ค่าที่อ่านได้จากข้อความคำสั่ง
+    ?proposed= ข้อความที่แพทย์แก้ (ว่าง = ข้อความของข้อเสนอ) · ?note= หมายเหตุ · อ่านอย่างเดียว"""
+    from . import med_form as _mf
+    if not _mf.is_on(get_setting_value):
+        return jsonify({"enabled": False, "is_med": False})
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT l.patient_id, l.hn, p.patient_name, l.action, l.proposed, l.status, l.trigger_text
+                           FROM hd_lab_proposals l JOIN hd_patient_mapping p ON p.id = l.patient_id WHERE l.id = %s""", (pid,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "not found"}), 404
+            if r[5] != "pending":
+                return jsonify({"error": f"already {r[5]}"}), 409
+            text = (request.args.get("proposed") or "").strip() or (r[4] or "")
+            out = _mf.form_data(cur, r[0], r[3], text, request.args.get("note") or "")
+        conn.rollback()
+    finally:
+        conn.close()
+    from . import lab_autopilot as lap
+    out.update({"enabled": True, "id": pid, "hn": r[1], "name": r[2], "action": r[3], "action_th": lap.ACTION_TH.get(r[3], r[3]),
+                "text": text, "trigger_text": r[6] or "", "today": _thai_today().isoformat()})
+    return jsonify(out)
+
+
+@hd_bp.route("/med-reviews", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def med_reviews_list():
+    """⏰ 7 ธ.ค. 2569 (ชุด 3): ยาที่ครบคอร์ส / ถึงนัดตรวจซ้ำ (รวมที่จะถึงใน 7 วัน) — ให้แพทย์ตัดสิน · ระบบไม่หยุดยาเอง"""
+    from . import med_form as _mf
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"items": [], "error": "no db"})
+    try:
+        with conn.cursor() as cur:
+            items = _mf.due_list(cur, _thai_today())
+        conn.commit()
+    except Exception as e:
+        logger.warning("med reviews list: %s", e)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        items = []
+    finally:
+        conn.close()
+    return jsonify({"items": items, "soon_days": _mf.DUE_SOON_DAYS})
+
+
+@hd_bp.route("/med-reviews/<int:oid>", methods=["POST"])
+@require_role("physician", "admin")
+def med_review_action(oid):
+    """แพทย์ตัดสินเมื่อถึงกำหนด: stop | extend(weeks) | ongoing | recheck_done | recheck_snooze(weeks)"""
+    from . import med_form as _mf
+    body = request.get_json(silent=True) or {}
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            msg, err = _mf.review(cur, oid, body.get("action"), who, weeks=body.get("weeks"), user_id=g.get("hd_user_id"), today=_thai_today())
+            if err:
+                conn.rollback()
+                return jsonify({"error": err}), 400
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action=f"med.review_{body.get('action')}", resource_type="medication_order", resource_id=oid,
+               new_values={"weeks": body.get("weeks"), "result": msg}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "message": msg})
 
 
 def lab_ap_line_command(text, who_label):
@@ -14500,6 +14601,7 @@ def update_settings():
         "post_hd_recovery", "post_hd_recovery_delay_h",   # 6 ธ.ค. 2569: 🌿 คำถามหลังฟอก (ค่าเริ่ม off)
         "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
+        "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)

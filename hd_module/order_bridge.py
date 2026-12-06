@@ -138,30 +138,50 @@ DEFAULT_NAME = {"iron": "Iron sucrose", "binder": "Phosphate binder", "vitd": "V
 DEFAULT_ROUTE = {"iron": "IV", "binder": "PO", "vitd": "PO"}
 
 
+# 7 ธ.ค. 2569 (ชุด 1 — แก้บั๊ก แพทย์อนุมัติ): จับคู่ตาม "ตัวยา + ทางให้" (med_form.ident) ไม่ใช่กลุ่มยา
+#   เดิม: แก้แถวแรกของกลุ่ม → สั่ง Venofer IV ไปแก้ขนาดของเหล็กชนิดกิน · สั่ง Vitamin D2 ไปแก้แถว calcitriol · งดเหล็ก IV ไปปิดเหล็กกินด้วย
+#   ใหม่: ตรงตัวยาเดียวกัน "แถวเดียว" จึงแก้ขนาด/ความถี่ · ไม่ตรง หรือกำกวม → เพิ่มร่างใหม่ (ไม่เขียนทับยาคนละตัว)
+#         งดเหล็ก IV → ปิดเฉพาะเหล็ก IV · งด active vitamin D → ปิดเฉพาะ active vitamin D (ไม่แตะ D2/D3) · binder_hold เหมือนเดิม
+STOP_IDENT = {"iron_hold": ("iron_iv",), "vitd_active_hold": ("vitd_active",)}
+
+
 def sync_lab_ap(conn, patient_id, action, proposed_text, who):
     spec = LAB_ACTION_GROUP.get(action)
     if not spec:
         return {"skipped": f"action {action} ไม่ใช่ยาประจำ"}
     grp, mode = spec
     try:
+        from . import med_form as _mf
         with conn.cursor() as cur:
             cur.execute("SAVEPOINT ob")
             try:
-                rows = _active_rows(cur, patient_id, grp)
+                rows = _mf.active_rows(cur, patient_id, (grp,))
                 if mode == "stop":
-                    ids = _deactivate(cur, rows, _note(who, f"{action}: {proposed_text or ''}"))
+                    only = STOP_IDENT.get(action)
+                    targets = [r for r in rows if (only is None or r["ident"] in only)]
+                    reason = _note(who, f"{action}: {proposed_text or ''}")
+                    for r in targets:
+                        cur.execute("UPDATE hd_medication_orders SET is_active = FALSE, stop_reason = %s, updated_at = NOW() WHERE id = %s",
+                                    (reason[:200], r["id"]))
+                    ids = [r["id"] for r in targets]
                     cur.execute("RELEASE SAVEPOINT ob")
-                    return {"ids": ids, "done": f"ปิดแถว {grp} {len(ids)} รายการ" if ids else f"ไม่มีแถว {grp} ที่ active ให้ปิด"}
+                    return {"ids": ids, "done": f"ปิดแถว {grp} {len(ids)} รายการ" if ids else f"ไม่มีแถว {grp} ที่ตรงตัวยาให้ปิด"}
+                sug = _mf.suggest(proposed_text)
                 name, dose, freq = parse_proposed(proposed_text, DEFAULT_NAME[grp])
-                if rows:
-                    r = rows[0]
+                dose, freq = (sug["dose"] or dose)[:50], (sug["frequency"] or freq)[:50]
+                same = [r for r in rows if sug["ident"] and r["ident"] == sug["ident"]]
+                if len(same) == 1:
+                    r = same[0]
                     cur.execute("UPDATE hd_medication_orders SET dose = COALESCE(NULLIF(%s,''), dose), frequency = COALESCE(NULLIF(%s,''), frequency), "
-                                "notes = %s, updated_at = NOW() WHERE id = %s", (dose, freq, _note(who, f"{action}: {proposed_text or ''}"), r[0]))
+                                "notes = %s, updated_at = NOW() WHERE id = %s",
+                                (dose, freq, _note(who, f"{action}: {proposed_text or ''} · เดิม: {r['dose']} {r['frequency']}".strip()), r["id"]))
                     cur.execute("RELEASE SAVEPOINT ob")
-                    return {"ids": [r[0]], "done": f"แก้แถว {r[1]} → {dose or r[3]} {freq or r[4] or ''}".strip()}
-                rid = _insert(cur, patient_id, name, grp, dose, DEFAULT_ROUTE[grp], freq, _note(who, f"{action}: {proposed_text or ''}"))
+                    return {"ids": [r["id"]], "done": f"แก้แถว {r['drug']} → {dose or r['dose']} {freq or r['frequency'] or ''}".strip()}
+                name = (sug["drug_name"] or name)[:100]
+                rid = _insert(cur, patient_id, name, grp, dose, sug["route"] or DEFAULT_ROUTE[grp], freq, _note(who, f"{action}: {proposed_text or ''}"))
                 cur.execute("RELEASE SAVEPOINT ob")
-                return {"ids": [rid], "done": f"สร้างร่าง {name} {dose} {freq} (รอยืนยัน)".strip()}
+                why = "" if not rows else " — ไม่เขียนทับยาเดิมที่เป็นคนละตัว/กำกวม"
+                return {"ids": [rid], "done": f"สร้างร่าง {name} {dose} {freq} (รอยืนยัน){why}".strip()}
             except Exception as e:  # noqa: BLE001
                 cur.execute("ROLLBACK TO SAVEPOINT ob")
                 logger.warning("order_bridge lab_ap: %s", e)

@@ -419,6 +419,14 @@
   </div>
 </div>
 <div class="card setting-card">
+  <div class="card-header"><span>💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order</span><button class="btn btn-primary save-btn" onclick="saveSetting('ap_med_form')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_ap_med_form"><option value="off">ปิด (ค่าเริ่มต้น) — กดอนุมัติแล้วส่งพยาบาลทันทีเหมือนเดิม</option><option value="on">เปิด — กดอนุมัติแล้วขึ้นฟอร์มให้ยืนยัน ชื่อยา · ขนาด · ทางให้ · ความถี่ · ระยะเวลา · นัดตรวจซ้ำ</option></select>
+    <div class="setting-desc">เปิดแล้ว: ที่ Autopilot แท็บ 🧪 Lab→Order เมื่อกด "อนุมัติ + ส่งพยาบาล" ในคำสั่งที่เป็นยา (เหล็ก · ยาจับฟอสเฟต · วิตามินดี · Ca) ระบบเติมฟอร์มจากข้อความคำสั่งให้ แพทย์ตรวจ/แก้แล้วกดยืนยันครั้งเดียว → <b>ลงรายการยาตามช่องที่ยืนยันทุกตัวอักษร</b> (เลือกได้: เพิ่มยาใหม่ / แก้ยาเดิมตัวที่เลือก / ไม่ลงรายการยา / หยุดยาเดิม) และส่งรายการเดียวกันให้พยาบาล · ใส่ "ให้นาน" หรือ "นัดตรวจซ้ำ" แล้ว เมื่อถึงกำหนดจะขึ้น "⏰ ยาถึงกำหนดทบทวน" ที่แท็บเดียวกัน (ระบบไม่หยุดยาเอง) · คำสั่งอนุมัติทาง LINE ยังใช้ทางเดิม</div>
+    <div class="setting-status" id="status_ap_med_form"></div>
+  </div>
+</div>
+<div class="card setting-card">
   <div class="card-header"><span>🎯 ปรับ Dry weight: แพทย์สั่ง → พยาบาลยืนยัน</span><button class="btn btn-primary save-btn" onclick="saveSetting('dw_nurse_confirm')">💾 บันทึก</button></div>
   <div class="form-group">
     <select class="form-control" id="setting_dw_nurse_confirm"><option value="off">ปิด (ค่าเริ่มต้น) — แพทย์แก้/อนุมัติ DW แล้วมีผลทันทีเหมือนเดิม</option><option value="on">เปิด — DW ที่แพทย์สั่งจะมีผลเมื่อพยาบาลกดยืนยันที่หน้าเริ่มฟอก</option></select>

@@ -38,6 +38,16 @@
 .esa-empty{padding:28px;text-align:center;color:var(--fg-muted);font-size:.9rem;background:var(--bg-card);border:1px dashed var(--border);border-radius:var(--radius-sm)}
 .esa-note{font-size:.72rem;color:var(--fg-muted);margin-top:12px}
 @media (max-width:640px){.esa-item{grid-template-columns:1fr}.esa-act{min-width:0}}
+  .mf-l{display:block;font-size:.78rem;font-weight:700;color:var(--fg-muted);margin:8px 0 2px}
+  .mf-sub{font-size:.8rem;color:var(--fg-muted);margin-top:2px}
+  .mf-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .mf-prev{margin-top:10px;border:2px solid var(--primary,#2b6cb0);border-radius:10px;padding:8px 10px;font-size:.9rem;font-weight:700;color:var(--fg);background:var(--bg)}
+  .mf-prev small{display:block;font-weight:400;color:var(--fg-muted);font-size:.74rem}
+  .mf-stop{display:flex;gap:8px;align-items:flex-start;font-size:.85rem;margin-top:4px;color:var(--fg)}
+  .mr-box{border:1px solid #d97706;background:#fffbeb;color:#78350f;border-radius:12px;padding:10px 12px;margin:8px 0}
+  .mr-item{border-top:1px dashed #d9770666;padding:6px 0}
+  .mr-item .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+  .mr-item .btn{padding:4px 10px;font-size:.8rem;min-height:0}
 </style>
 {% endblock %}
 
@@ -65,6 +75,42 @@
   <button data-tab="laball" onclick="setTab('laball')">🧪 ประวัติ Lab→Order</button>
 </div>
 <div id="dwOrders"></div>
+<div id="medReviews"></div>
+<!-- 💊 7 ธ.ค. 2569 (ชุด 2 · ⚙️ ap_med_form): ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order — สวิตช์ปิด = ไม่ถูกเปิด -->
+<div class="modal-overlay" id="mfOverlay">
+  <div class="modal" style="max-height:92vh;overflow-y:auto">
+    <div class="modal-title">💊 ลงรายการยา — <span id="mfWho"></span></div>
+    <div class="mf-sub" id="mfTrig"></div>
+    <label class="mf-l">คำสั่งถึงพยาบาล (ส่งตามนี้)</label>
+    <textarea id="mfText" class="form-control" rows="2" maxlength="400"></textarea>
+    <label class="mf-l">ลงรายการยาอย่างไร</label>
+    <select id="mfMode" class="form-control" onchange="mfSync(true)"></select>
+    <div id="mfOld" class="mf-sub"></div>
+    <div id="mfFields">
+      <label class="mf-l">ชื่อยา</label>
+      <input id="mfName" class="form-control" maxlength="100" oninput="mfSync()" placeholder="เช่น Venofer, Vitamin D2, CaCO3 (1.5)">
+      <div class="mf-row">
+        <div><label class="mf-l">ขนาด</label><input id="mfDose" class="form-control" maxlength="50" oninput="mfSync()" placeholder="เช่น 100 mg, 2 cap"></div>
+        <div><label class="mf-l">ทางให้</label><select id="mfRoute" class="form-control" onchange="mfSync()"><option value="">— เลือก —</option><option>IV</option><option>PO</option><option>SC</option><option>IM</option></select></div>
+      </div>
+      <label class="mf-l">ความถี่</label>
+      <input id="mfFreq" class="form-control" maxlength="50" oninput="mfSync()" placeholder="เช่น ทุกวันจันทร์, สัปดาห์ละครั้ง, tid pc, หลังฟอก">
+      <div class="mf-row">
+        <div><label class="mf-l">ให้นาน (สัปดาห์)</label><input id="mfWeeks" class="form-control" type="number" inputmode="numeric" min="1" max="104" oninput="mfSync()" placeholder="ว่าง = ต่อเนื่อง"></div>
+        <div><label class="mf-l">นัดตรวจซ้ำ อีก (สัปดาห์)</label><input id="mfReWeeks" class="form-control" type="number" inputmode="numeric" min="1" max="104" oninput="mfSync()" placeholder="ว่าง = ไม่นัด"></div>
+      </div>
+      <label class="mf-l">ตรวจซ้ำอะไร</label>
+      <input id="mfReNote" class="form-control" maxlength="120" oninput="mfSync()" placeholder="เช่น Iron profile, Ca/P/PTH">
+    </div>
+    <div id="mfStops"></div>
+    <div id="mfPreview" class="mf-prev"></div>
+    <div id="mfErr" style="color:#b91c1c;font-weight:700;font-size:.85rem;margin-top:6px"></div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="mfClose()">ยกเลิก</button>
+      <button class="btn btn-primary" id="mfOk" onclick="mfSubmit()">✓ ยืนยัน</button>
+    </div>
+  </div>
+</div>
 <div class="esa-list" id="list"><div class="esa-empty">กำลังโหลด…</div></div>
 <div class="esa-note" id="dwNote" style="display:none">🎯 <b>Dry Weight Autopilot</b> ทบทวนทุกเช้า 07:00 จาก 10 รอบล่าสุด: น้ำหนักหลังฟอกเทียบ DW, IDH/ตะคริว, BP หลังฟอก, บวม, UF ไม่ถึงเป้า → <b>เสนอ</b> ปรับ ±0.5 kg พร้อมเหตุผล · DW ในระบบเปลี่ยนเมื่อแพทย์กด ✓ เท่านั้น (แก้ตัวเลขก่อนกดได้) แล้วแจ้งกลุ่มพยาบาล · เว้นอย่างน้อย 21 วันหลังตัดสินใจครั้งล่าสุด</div>
 <div class="esa-note" id="labNote" style="display:none">🧪 <b>Lab-to-Order Autopilot</b> (27 พ.ย. 2569) เมื่อมีผลแล็บใหม่ที่ยืนยันแล้ว ระบบ <b>เสนอ</b> คำสั่งตามโปรโตคอลที่แพทย์ตั้งใน ⚙️: เหล็ก IV (TSAT/Ferritin), Ca/P/PTH (binder, active vit D, cinacalcet), วิตามินดี, HBV booster (anti-HBs ต่ำ), HBsAg/anti-HCV บวกใหม่ → แพทย์แก้ข้อความ/กด ✓ แล้วระบบส่งคำสั่งเข้ากลุ่มพยาบาลทันที · ไม่มีอะไรถูกสั่งเอง · เว้น min interval ต่อหมวดหลังตัดสิน</div>
@@ -101,6 +147,7 @@ function setTab(t){ tab = t; document.querySelectorAll('.esa-tabs button').forEa
 /* 🧪 Lab→Order (ว้าว B ระยะ 1) */
 const PRI_TH = {urgent:'🚨 ด่วน', routine:'ปกติ'};
 async function loadLab(){
+  try{ loadMedReviews(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/lab-ap/proposals?status=' + (tab==='laball'?'all':'pending'));
@@ -111,6 +158,7 @@ async function loadLab(){
       `<span>P &gt; <b>${p.lab_ap_p_high}</b> · Ca <b>${p.lab_ap_ca_low}–${p.lab_ap_ca_high}</b> · PTH <b>${p.lab_ap_pth_low}–${p.lab_ap_pth_high}</b></span>` +
       `<span>VitD &lt; <b>${p.lab_ap_vitd_low}</b> · anti-HBs &lt; <b>${p.lab_ap_antihbs_low}</b></span><span>เว้น <b>${p.lab_ap_min_interval_days}</b> วัน/หมวด</span>`;
     const items = d.items || [];
+    LAB_FORM = !!d.med_form; LAB_FORM_ACTIONS = d.med_actions || []; LAB_ITEMS = {}; items.forEach(it=>{ LAB_ITEMS[it.id] = it; });
     if (tab==='lab') document.getElementById('cntLab').textContent = items.length ? `(${items.length})` : '';
     if (!items.length){ list.innerHTML = `<div class="esa-empty">${tab==='lab'?'✅ ไม่มีข้อเสนอจากแล็บรออนุมัติ':'ยังไม่มีประวัติ'}</div>`; return; }
     list.innerHTML = items.map(it=>{
@@ -139,7 +187,134 @@ async function loadLab(){
     }).join('');
   }catch(e){ list.innerHTML = `<div class="esa-empty">โหลดไม่สำเร็จ: ${esc(e.message||e)}</div>`; }
 }
-async function decideLab(id, decision){
+/* 💊 7 ธ.ค. 2569 (ชุด 2 · ⚙️ ap_med_form): อนุมัติคำสั่งที่เป็นยา → เปิดฟอร์ม "ลงรายการยา" ให้แพทย์ยืนยันทุกช่องก่อน · สวิตช์ปิด = ทางเดิม */
+let LAB_FORM = false, LAB_FORM_ACTIONS = [], LAB_ITEMS = {}, MF = null;
+function mfDate(weeks){ if(!weeks) return ''; const d = new Date(MF.today+'T00:00:00'); d.setDate(d.getDate()+7*weeks); return d.toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'2-digit'}); }
+function mfVal(id){ return (document.getElementById(id).value||'').replace(/\s+/g,' ').trim(); }
+function mfModeVal(){ const v = document.getElementById('mfMode').value; return v.indexOf('update:')===0 ? {mode:'update', order_id: parseInt(v.slice(7),10)} : {mode: v}; }
+function mfRead(){
+  const m = mfModeVal();
+  const stop_ids = Array.from(document.querySelectorAll('#mfStops input:checked')).map(x=>parseInt(x.value,10)).filter(x=>x!==m.order_id);
+  return Object.assign(m, {drug_name: mfVal('mfName'), dose: mfVal('mfDose'), route: document.getElementById('mfRoute').value, frequency: mfVal('mfFreq'),
+    course_weeks: parseInt(document.getElementById('mfWeeks').value,10)||null, recheck_weeks: parseInt(document.getElementById('mfReWeeks').value,10)||null,
+    recheck_note: mfVal('mfReNote'), stop_ids});
+}
+function mfLine(m){
+  let t = [m.drug_name, m.dose, m.route, m.frequency].filter(Boolean).join(' ');
+  if(m.course_weeks) t += ' · '+m.course_weeks+' สัปดาห์ (ถึง '+mfDate(m.course_weeks)+')';
+  if(m.recheck_weeks) t += ' · ตรวจซ้ำ '+(m.recheck_note?m.recheck_note+' ':'')+mfDate(m.recheck_weeks);
+  return t;
+}
+function mfSync(modeChanged){
+  if(!MF) return;
+  const m0 = mfModeVal();
+  const row = m0.mode==='update' ? (MF.rows||[]).find(r=>r.id===m0.order_id) : null;
+  if(modeChanged && row){      /* เลือกแก้ยาเดิม: ช่องที่ยังว่างเติมจากยาเดิม (ช่องที่มีค่าแล้วไม่แตะ) */
+    const fill = (id, v)=>{ const el = document.getElementById(id); if(!el.value && v) el.value = v; };
+    fill('mfName', row.drug); fill('mfDose', row.dose); fill('mfFreq', row.frequency);
+    if(!document.getElementById('mfRoute').value && ['IV','PO','SC','IM'].includes((row.route||'').toUpperCase())) document.getElementById('mfRoute').value = row.route.toUpperCase();
+  }
+  document.getElementById('mfFields').style.display = m0.mode==='none' ? 'none' : '';
+  document.getElementById('mfOld').innerHTML = row ? 'ยาเดิม: <b>'+esc([row.drug,row.dose,row.route,row.frequency].filter(Boolean).join(' '))+'</b> → จะถูกแก้เป็นค่าด้านล่าง' : '';
+  document.querySelectorAll('#mfStops input').forEach(x=>{ const same = row && parseInt(x.value,10)===row.id; x.disabled = !!same; if(same) x.checked = false; });
+  const m = mfRead();
+  const stops = m.stop_ids.map(id=>{ const r=(MF.rows||[]).find(x=>x.id===id); return r?[r.drug,r.dose,r.route,r.frequency].filter(Boolean).join(' '):''; }).filter(Boolean);
+  let h = '';
+  if(m.mode==='new') h += '➕ เพิ่มยาใหม่: '+esc(mfLine(m));
+  else if(m.mode==='update') h += '✏️ แก้ยาเดิมเป็น: '+esc(mfLine(m));
+  else h += 'ไม่ลงรายการยา — ส่งคำสั่งถึงพยาบาลอย่างเดียว';
+  if(stops.length) h += '<br>⛔ หยุดยา: '+esc(stops.join(' , '));
+  h += '<small>รายการยาจะถูกบันทึกตามบรรทัดนี้ทุกตัวอักษร และส่งให้พยาบาลพร้อมคำสั่ง</small>';
+  document.getElementById('mfPreview').innerHTML = h;
+  document.getElementById('mfErr').textContent = '';
+}
+async function mfOpen(id){
+  const s = document.getElementById('runStatus');
+  const proposed = (document.getElementById('lprop_'+id)||{}).value || '';
+  const note = (document.getElementById('lnote_'+id)||{}).value || '';
+  try{
+    const r = await hdFetch(`/hd/api/v1/lab-ap/proposals/${id}/med-form?proposed=${encodeURIComponent(proposed)}&note=${encodeURIComponent(note)}`);
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error||r.status);
+    if(!d.enabled || !d.is_med) return decideLab(id, 'approve', true);      /* สวิตช์เพิ่งถูกปิด/ไม่ใช่คำสั่งยา → ทางเดิม */
+    MF = d; MF.note = note;
+    document.getElementById('mfWho').textContent = (d.name||'')+' HN '+(d.hn||'');
+    document.getElementById('mfTrig').textContent = (d.action_th||'')+' · '+(d.trigger_text||'');
+    document.getElementById('mfText').value = d.text || '';
+    const g = d.suggest || {};
+    document.getElementById('mfName').value = g.drug_name||''; document.getElementById('mfDose').value = g.dose||'';
+    document.getElementById('mfRoute').value = g.route||''; document.getElementById('mfFreq').value = g.frequency||'';
+    document.getElementById('mfWeeks').value = g.course_weeks||''; document.getElementById('mfReWeeks').value = g.recheck_weeks||''; document.getElementById('mfReNote').value = g.recheck_note||'';
+    const rows = d.rows || [];
+    const lab = r0=>esc([r0.drug,r0.dose,r0.route,r0.frequency].filter(Boolean).join(' '));
+    document.getElementById('mfMode').innerHTML = '<option value="new">➕ เพิ่มเป็นยาใหม่</option>' +
+      rows.map(r0=>`<option value="update:${r0.id}">✏️ แก้ยาเดิม: ${lab(r0)}</option>`).join('') + '<option value="none">ไม่ลงรายการยา (ส่งพยาบาลอย่างเดียว)</option>';
+    document.getElementById('mfMode').value = d.default_mode==='update' && d.default_order_id ? 'update:'+d.default_order_id : d.default_mode;
+    const pre = d.default_stop_ids || [];
+    document.getElementById('mfStops').innerHTML = rows.length ? '<label class="mf-l">หยุดยาเดิม (ติ๊กเฉพาะที่ต้องการหยุด)</label>' +
+      rows.map(r0=>`<label class="mf-stop"><input type="checkbox" value="${r0.id}" ${pre.includes(r0.id)?'checked':''} onchange="mfSync()"> <span>${lab(r0)}</span></label>`).join('') : '';
+    mfSync(true);
+    document.getElementById('mfOverlay').classList.add('show');
+  }catch(e){ s.textContent = '❌ ' + (e.message||e); }
+}
+function mfClose(){ document.getElementById('mfOverlay').classList.remove('show'); MF = null; }
+async function mfSubmit(){
+  if(!MF) return;
+  const m = mfRead(); const err = document.getElementById('mfErr');
+  if(m.mode!=='none'){
+    if(!m.drug_name){ err.textContent = 'กรุณาระบุชื่อยา'; return; }
+    if(!m.dose){ err.textContent = 'กรุณาระบุขนาดยา'; return; }
+    if(!m.route){ err.textContent = 'กรุณาเลือกทางให้ยา'; return; }
+    if(!m.frequency){ err.textContent = 'กรุณาระบุความถี่'; return; }
+  }
+  const btn = document.getElementById('mfOk'); btn.disabled = true;
+  const s = document.getElementById('runStatus');
+  try{
+    const r = await hdFetch(`/hd/api/v1/lab-ap/proposals/${MF.id}/decide`, {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({decision:'approve', proposed: mfVal('mfText'), note: MF.note||'', med: m})});
+    const d = await r.json();
+    if(!r.ok){ err.textContent = d.error || ('ไม่สำเร็จ ('+r.status+')'); return; }
+    s.textContent = '✅ อนุมัติแล้ว — ' + ((d.orders&&d.orders.done)||'') + (d.relayed_to_nurses ? ' · ส่งเข้ากลุ่มพยาบาลแล้ว' : ' · ⚠️ ยังไม่ถึงกลุ่มพยาบาล โปรดแจ้งเอง');
+    mfClose(); loadLab();
+  }catch(e){ err.textContent = 'ไม่สำเร็จ: ' + (e.message||e); }
+  finally{ btn.disabled = false; }
+}
+/* ⏰ 7 ธ.ค. 2569 (ชุด 3): ยาที่ครบคอร์ส / ถึงนัดตรวจซ้ำ — แพทย์ตัดสิน (ระบบไม่หยุดยาเอง) · ไม่มีรายการ = ไม่แสดง */
+function mrWhen(days){ return days<0 ? 'เลยมา '+(-days)+' วัน' : (days===0 ? 'วันนี้' : 'อีก '+days+' วัน'); }
+async function loadMedReviews(){
+  const box = document.getElementById('medReviews'); if(!box) return;
+  if(!(typeof tab==='string' && tab.indexOf('lab')===0)){ box.innerHTML = ''; return; }
+  try{
+    const r = await hdFetch('/hd/api/v1/med-reviews'); const d = await r.json(); const items = d.items || [];
+    if(!items.length){ box.innerHTML = ''; return; }
+    const can = (ROLE==='physician'||ROLE==='admin');
+    box.innerHTML = '<div class="mr-box"><b>⏰ ยาถึงกำหนดทบทวน ('+items.length+')</b>' + items.map(it=>{
+      let h = `<div class="mr-item"><div><b>${esc(it.name)}</b> <small>HN ${esc(it.hn)}</small> — ${esc(it.drug)}</div>`;
+      if(it.course_end) h += `<div>📅 ครบคอร์ส ${fmtDate(it.course_end)} (${mrWhen(it.course_days)})</div>` + (can?`<div class="row">
+          <button class="btn btn-primary" onclick="medReview(${it.id},'stop')">หยุดยา (ครบคอร์ส)</button>
+          <button class="btn btn-secondary" onclick="medReview(${it.id},'extend')">ให้ต่ออีก…สัปดาห์</button>
+          <button class="btn btn-secondary" onclick="medReview(${it.id},'ongoing')">ให้ต่อเนื่อง</button></div>`:'');
+      if(it.recheck_date) h += `<div>🧪 นัดตรวจซ้ำ ${esc(it.recheck_note||'')} ${fmtDate(it.recheck_date)} (${mrWhen(it.recheck_days)})</div>` + (can?`<div class="row">
+          <button class="btn btn-primary" onclick="medReview(${it.id},'recheck_done')">ตรวจแล้ว / รับทราบ</button>
+          <button class="btn btn-secondary" onclick="medReview(${it.id},'recheck_snooze')">เลื่อน…สัปดาห์</button></div>`:'');
+      return h + '</div>'; }).join('') + '</div>';
+  }catch(e){ box.innerHTML = ''; }
+}
+async function medReview(id, action){
+  let weeks = null;
+  if(action==='extend' || action==='recheck_snooze'){
+    const v = prompt(action==='extend' ? 'ให้ยาต่ออีกกี่สัปดาห์?' : 'เลื่อนนัดตรวจซ้ำอีกกี่สัปดาห์?', '4'); if(v===null) return;
+    weeks = parseInt(v,10); if(!weeks || weeks<1){ alert('กรุณาใส่จำนวนสัปดาห์เป็นตัวเลข'); return; }
+  } else if(action==='stop'){ if(!confirm('ยืนยันหยุดยานี้ (ครบคอร์ส)?')) return; }
+  const s = document.getElementById('runStatus');
+  try{
+    const r = await hdFetch('/hd/api/v1/med-reviews/'+id, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, weeks})});
+    const d = await r.json(); if(!r.ok) throw new Error(d.error||r.status);
+    s.textContent = '✅ ' + (d.message||'บันทึกแล้ว'); loadMedReviews();
+  }catch(e){ s.textContent = '❌ ' + (e.message||e); }
+}
+async function decideLab(id, decision, skipForm){
+  if(decision==='approve' && !skipForm && LAB_FORM && LAB_ITEMS[id] && LAB_FORM_ACTIONS.includes(LAB_ITEMS[id].action)) return mfOpen(id);
   const proposed = (document.getElementById('lprop_'+id)||{}).value || '';
   const note = (document.getElementById('lnote_'+id)||{}).value || '';
   const s = document.getElementById('runStatus');
@@ -154,6 +329,7 @@ async function decideLab(id, decision){
 
 async function loadDw(){
   try{ loadDwOrders(); }catch(e){}
+  try{ loadMedReviews(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/dw/proposals?status=' + (tab==='dwall'?'all':'pending'));
@@ -231,6 +407,7 @@ function fmtDate(iso){ if(!iso) return ''; const d=new Date(iso); return d.toLoc
 
 async function load(){
   try{ loadDwOrders(); }catch(e){}
+  try{ loadMedReviews(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/esa/proposals?status=' + (tab==='all'?'all':'pending'));
