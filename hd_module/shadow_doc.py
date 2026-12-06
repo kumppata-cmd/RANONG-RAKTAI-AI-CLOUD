@@ -499,8 +499,14 @@ def list_findings(conn, status="open", limit=300):
     with conn.cursor() as cur:
         cur.execute(TABLE_SQL)
         conn.commit()
-        where = "WHERE f.status IN ('open','ack')" if status == "open" else ("" if status == "all" else "WHERE f.status = %s")
-        params = () if status in ("open", "all") else (status,)
+        # 6 ธ.ค. 2569 (แพทย์แจ้ง: กดรับทราบแล้วรายการไม่หาย): "unack" = เฉพาะที่ยังไม่ได้รับทราบ (ค่าเริ่มต้นของหน้า)
+        # "open" คงความหมายเดิม = ที่ยังติดตามอยู่ทั้งหมด (รวมรับทราบแล้ว)
+        if status == "unack":
+            status = "open_only"
+        where = ("WHERE f.status IN ('open','ack')" if status == "open" else
+                 "WHERE f.status = 'open'" if status == "open_only" else
+                 "" if status == "all" else "WHERE f.status = %s")
+        params = () if status in ("open", "open_only", "all") else (status,)
         cur.execute(f"""SELECT f.id, f.patient_id, f.hn, p.patient_name, f.rule, f.severity, f.text, f.first_seen, f.last_seen,
                                f.last_pushed, f.push_count, f.status, f.ack_by, f.ack_note
                         FROM hd_shadow_findings f LEFT JOIN hd_patient_mapping p ON p.id = f.patient_id

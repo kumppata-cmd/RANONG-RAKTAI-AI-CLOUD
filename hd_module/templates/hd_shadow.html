@@ -22,10 +22,11 @@
     <div style="flex:1;min-width:240px;font-size:.86rem;color:var(--fg-muted)">
       ทุกเช้า (<span id="sdHour">06</span>:30) ระบบอ่านผู้ป่วยทุกคน — แล็บล่าสุด · ยาปัจจุบัน · 10 รอบฟอกล่าสุด · IDWG · IDH · access · alert ค้าง — แล้วส่ง LINE แพทย์ 1:1 เฉพาะคนที่ "ควรคิดถึง" คนละ 1–2 บรรทัด
       · ประเด็นเดิมไม่ส่งซ้ำภายใน <span id="sdQuiet">7</span> วัน เว้นแต่แย่ลง · หายไปเองเมื่อข้อมูลดีขึ้น · <b>ข้อสังเกต ไม่ใช่คำสั่งรักษา</b>
+      <br>👍 <b>รับทราบ</b> = เห็นแล้ว รายการย้ายไปหมวด "รับทราบแล้ว" ระบบยังติดตามและเตือนซ้ำตามรอบ (กลับมาที่นี่ถ้าแย่ลง) · 🔕 <b>ปิดประเด็น</b> = ไม่เตือนซ้ำ เว้นแต่แย่ลง
       <span id="sdSwitch"></span>
     </div>
     <select id="sdStatus" onchange="sdLoad()" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px">
-      <option value="open">ที่ยังเปิดอยู่</option><option value="ack">รับทราบแล้ว</option><option value="dismissed">ปิดแล้ว</option><option value="resolved">หายเอง</option><option value="all">ทั้งหมด</option>
+      <option value="unack">ยังไม่ได้รับทราบ</option><option value="ack">รับทราบแล้ว (ยังติดตามอยู่)</option><option value="open">ที่ยังติดตามอยู่ทั้งหมด</option><option value="dismissed">ปิดแล้ว</option><option value="resolved">หายเอง</option><option value="all">ทั้งหมด</option>
     </select>
     <button class="btn btn-secondary" onclick="sdRun(true)">👁 ดูตัวอย่าง (ไม่ส่ง)</button>
     <button class="btn btn-primary" onclick="sdRun(false)">▶️ รันและส่ง LINE ตอนนี้</button>
@@ -55,7 +56,8 @@ async function sdLoad(){
         + ' <a href="/hd/patient/'+esc(hn)+'/time-machine" class="sd-pill">⏳ Time Machine</a> <a href="/hd/patient/'+esc(hn)+'/360" class="sd-pill">🧭 360</a>'
         + g.items.map(f=>'<div id="sdF'+f.id+'" style="display:flex;gap:8px;align-items:flex-start;margin-top:6px"><div style="flex:1"><div class="sd-text">'+(SEV[f.severity]||'')+' '+esc(f.text)+'</div>'
             + '<div class="sd-meta">กฎ '+esc(f.rule)+' · พบครั้งแรก '+esc(f.first_seen)+' · ล่าสุด '+esc(f.last_seen)+(f.last_pushed?' · ส่ง LINE '+f.push_count+' ครั้ง (ล่าสุด '+esc(f.last_pushed)+')':' · ยังไม่ส่ง')+(f.status!=='open'?' · <b>'+esc(f.status)+'</b>'+(f.ack_by?' โดย '+esc(f.ack_by):''):'')+(f.ack_note?' — '+esc(f.ack_note):'')+'</div></div>'
-            + (f.status==='open'||f.status==='ack' ? '<div class="sd-acts"><button class="sd-btn ok" onclick="sdAct('+f.id+',\'ack\')">👍 รับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button></div>' : '')
+            + (f.status==='open' ? '<div class="sd-acts"><button class="sd-btn ok" onclick="sdAct('+f.id+',\'ack\')">👍 รับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button></div>'
+               : f.status==='ack' ? '<div class="sd-acts"><button class="sd-btn" onclick="sdAct('+f.id+',\'open\')">↩ ยกเลิกรับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button></div>' : '')
             + '</div>').join('')
         + '</div></div>';
     }).join('');
@@ -65,7 +67,7 @@ async function sdAct(id, status){
   let note = '';
   if(status==='dismissed'){ note = prompt('เหตุผล (ไม่บังคับ) — ประเด็นนี้จะไม่ถูกส่งซ้ำ เว้นแต่แย่ลง') || ''; }
   const r = await hdFetch('/hd/api/v1/shadow/findings/'+id, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({status, note})});
-  if(r.ok){ showToast(status==='ack'?'รับทราบแล้ว':'ปิดประเด็นแล้ว','success'); sdLoad(); } else showToast('ไม่สำเร็จ','error');
+  if(r.ok){ showToast(status==='ack'?'รับทราบแล้ว — ย้ายไปหมวด "รับทราบแล้ว"':status==='open'?'ยกเลิกรับทราบแล้ว':'ปิดประเด็นแล้ว','success'); sdLoad(); } else showToast('ไม่สำเร็จ','error');
 }
 async function sdRun(dry){
   if(!dry && !confirm('รันหมอเงาตอนนี้และส่ง LINE ให้แพทย์ที่ตั้งไว้ใน alert_recipients?')) return;
