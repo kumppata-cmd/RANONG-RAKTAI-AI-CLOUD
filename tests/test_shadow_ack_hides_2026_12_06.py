@@ -61,8 +61,9 @@ def test_existing_filters_keep_their_meaning():
 
 def test_page_defaults_to_unack_and_buttons_match_status():
     assert PAGE.index('<option value="unack">') < PAGE.index('<option value="ack">') < PAGE.index('<option value="open">')
-    assert "f.status==='open' ? '<div class=\"sd-acts\"><button class=\"sd-btn ok\" onclick=\"sdAct('+f.id+',\\'ack\\')\">" in PAGE
-    assert "f.status==='ack' ? '<div class=\"sd-acts\"><button class=\"sd-btn\" onclick=\"sdAct('+f.id+',\\'open\\')\">↩ ยกเลิกรับทราบ" in PAGE
+    # 6 ธ.ค. 2569: ปุ่มย้ายเข้า sdActs(f) (เพิ่มขั้นให้คะแนน) — เงื่อนไขปุ่มตามสถานะคงเดิม
+    assert "if(f.status==='open') h += '<button class=\"sd-btn ok\" onclick=\"sdAct('+f.id+',\\'ack\\')\">" in PAGE
+    assert "else if(f.status==='ack') h += '<button class=\"sd-btn\" onclick=\"sdAct('+f.id+',\\'open\\')\">↩ ยกเลิกรับทราบ" in PAGE
     assert PAGE.count("sdAct('+f.id+',\\'ack\\')") == 1                      # รายการที่รับทราบแล้ว ไม่มีปุ่ม "รับทราบ" ซ้ำ
     assert "showToast('ไม่สำเร็จ','error')" in PAGE
 

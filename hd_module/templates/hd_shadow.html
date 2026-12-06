@@ -15,6 +15,15 @@
   .sd-btn{padding:5px 9px;border-radius:8px;border:1px solid var(--border);background:var(--card);font-size:.78rem;cursor:pointer}
   .sd-btn.ok{border-color:#1a7f37;color:#1a7f37}.sd-btn.mute{border-color:#8a6d3b;color:#8a6d3b}
   .sd-done{color:var(--fg-muted);font-size:.85rem;padding:6px 0}
+  .sd-btn.v1{border-color:#15803d;color:#15803d}.sd-btn.v2{border-color:#a16207;color:#a16207}.sd-btn.v3{border-color:#b91c1c;color:#b91c1c}
+  .sd-v{font-weight:700;font-size:.76rem;border-radius:999px;padding:1px 8px;border:1px solid currentColor;white-space:nowrap}
+  .sd-v.useful{color:#15803d}.sd-v.known{color:#a16207}.sd-v.wrong{color:#b91c1c}
+  .sd-rep table{width:100%;border-collapse:collapse;font-size:.82rem}
+  .sd-rep th,.sd-rep td{border-bottom:1px solid var(--border);padding:5px 6px;text-align:center;color:var(--fg)}
+  .sd-rep th:first-child,.sd-rep td:first-child{text-align:left}
+  .sd-kpi{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .sd-kpi div{flex:1;min-width:104px;border:1px solid var(--border);border-radius:10px;padding:6px 8px;background:var(--bg)}
+  .sd-kpi b{display:block;font-size:1.15rem;color:var(--fg)}.sd-kpi span{font-size:.72rem;color:var(--fg-muted)}
   .sd-pill{font-size:.72rem;border-radius:999px;padding:1px 7px;background:var(--bg);border:1px solid var(--border);margin-left:4px}
 </style>
 <div class="card" style="margin-bottom:12px">
@@ -33,6 +42,16 @@
   </div>
   <div id="sdRunOut" style="font-size:.8rem;margin-top:6px;white-space:pre-wrap"></div>
 </div>
+<div class="card sd-rep" id="sdRepCard" style="margin-bottom:12px;display:none">
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <b style="flex:1;min-width:180px">📊 รายงานประจำเดือน — ความแม่นยำของหมอเงา</b>
+    <input type="month" id="sdMonth" onchange="sdReport()" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--fg)">
+    <button class="btn btn-secondary" onclick="sdDownload('pdf')">🖨 PDF (พิมพ์)</button>
+    <button class="btn btn-secondary" onclick="sdDownload('xlsx')">📥 Excel</button>
+  </div>
+  <div style="font-size:.76rem;color:var(--fg-muted);margin-top:4px">ให้คะแนนได้ตอนกด "รับทราบ / ปิดประเด็น" (ข้ามได้ — ที่ยังไม่ให้คะแนนไม่ถูกนับ) · ไฟล์มีชื่อผู้ป่วย ดาวน์โหลดได้เฉพาะบัญชีแพทย์ และระบบบันทึกการดาวน์โหลดทุกครั้ง</div>
+  <div id="sdRepOut" style="margin-top:6px"></div>
+</div>
 <div id="sdList"><div class="sd-done">⏳ กำลังโหลด…</div></div>
 {% endblock %}
 
@@ -40,12 +59,73 @@
 <script>
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const SEV = {high:'🔴', med:'🟠', low:'🟡'};
+const VTH = {useful:'✅ ถูกและมีประโยชน์', known:'🟡 ถูก แต่รู้อยู่แล้ว', wrong:'❌ ไม่ถูก / ไม่เกี่ยว'};
+let sdCanRate = false, sdRepInit = false;
+function sdActs(f){
+  let h = '';
+  if(f.status==='open') h += '<button class="sd-btn ok" onclick="sdAct('+f.id+',\'ack\')">👍 รับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button>';
+  else if(f.status==='ack') h += '<button class="sd-btn" onclick="sdAct('+f.id+',\'open\')">↩ ยกเลิกรับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button>';
+  if(sdCanRate && f.status!=='open') h += '<button class="sd-btn" onclick="sdRate('+f.id+')">'+(f.verdict?'✏️ แก้คะแนน':'⭐ ให้คะแนน')+'</button>';
+  return h ? '<div class="sd-acts" id="sdA'+f.id+'">'+h+'</div>' : '';
+}
+function sdRate(id, after){
+  // ตัวเลือกคะแนน แทนที่ปุ่มของประเด็นนั้น — after=true: เพิ่งกดรับทราบ/ปิด (มีปุ่ม "ข้าม")
+  let box = document.getElementById('sdA'+id);
+  if(!box){ const row = document.getElementById('sdF'+id); if(!row) return sdLoad(); box = document.createElement('div'); box.className='sd-acts'; box.id='sdA'+id; row.appendChild(box); }
+  box.innerHTML = '<span style="font-size:.76rem;color:var(--fg-muted);width:100%">ประเด็นนี้ถูกไหม?</span>'
+    + '<button class="sd-btn v1" onclick="sdVerdict('+id+',\'useful\')">✅ ถูก มีประโยชน์</button>'
+    + '<button class="sd-btn v2" onclick="sdVerdict('+id+',\'known\')">🟡 ถูก แต่รู้แล้ว</button>'
+    + '<button class="sd-btn v3" onclick="sdVerdict('+id+',\'wrong\')">❌ ไม่ถูก</button>'
+    + '<button class="sd-btn" onclick="sdLoad()">'+(after?'ข้าม':'ยกเลิก')+'</button>'
+    + (after?'':'<button class="sd-btn" onclick="sdVerdict('+id+',\'\')">ล้างคะแนน</button>');
+}
+async function sdVerdict(id, verdict){
+  const body = {verdict};
+  if(verdict==='wrong'){ const n = prompt('ไม่ถูกเพราะอะไร (สั้น ๆ — ใช้ปรับกฎ · เว้นว่างได้)'); if(n===null) return; if(n.trim()) body.note = n.trim(); }
+  const r = await hdFetch('/hd/api/v1/shadow/findings/'+id, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  if(r.ok){ showToast(verdict?'บันทึกคะแนนแล้ว':'ล้างคะแนนแล้ว','success'); sdLoad(); sdReport(); }
+  else { let m='ไม่สำเร็จ'; try{ m = (await r.json()).error || m; }catch(e){} showToast(m,'error'); }
+}
+function pct(v){ return v==null ? '—' : v+'%'; }
+async function sdReport(){
+  if(!sdCanRate) return;
+  const out = document.getElementById('sdRepOut'); const m = document.getElementById('sdMonth').value;
+  try{
+    const r = await hdFetch('/hd/api/v1/shadow/report?month='+encodeURIComponent(m)); const d = await r.json();
+    if(!r.ok){ out.innerHTML = '<div class="sd-done">⚠️ '+esc(d.error||r.status)+'</div>'; return; }
+    const S = d.summary, O = S.overall;
+    let h = '<div class="sd-kpi"><div><b>'+S.total+'</b><span>ประเด็นใน '+esc(d.month_th)+' ('+S.patients+' ราย)</span></div>'
+      + '<div><b>'+O.rated+' / '+S.unrated+'</b><span>ให้คะแนนแล้ว / ยังไม่ให้</span></div>'
+      + '<div><b>'+pct(O.accuracy_pct)+'</b><span>ความแม่นยำ (ถูก ÷ ที่ให้คะแนน)</span></div>'
+      + '<div><b>'+pct(O.useful_pct)+'</b><span>มีประโยชน์</span></div>'
+      + '<div><b>'+S.stale_open+'</b><span>ยังไม่รับทราบเกิน '+S.stale_days+' วัน</span></div></div>';
+    if(!S.total){ out.innerHTML = h + '<div class="sd-done">ไม่มีประเด็นในเดือนนี้</div>'; return; }
+    h += '<div style="overflow-x:auto"><table><tr><th>กฎ</th><th>ประเด็น</th><th>ให้คะแนน</th><th>✅</th><th>🟡</th><th>❌</th><th>แม่นยำ</th></tr>'
+      + S.rules.map(x=>'<tr><td>'+esc(x.rule_th)+'</td><td>'+x.n+'</td><td>'+x.rated+'</td><td>'+x.useful+'</td><td>'+x.known+'</td><td>'+x.wrong+'</td><td><b>'+pct(x.accuracy_pct)+'</b></td></tr>').join('')
+      + '</table></div>';
+    if(S.review.length) h += '<div style="font-size:.8rem;margin-top:6px"><b>กฎที่ควรทบทวน:</b> '+S.review.map(x=>esc(x.rule_th)+' ('+pct(x.accuracy_pct)+')').join(' · ')+'</div>';
+    out.innerHTML = h;
+  }catch(e){ out.innerHTML = '<div class="sd-done">⚠️ โหลดรายงานไม่ได้: '+esc(e)+'</div>'; }
+}
+async function sdDownload(kind){
+  const m = document.getElementById('sdMonth').value;
+  try{
+    const r = await hdFetch('/hd/api/v1/shadow/report.'+kind+'?month='+encodeURIComponent(m));
+    if(!r.ok){ let msg = 'ดาวน์โหลดไม่ได้'; try{ msg = (await r.json()).error || msg; }catch(e){} showToast(msg,'error'); return; }
+    const b = await r.blob(); const url = URL.createObjectURL(b);
+    if(kind==='pdf'){ if(!window.open(url, '_blank')){ const a=document.createElement('a'); a.href=url; a.download='shadow-doctor-'+m+'.pdf'; a.click(); } }
+    else { const a = document.createElement('a'); a.href = url; a.download = 'shadow-doctor-'+m+'.xlsx'; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(()=>URL.revokeObjectURL(url), 60000);
+  }catch(e){ showToast('ดาวน์โหลดไม่ได้: '+e,'error'); }
+}
 async function sdLoad(){
   const st = document.getElementById('sdStatus').value;
   const el = document.getElementById('sdList');
   try{
     const r = await hdFetch('/hd/api/v1/shadow/findings?status='+st); const d = await r.json();
     document.getElementById('sdSwitch').innerHTML = d.enabled ? ' <span class="sd-pill" style="color:#1a7f37">เปิดใช้อยู่</span>' : ' <span class="sd-pill">ปิดอยู่ — เปิดที่ ⚙️ ตั้งค่า → shadow_doc</span>';
+    sdCanRate = !!d.can_rate;
+    if(sdCanRate && !sdRepInit){ sdRepInit = true; const n = new Date(); document.getElementById('sdMonth').value = n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0'); document.getElementById('sdRepCard').style.display=''; sdReport(); }
     const rows = d.findings||[];
     if(!rows.length){ el.innerHTML = '<div class="sd-done">✅ ไม่มีประเด็นในหมวดนี้</div>'; return; }
     const byHn = {}; rows.forEach(f=>{ (byHn[f.hn]=byHn[f.hn]||{name:f.name, items:[]}).items.push(f); });
@@ -55,9 +135,8 @@ async function sdLoad(){
         + '<span class="sd-name">'+esc(g.name||'')+'</span><span class="sd-hn">HN '+esc(hn)+'</span>'
         + ' <a href="/hd/patient/'+esc(hn)+'/time-machine" class="sd-pill">⏳ Time Machine</a> <a href="/hd/patient/'+esc(hn)+'/360" class="sd-pill">🧭 360</a>'
         + g.items.map(f=>'<div id="sdF'+f.id+'" style="display:flex;gap:8px;align-items:flex-start;margin-top:6px"><div style="flex:1"><div class="sd-text">'+(SEV[f.severity]||'')+' '+esc(f.text)+'</div>'
-            + '<div class="sd-meta">กฎ '+esc(f.rule)+' · พบครั้งแรก '+esc(f.first_seen)+' · ล่าสุด '+esc(f.last_seen)+(f.last_pushed?' · ส่ง LINE '+f.push_count+' ครั้ง (ล่าสุด '+esc(f.last_pushed)+')':' · ยังไม่ส่ง')+(f.status!=='open'?' · <b>'+esc(f.status)+'</b>'+(f.ack_by?' โดย '+esc(f.ack_by):''):'')+(f.ack_note?' — '+esc(f.ack_note):'')+'</div></div>'
-            + (f.status==='open' ? '<div class="sd-acts"><button class="sd-btn ok" onclick="sdAct('+f.id+',\'ack\')">👍 รับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button></div>'
-               : f.status==='ack' ? '<div class="sd-acts"><button class="sd-btn" onclick="sdAct('+f.id+',\'open\')">↩ ยกเลิกรับทราบ</button><button class="sd-btn mute" onclick="sdAct('+f.id+',\'dismissed\')">🔕 ปิดประเด็น</button></div>' : '')
+            + '<div class="sd-meta">'+(f.verdict?'<span class="sd-v '+esc(f.verdict)+'">'+(VTH[f.verdict]||esc(f.verdict))+'</span> ':'')+'กฎ '+esc(f.rule_th||f.rule)+' · พบครั้งแรก '+esc(f.first_seen)+' · ล่าสุด '+esc(f.last_seen)+(f.last_pushed?' · ส่ง LINE '+f.push_count+' ครั้ง (ล่าสุด '+esc(f.last_pushed)+')':' · ยังไม่ส่ง')+(f.status!=='open'?' · <b>'+esc(f.status)+'</b>'+(f.ack_by?' โดย '+esc(f.ack_by):''):'')+(f.ack_note?' — '+esc(f.ack_note):'')+'</div></div>'
+            + sdActs(f)
             + '</div>').join('')
         + '</div></div>';
     }).join('');
@@ -67,7 +146,10 @@ async function sdAct(id, status){
   let note = '';
   if(status==='dismissed'){ note = prompt('เหตุผล (ไม่บังคับ) — ประเด็นนี้จะไม่ถูกส่งซ้ำ เว้นแต่แย่ลง') || ''; }
   const r = await hdFetch('/hd/api/v1/shadow/findings/'+id, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({status, note})});
-  if(r.ok){ showToast(status==='ack'?'รับทราบแล้ว — ย้ายไปหมวด "รับทราบแล้ว"':status==='open'?'ยกเลิกรับทราบแล้ว':'ปิดประเด็นแล้ว','success'); sdLoad(); } else showToast('ไม่สำเร็จ','error');
+  if(r.ok){
+    showToast(status==='ack'?'รับทราบแล้ว — ย้ายไปหมวด "รับทราบแล้ว"':status==='open'?'ยกเลิกรับทราบแล้ว':'ปิดประเด็นแล้ว','success');
+    if(sdCanRate && status!=='open' && document.getElementById('sdF'+id)) sdRate(id, true); else sdLoad();
+  } else showToast('ไม่สำเร็จ','error');
 }
 async function sdRun(dry){
   if(!dry && !confirm('รันหมอเงาตอนนี้และส่ง LINE ให้แพทย์ที่ตั้งไว้ใน alert_recipients?')) return;

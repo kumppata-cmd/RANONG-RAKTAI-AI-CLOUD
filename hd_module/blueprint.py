@@ -19690,7 +19690,21 @@ def shadow_findings():
     if conn is None:
         return jsonify({"findings": [], "error": "no db"})
     try:
-        return jsonify({"findings": _sd.list_findings(conn, request.args.get("status", "open")), "enabled": _sd.is_enabled()})
+        rows = _sd.list_findings(conn, request.args.get("status", "open"))
+        # 6 ธ.ค. 2569: เติมคะแนนของแพทย์ (ถ้ามี) — พลาดก็แสดงรายการเหมือนเดิม
+        try:
+            from . import shadow_report as _sr
+            vd = _sr.verdicts_for(conn, [r["id"] for r in rows])
+            for r in rows:
+                r.update(vd.get(r["id"], {}))
+                r["rule_th"] = _sr.rule_th(r.get("rule"))
+        except Exception as e:
+            logger.warning("shadow verdicts skipped: %s", e)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"findings": rows, "enabled": _sd.is_enabled(), "can_rate": g.get("hd_role") == "physician"})
     finally:
         conn.close()
 
@@ -19707,18 +19721,92 @@ def shadow_run():
 @hd_bp.route("/shadow/findings/<int:fid>", methods=["POST"])
 @require_role("physician", "admin")
 def shadow_ack(fid):
+    """รับทราบ/ปิดประเด็น (เดิม) + คะแนนของแพทย์ (6 ธ.ค. 2569 · ไม่บังคับ · แพทย์เท่านั้น)
+    body: {status, note} เหมือนเดิม · เพิ่ม verdict: useful|known|wrong|"" · ส่ง verdict อย่างเดียว (ไม่มี status) = ให้/แก้คะแนนโดยไม่เปลี่ยนสถานะ"""
     from . import shadow_doc as _sd
     body = request.get_json(silent=True) or {}
+    has_verdict = "verdict" in body
+    if has_verdict and g.get("hd_role") != "physician":
+        return jsonify({"error": "การให้คะแนนประเด็นทำได้เฉพาะแพทย์"}), 403
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
     conn = _w3_db()
     if conn is None:
         return jsonify({"error": "no db"}), 503
+    ok, changed = True, {}
     try:
-        ok = _sd.ack(conn, fid, body.get("status", "ack"), g.get("hd_username") or str(g.get("hd_user_id") or ""), body.get("note", ""))
+        if "status" in body or not has_verdict:
+            ok = _sd.ack(conn, fid, body.get("status", "ack"), who, body.get("note", ""))
+            changed["status"] = body.get("status", "ack")
+        if has_verdict and ok:
+            from . import shadow_report as _sr
+            note = body.get("note") if "status" not in body else None      # มี status → ack() เก็บ note ไปแล้ว
+            ok, err = _sr.set_verdict(conn, fid, body.get("verdict"), who, note)
+            if not ok:
+                return jsonify({"ok": False, "error": err}), 400
+            changed["verdict"] = str(body.get("verdict") or "")
     finally:
         conn.close()
     log_action(user_id=g.get("hd_user_id"), action="shadow_doc.ack", resource_type="shadow_finding", resource_id=str(fid),
-               new_values={"status": body.get("status", "ack")}, ip_address=request.remote_addr or "")
+               new_values=changed, ip_address=request.remote_addr or "")
     return jsonify({"ok": ok})
+
+
+def _shadow_report(month):
+    """→ (rep, None) หรือ (None, (json, code))"""
+    from . import shadow_report as _sr
+    month = (month or "").strip() or _thai_today().strftime("%Y-%m")
+    if not _sr.month_bounds(month):
+        return None, (jsonify({"error": "เดือนต้องเป็นรูปแบบ YYYY-MM"}), 400)
+    conn = _w3_db()
+    if conn is None:
+        return None, (jsonify({"error": "no db"}), 503)
+    try:
+        return _sr.collect(conn, month, _thai_today()), None
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/shadow/report", methods=["GET"])
+@require_role("physician")
+def shadow_report_json():
+    """📊 หมอเงา — สรุปประจำเดือน (ตัวเลขรวม + ต่อกฎ) · แพทย์เท่านั้น"""
+    from . import shadow_report as _sr
+    rep, err = _shadow_report(request.args.get("month"))
+    if err:
+        return err
+    out = _sr.to_json(rep)
+    out.pop("rows", None)          # หน้าจอใช้แค่สรุป — รายชื่ออยู่ในไฟล์ที่ดาวน์โหลด
+    return jsonify(out)
+
+
+@hd_bp.route("/shadow/report.pdf", methods=["GET"])
+@require_role("physician")
+def shadow_report_pdf():
+    """🖨 หมอเงา — รายงานประจำเดือน PDF (มีชื่อผู้ป่วย) · แพทย์เท่านั้น · บันทึก audit ทุกครั้ง"""
+    from . import shadow_report as _sr
+    rep, err = _shadow_report(request.args.get("month"))
+    if err:
+        return err
+    data = _sr.to_pdf(rep, g.get("hd_username") or "")
+    log_action(user_id=g.get("hd_user_id"), action="shadow_doc.report_export", resource_type="shadow_report", resource_id=rep["month"],
+               new_values={"format": "pdf", "findings": len(rep["rows"])}, ip_address=request.remote_addr or "")
+    return _pdf_response(data, f"shadow-doctor-{rep['month']}.pdf")
+
+
+@hd_bp.route("/shadow/report.xlsx", methods=["GET"])
+@require_role("physician")
+def shadow_report_xlsx():
+    """📥 หมอเงา — รายงานประจำเดือน Excel (มีชื่อผู้ป่วย) · แพทย์เท่านั้น · บันทึก audit ทุกครั้ง"""
+    from . import shadow_report as _sr
+    rep, err = _shadow_report(request.args.get("month"))
+    if err:
+        return err
+    data = _sr.to_xlsx(rep)
+    log_action(user_id=g.get("hd_user_id"), action="shadow_doc.report_export", resource_type="shadow_report", resource_id=rep["month"],
+               new_values={"format": "xlsx", "findings": len(rep["rows"])}, ip_address=request.remote_addr or "")
+    resp = Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp.headers["Content-Disposition"] = _content_disposition(f"shadow-doctor-{rep['month']}.xlsx", "shadow.xlsx")
+    return resp
 
 
 @hd_web.route("/shadow")
