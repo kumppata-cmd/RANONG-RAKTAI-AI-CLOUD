@@ -2173,7 +2173,44 @@ def esa_proposals():
                               "note": r[16], "now_drug": r[17], "now_dose": r[18]})
     finally:
         conn.close()
-    return jsonify({"items": items, "protocol": _esa_protocol()})
+    _mf_on = False
+    try:
+        from . import med_form as _mf
+        _mf_on = _mf.is_on(get_setting_value)
+    except Exception:
+        pass
+    return jsonify({"items": items, "protocol": _esa_protocol(), "med_form": _mf_on})
+
+
+@hd_bp.route("/esa/proposals/<int:pid>/med-form", methods=["GET"])
+@require_role("physician", "admin")
+def esa_med_form(pid):
+    """💊 7 ธ.ค. 2569 (⚙️ ap_med_form): ฟอร์ม "ลงรายการยา" สำหรับข้อเสนอ "ให้เหล็ก IV ก่อน" ในแท็บ ESA · อ่านอย่างเดียว"""
+    from . import med_form as _mf
+    if not _mf.is_on(get_setting_value):
+        return jsonify({"enabled": False, "is_med": False})
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT e.patient_id, e.hn, p.patient_name, e.action, e.status, e.hb FROM hd_esa_proposals e
+                           JOIN hd_patient_mapping p ON p.id = e.patient_id WHERE e.id = %s""", (pid,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "not found"}), 404
+            if r[4] != "pending":
+                return jsonify({"error": f"already {r[4]}"}), 409
+            if r[3] != "iron":
+                return jsonify({"enabled": True, "is_med": False})
+            text = (request.args.get("proposed") or "").strip()
+            out = _mf.form_data(cur, r[0], "iron_iv", text, request.args.get("note") or "")
+        conn.rollback()
+    finally:
+        conn.close()
+    out.update({"enabled": True, "id": pid, "hn": r[1], "name": r[2], "action": "iron_iv", "action_th": "ให้เหล็ก IV ก่อน (ESA คงเดิม)",
+                "text": text, "trigger_text": f"Hb {float(r[5]):g}" if r[5] is not None else "", "today": _thai_today().isoformat()})
+    return jsonify(out)
 
 
 @hd_bp.route("/esa/proposals/<int:pid>/decide", methods=["POST"])
@@ -2193,6 +2230,7 @@ def esa_decide(pid):
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
         with conn.cursor() as cur:
+            _med_res = None
             cur.execute("SELECT patient_id, action, proposed_dose, current_dose, status, hn FROM hd_esa_proposals WHERE id = %s", (pid,))
             r = cur.fetchone()
             if not r:
@@ -2217,6 +2255,14 @@ def esa_decide(pid):
                     applied = new_dose
                 elif action == "iron":
                     applied = "iron"          # ESA dose unchanged; physician orders iron
+                    # 7 ธ.ค. 2569 (⚙️ ap_med_form): แพทย์ยืนยันฟอร์ม "ลงรายการยา" ของเหล็ก → ลงตามช่องที่ยืนยัน · ฟอร์มไม่ผ่าน = ไม่อนุมัติ ไม่เขียน
+                    if isinstance(data.get("med"), dict):
+                        from . import med_form as _mf
+                        if _mf.is_on(get_setting_value):
+                            _med_res, _med_err = _mf.apply(cur, patient_id, data.get("med"), who, user_id=g.get("hd_user_id"))
+                            if _med_err:
+                                conn.rollback()
+                                return jsonify({"error": _med_err, "code": "med_form"}), 400
             cur.execute("""UPDATE hd_esa_proposals SET status = %s, decided_by = %s, decided_at = NOW(), note = %s,
                            proposed_dose = COALESCE(NULLIF(%s, ''), proposed_dose) WHERE id = %s""",
                         ("approved" if decision == "approve" else "rejected", who, note, override_dose, pid))
@@ -2232,6 +2278,8 @@ def esa_decide(pid):
                     bridge = _ob.sync_esa(conn, patient_id, action, (override_dose or proposed) if action != "hold" else None, current, who, esa_drug=_ed)
             except Exception as _obe:  # noqa: BLE001
                 logger.info("order bridge esa: %s", _obe)
+        elif decision == "approve" and applied == "iron" and _med_res is not None:
+            bridge = {"ids": _med_res["ids"], "stopped": _med_res["stopped"], "done": _med_res["done"], "form": True}
         elif decision == "approve" and applied == "iron":
             # 30 พ.ย. 2569 (ปรับปรุง): "ให้เหล็ก IV ก่อน" → สร้าง/แก้แถวเหล็ก IV ในรายการยาแบบรอยืนยัน ผ่านสะพานเดิมทาง Lab→Order
             # (เดิมส่งแค่ข้อความ พยาบาลต้องลงเอง) · สวิตช์ ap_sync_orders ปิด = เหมือนเดิม
@@ -2259,7 +2307,9 @@ def esa_decide(pid):
                 tail = "งด ESA ตั้งแต่รอบถัดไป"
             else:
                 tail = "ใช้ขนาดใหม่ตั้งแต่รอบถัดไป"
-            if bridge and bridge.get("ids"):
+            if _med_res is not None:
+                tail = "ESA ขนาดเดิม" + ("\n" + "\n".join(_med_res["nurse_lines"]) if _med_res.get("nurse_lines") else "")
+            elif bridge and bridge.get("ids"):
                 tail += " · เข้ารายการยาแล้ว (รอยืนยัน)"
             _relay_order("esa", pid, hn, None, cur_txt, who, f"💊 {cur_txt}\nโดย {who} — {tail}")
         except Exception as e:
@@ -3021,6 +3071,108 @@ def med_review_action(oid):
     log_action(user_id=g.get("hd_user_id"), action=f"med.review_{body.get('action')}", resource_type="medication_order", resource_id=oid,
                new_values={"weeks": body.get("weeks"), "result": msg}, ip_address=request.remote_addr or "")
     return jsonify({"ok": True, "message": msg})
+
+
+@hd_bp.route("/med-bridge-check", methods=["GET"])
+@require_role("physician", "admin")
+def med_bridge_check_list():
+    """⚠️ 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 1): แถวยาที่สะพานรุ่นเดิมอาจแก้ผิดตัว — อ่านอย่างเดียว ให้แพทย์เปิดรายการยาแล้วแก้กลับ"""
+    from . import med_form as _mf
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"items": [], "error": "no db"})
+    try:
+        with conn.cursor() as cur:
+            items = _mf.bridge_suspects(cur)
+        conn.rollback()
+    except Exception as e:
+        logger.warning("med bridge check: %s", e)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        items = []
+    finally:
+        conn.close()
+    return jsonify({"items": items})
+
+
+@hd_bp.route("/med-bridge-check/<int:oid>/checked", methods=["POST"])
+@require_role("physician", "admin")
+def med_bridge_check_done(oid):
+    """แพทย์ตรวจ/แก้แถวนั้นแล้ว → ทำเครื่องหมายในหมายเหตุ (ไม่แก้ชื่อยา/ขนาด) ให้หายจากรายการ"""
+    from . import med_form as _mf
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            ok = _mf.bridge_mark_checked(cur, oid, who)
+        conn.commit()
+    finally:
+        conn.close()
+    if not ok:
+        return jsonify({"error": "ไม่พบแถวนี้ในรายการที่ต้องตรวจ"}), 404
+    log_action(user_id=g.get("hd_user_id"), action="med.bridge_checked", resource_type="medication_order", resource_id=oid,
+               new_values={"by": who}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True})
+
+
+@hd_bp.route("/med-form/presets", methods=["GET", "POST"])
+@require_role("physician", "admin")
+def med_form_presets():
+    """⭐ 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 3): คำสั่งที่ใช้บ่อย — แพทย์บันทึกเองจากฟอร์ม · POST {add: {...}} หรือ {remove: index}"""
+    from . import med_form as _mf
+    import json as _json
+    raw = get_setting_value(_mf.PRESET_KEY, "")
+    if request.method == "GET":
+        items = _mf.presets_load(raw)
+        return jsonify({"items": [dict(p, group=_mf.preset_group(p)) for p in items]})
+    body = request.get_json(silent=True) or {}
+    if "remove" in body:
+        new, err = _mf.presets_remove(raw, body.get("remove"))
+    else:
+        new, err = _mf.presets_add(raw, body.get("add"))
+    if err:
+        return jsonify({"error": err}), 400
+    if not _set_setting(_mf.PRESET_KEY, _json.dumps(new, ensure_ascii=False), user_id=g.get("hd_user_id"), description="คำสั่งยาที่ใช้บ่อย (ฟอร์มลงรายการยา)"):
+        return jsonify({"error": "บันทึกไม่สำเร็จ"}), 500
+    log_action(user_id=g.get("hd_user_id"), action="med.preset_" + ("remove" if "remove" in body else "add"), resource_type="setting",
+               resource_id=_mf.PRESET_KEY, new_values={"count": len(new)}, ip_address=request.remote_addr or "")
+    return jsonify({"ok": True, "items": [dict(p, group=_mf.preset_group(p)) for p in new]})
+
+
+def run_med_review_line(trigger="scheduled"):
+    """⏰ 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 4 · ⚙️ med_review_line ค่าเริ่ม off): สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ (ไม่มีรายการ = ไม่ส่ง)"""
+    from . import med_form as _mf
+    if str(get_setting_value(_mf.LINE_SWITCH, "off") or "off").strip().lower() != "on":
+        return {"skipped": "off"}
+    push_fn = current_app.config.get("LINE_PUSH_FN")
+    ids = get_setting_value("alert_recipients", "") or get_setting_value("physician_line_id", "")
+    if not (push_fn and ids):
+        return {"skipped": "no recipient"}
+    conn = _w3_db()
+    if conn is None:
+        return {"skipped": "no db"}
+    try:
+        with conn.cursor() as cur:
+            items = _mf.due_list(cur, _thai_today())
+        conn.commit()
+    finally:
+        conn.close()
+    text = _mf.review_line_text(items, _w3_base_url())
+    if not text:
+        return {"sent": 0, "items": 0}
+    sent = 0
+    for uid in str(ids).split(","):
+        if uid.strip():
+            try:
+                push_fn(uid.strip(), text)
+                sent += 1
+            except Exception as e:
+                logger.warning("med review line push: %s", e)
+    return {"sent": sent, "items": len(items)}
 
 
 def lab_ap_line_command(text, who_label):
@@ -14602,6 +14754,7 @@ def update_settings():
         "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
+        "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
@@ -16778,6 +16931,23 @@ def get_patient_medications(hn):
                    "stop_reason": r[12], "source": r[13] or "manual",
                    "updated_at": r[14].isoformat() if r[14] else None,
                    "source_doc": r[16] if len(r) > 16 else None} for r in rows]
+        # 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 5): วันครบคอร์ส / นัดตรวจซ้ำ ของแต่ละแถว — อ่านแยก ล้มก็แสดงรายการยาเหมือนเดิม
+        try:
+            conn = psycopg2.connect(db_url, connect_timeout=5)
+            with conn.cursor() as cur:
+                cur.execute("""SELECT o.id, o.course_end, o.recheck_date, o.recheck_note FROM hd_medication_orders o
+                               JOIN hd_patient_mapping p ON p.id = o.patient_id
+                               WHERE p.hn = %s AND (o.course_end IS NOT NULL OR o.recheck_date IS NOT NULL)""", (hn,))
+                _cr = {r[0]: r for r in cur.fetchall()}
+            conn.close()
+            for o in orders:
+                c = _cr.get(o["id"])
+                if c:
+                    o.update({"course_end": c[1].isoformat() if c[1] else None, "recheck_date": c[2].isoformat() if c[2] else None,
+                              "recheck_note": c[3] or ""})
+        except Exception as _ce:
+            logger.info("med course fields skipped: %s", str(_ce)[:80])
+
         allergies = rows[0][15] if rows else None
         if allergies is None:
             try:

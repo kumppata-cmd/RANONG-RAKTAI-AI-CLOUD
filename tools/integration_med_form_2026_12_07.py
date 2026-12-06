@@ -19,7 +19,7 @@ from hd_module.auth import create_token  # noqa: E402
 
 P1, P2 = "90951", "90952"
 HNS = [P1, P2]
-KEYS = [mf.SWITCH, "ap_sync_orders", "order_ack"]
+KEYS = [mf.SWITCH, "ap_sync_orders", "order_ack", mf.PRESET_KEY, mf.LINE_SWITCH, "alert_recipients"]
 conn = pgshim.connect()
 cur = conn.cursor()
 cur.execute(lap.CREATE_SQL)
@@ -38,7 +38,7 @@ def check(name, cond, extra=""):
 
 def wipe():
     ids = "(SELECT id FROM hd_patient_mapping WHERE hn = ANY(%s))"
-    for sql in (f"DELETE FROM hd_lab_proposals WHERE patient_id IN {ids}", f"DELETE FROM hd_medication_orders WHERE patient_id IN {ids}",
+    for sql in (f"DELETE FROM hd_lab_proposals WHERE patient_id IN {ids}", f"DELETE FROM hd_esa_proposals WHERE patient_id IN {ids}", f"DELETE FROM hd_medication_orders WHERE patient_id IN {ids}",
                 "DELETE FROM hd_patient_mapping WHERE hn = ANY(%s)"):
         try:
             cur.execute(sql, (HNS,))
@@ -264,6 +264,119 @@ r = c.post(f"/hd/api/v1/med-reviews/{D2}", json={"action": "stop"}, headers=DOC)
 check("หยุดยา (ครบคอร์ส) → ปิดแถวพร้อมเหตุผล (ไม่ลบ)", r.status_code == 200 and by_id(P1, D2)["active"] is False and "ครบคอร์ส" in by_id(P1, D2)["stop"], by_id(P1, D2))
 r = c.post(f"/hd/api/v1/med-reviews/{D2}", json={"action": "stop"}, headers=DOC)
 check("ตัดสินซ้ำกับยาที่หยุดแล้ว → 400", r.status_code == 400)
+
+# ══ ข้อเสนอเพิ่ม 1 — แถวยาที่สะพานรุ่นเดิมอาจแก้ผิดตัว
+cur.execute("""INSERT INTO hd_medication_orders (patient_id, drug_name, drug_category, dose, route, frequency, is_active, verify_status, source, notes)
+               VALUES (%s,'Ferrous fumarate','iron','100 mg iv ทุก 1 week ติดต่อกัน 3เดือน','PO','1x3 pc',TRUE,'confirmed','manual',
+                       'Autopilot: iron_iv: Venofer 100 mg iv ทุก 1 week ติดต่อกัน 3เดือน (อนุมัติโดย doc1)') RETURNING id""", (pid[P2],))
+BAD = cur.fetchone()[0]
+cur.execute("""INSERT INTO hd_medication_orders (patient_id, drug_name, drug_category, dose, route, frequency, is_active, verify_status, source, notes)
+               VALUES (%s,'Iron sucrose','iron','200 mg','IV','สัปดาห์ละครั้ง',TRUE,'confirmed','manual',
+                       'Autopilot: iron_iv: Venofer 200 mg iv สัปดาห์ละครั้ง (อนุมัติโดย doc1)') RETURNING id""", (pid[P2],))
+GOODROW = cur.fetchone()[0]
+conn.commit()
+r = c.get("/hd/api/v1/med-bridge-check", headers=DOC)
+mine = [i for i in r.get_json()["items"] if i["hn"] in HNS]
+check("แถวที่ควรตรวจ: เหล็กกินที่ถูกเขียนคำสั่งเหล็ก IV ทับ → ขึ้นรายการ 'คนละตัวยา'", r.status_code == 200 and [i["id"] for i in mine] == [BAD] and mine[0]["kind"] == "wrong"
+      and mine[0]["order_text"] == "Venofer 100 mg iv ทุก 1 week ติดต่อกัน 3เดือน" and mine[0]["now_th"] == "เหล็กชนิดกิน" and mine[0]["order_th"] == "เหล็ก IV", mine)
+check("แถวที่ควรตรวจ: แถวที่แก้ถูกตัวยา และแถวจากฟอร์มใหม่ ไม่ขึ้นรายการ", GOODROW not in [i["id"] for i in mine] and CACO3 not in [i["id"] for i in mine])
+check("แถวที่ควรตรวจ: พยาบาลเปิดไม่ได้ (403)", c.get("/hd/api/v1/med-bridge-check", headers=NUR).status_code == 403)
+before = by_id(P2, BAD)
+r = c.post(f"/hd/api/v1/med-bridge-check/{BAD}/checked", json={}, headers=DOC)
+after = by_id(P2, BAD)
+r2 = c.get("/hd/api/v1/med-bridge-check", headers=DOC)
+check("กด 'ตรวจแล้ว': หายจากรายการ · ชื่อยา/ขนาด/สถานะไม่ถูกแตะ (แก้เฉพาะหมายเหตุ)", r.status_code == 200 and BAD not in [i["id"] for i in r2.get_json()["items"]]
+      and (after["drug"], after["dose"], after["freq"], after["active"]) == (before["drug"], before["dose"], before["freq"], True)
+      and after["notes"].startswith("ตรวจแล้ว · doc1 · Autopilot: iron_iv"), after)
+check("กด 'ตรวจแล้ว' ซ้ำ / แถวที่ไม่เข้าข่าย → 404", c.post(f"/hd/api/v1/med-bridge-check/{BAD}/checked", json={}, headers=DOC).status_code == 404
+      and c.post(f"/hd/api/v1/med-bridge-check/{FE}/checked", json={}, headers=DOC).status_code == 404)
+
+# ══ ข้อเสนอเพิ่ม 2 — "ให้เหล็ก IV ก่อน" ในแท็บ ESA ใช้ฟอร์มเดียวกัน
+from hd_module import esa_autopilot  # noqa: E402
+cur.execute(esa_autopilot.CREATE_SQL)
+cur.execute("DELETE FROM hd_esa_proposals WHERE patient_id = ANY(%s)", (list(pid.values()),))
+cur.execute("""INSERT INTO hd_esa_proposals (patient_id, hn, hb, hb_date, hb_source, current_dose, action, proposed_dose, rationale, status)
+               VALUES (%s,%s,8.5,%s,'lab:t1','4000 IU','iron','4000 IU','ทดสอบ','pending') RETURNING id""", (pid[P1], P1, T))
+E1 = cur.fetchone()[0]
+cur.execute("""INSERT INTO hd_esa_proposals (patient_id, hn, hb, hb_date, hb_source, current_dose, action, proposed_dose, rationale, status)
+               VALUES (%s,%s,8.5,%s,'lab:t2','4000 IU','iron','4000 IU','ทดสอบ','pending') RETURNING id""", (pid[P2], P2, T))
+E2 = cur.fetchone()[0]
+conn.commit()
+r = c.get("/hd/api/v1/esa/proposals?status=pending", headers=DOC)
+check("แท็บ ESA: หน้าเว็บได้ med_form=true (สวิตช์เปิด)", r.get_json().get("med_form") is True)
+r = c.get(f"/hd/api/v1/esa/proposals/{E1}/med-form?proposed=" + "Venofer 100 mg iv ทุก 1 week", headers=DOC)
+j = r.get_json()
+check("ฟอร์มเหล็ก (แท็บ ESA): เติมจากข้อความ · เห็นเหล็กกินเดิม · แนะนำเพิ่มยาใหม่", j["is_med"] and j["suggest"]["drug_name"] == "Venofer" and j["default_mode"] == "new"
+      and "Ferrous fumarate" in [x["drug"] for x in j["rows"]], j)
+n4 = len(rows(P1, False))
+with app.app_context():
+    r = c.post(f"/hd/api/v1/esa/proposals/{E1}/decide", json={"decision": "approve", "med": {"mode": "new", "drug_name": "Venofer", "dose": "", "route": "IV", "frequency": "x"}}, headers=DOC)
+cur.execute("SELECT status FROM hd_esa_proposals WHERE id = %s", (E1,))
+st = cur.fetchone()[0]
+conn.commit()
+check("ฟอร์มเหล็กไม่ครบ → 400 · ข้อเสนอยังรออนุมัติ · ไม่เขียน", r.status_code == 400 and st == "pending" and len(rows(P1, False)) == n4, (r.get_json(), st))
+sent.clear()
+with app.app_context():
+    r = c.post(f"/hd/api/v1/esa/proposals/{E1}/decide", json={"decision": "approve", "note": "", "med": {"mode": "new", "drug_name": "Venofer", "dose": "100 mg",
+               "route": "IV", "frequency": "ทุก 1 week", "course_weeks": 13, "recheck_weeks": 13, "recheck_note": "Iron profile"}}, headers=DOC)
+v = [x for x in rows(P1) if x["drug"] == "Venofer"]
+cur.execute("SELECT esa_dose FROM hd_patient_mapping WHERE id = %s", (pid[P1],))
+esa_dose = cur.fetchone()[0]
+conn.commit()
+check("ยืนยันฟอร์มเหล็ก (แท็บ ESA): Venofer เข้ารายการยาเป็นรายการจริง + คอร์ส 13 สัปดาห์ · เหล็กกินไม่ถูกแตะ · ESA ไม่เปลี่ยน", r.status_code == 200 and len(v) == 1
+      and (v[0]["dose"], v[0]["route"], v[0]["freq"], v[0]["vs"]) == ("100 mg", "IV", "ทุก 1 week", "confirmed") and v[0]["course_end"] == T + timedelta(weeks=13)
+      and by_id(P1, FE)["dose"] == "200 mg" and esa_dose is None, (r.get_json(), v, esa_dose))
+check("ยืนยันฟอร์มเหล็ก (แท็บ ESA): พยาบาลได้บรรทัดยาเดียวกับที่ลงจริง", len(sent) == 1 and "💊 ยาใหม่: Venofer 100 mg IV ทุก 1 week · 13 สัปดาห์" in sent[0] and "ESA ขนาดเดิม" in sent[0], sent)
+with app.app_context():
+    r = c.post(f"/hd/api/v1/esa/proposals/{E2}/decide", json={"decision": "approve", "dose": "Venofer 100 mg iv สัปดาห์ละครั้ง"}, headers=DOC)
+check("แท็บ ESA ไม่ส่งฟอร์ม (ทางเดิม): ยังทำงาน และไม่เขียนทับเหล็กกิน", r.status_code == 200 and (r.get_json().get("orders") or {}).get("form") is None
+      and by_id(P2, BAD)["drug"] == "Ferrous fumarate", r.get_json())
+
+# ══ ข้อเสนอเพิ่ม 3 — คำสั่งที่ใช้บ่อย
+cur.execute("DELETE FROM hd_settings WHERE key = %s", (mf.PRESET_KEY,))
+conn.commit()
+r = c.get("/hd/api/v1/med-form/presets", headers=DOC)
+check("คำสั่งที่ใช้บ่อย: เริ่มต้นว่าง (ระบบไม่ตั้งสูตรยาให้)", r.status_code == 200 and r.get_json()["items"] == [], r.get_json())
+PRE = {"drug_name": "Venofer", "dose": "100 mg", "route": "IV", "frequency": "ทุก 1 week", "course_weeks": 13, "recheck_weeks": 13, "recheck_note": "Iron profile"}
+r = c.post("/hd/api/v1/med-form/presets", json={"add": PRE}, headers=DOC)
+r2 = c.post("/hd/api/v1/med-form/presets", json={"add": PRE}, headers=DOC)
+check("คำสั่งที่ใช้บ่อย: บันทึกได้ · บันทึกซ้ำไม่เพิ่ม · มีกลุ่มยา (iron) ไว้กรอง", r.status_code == 200 and len(r2.get_json()["items"]) == 1
+      and r2.get_json()["items"][0] == dict(PRE, group="iron"), r2.get_json())
+check("คำสั่งที่ใช้บ่อย: ไม่ครบ → 400 · พยาบาลทำไม่ได้ (403)", c.post("/hd/api/v1/med-form/presets", json={"add": {"drug_name": "X"}}, headers=DOC).status_code == 400
+      and c.get("/hd/api/v1/med-form/presets", headers=NUR).status_code == 403)
+r = c.post("/hd/api/v1/med-form/presets", json={"remove": 0}, headers=DOC)
+check("คำสั่งที่ใช้บ่อย: ลบออกได้", r.status_code == 200 and r.get_json()["items"] == [])
+
+# ══ ข้อเสนอเพิ่ม 4 — LINE สรุปถึงแพทย์ (สวิตช์ค่าเริ่ม off)
+pushed = []
+app.config["LINE_PUSH_FN"] = lambda uid, msg: pushed.append((uid, msg))
+setting("alert_recipients", "Udoctor1")
+with app.app_context():
+    res = bp.run_med_review_line()
+check("LINE สรุป: สวิตช์ปิด (ค่าเริ่มต้น) → ไม่ส่ง", res == {"skipped": "off"} and pushed == [], res)
+setting(mf.LINE_SWITCH, "on")
+cur.execute("UPDATE hd_medication_orders SET course_end = %s WHERE id = %s", (T - timedelta(days=1), v[0]["id"]))
+conn.commit()
+with app.app_context():
+    res = bp.run_med_review_line()
+check("LINE สรุป: เปิดแล้วมีรายการ → ส่งถึงแพทย์ 1 คน · มี HN ไม่มีชื่อผู้ป่วย", res.get("sent") == 1 and len(pushed) == 1 and pushed[0][0] == "Udoctor1"
+      and f"HN {P1} — Venofer 100 mg IV ทุก 1 week · ครบคอร์ส เลยมา 1 วัน" in pushed[0][1] and "ทดสอบ" not in pushed[0][1], (res, pushed))
+check("LINE สรุป: ไม่ได้ส่งเข้ากลุ่มพยาบาล", not any("ยาถึงกำหนดทบทวน" in m for m in sent))
+
+# ══ ข้อเสนอเพิ่ม 5 — แสดงคอร์สในรายการยา / Passport
+r = c.get(f"/hd/api/v1/patients/{P1}/medications", headers=NUR)
+o = [x for x in r.get_json()["orders"] if x["drug"] == "Venofer"][0]
+plain = [x for x in r.get_json()["orders"] if x["drug"] == "Ferrous fumarate"][0]
+check("รายการยา: แถวที่มีคอร์สส่งวันครบคอร์ส/นัดตรวจซ้ำ · แถวอื่นเหมือนเดิม (ไม่มีช่องเพิ่ม)", o.get("course_end") == (T - timedelta(days=1)).isoformat()
+      and o.get("recheck_note") == "Iron profile" and "course_end" not in plain, (o, plain))
+from hd_module import passport as pp  # noqa: E402
+c5 = pgshim.connect()
+with c5.cursor() as k:
+    data = pp.assemble(k, P1)
+c5.rollback()
+c5.close()
+pm = {m["name"]: m for m in data["medications"]}
+check("Passport: ยาที่มีคอร์สมี 'ถึง วันที่' · ยาอื่นเหมือนเดิม", "until" in pm["Venofer"] and "until" not in pm["Ferrous fumarate"] and len(pm) >= 3, pm)
 
 # ── ของเดิมยังเปิดได้
 for path in ("/hd/esa", "/hd/settings"):

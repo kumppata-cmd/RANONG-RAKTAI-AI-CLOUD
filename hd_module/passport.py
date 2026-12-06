@@ -221,6 +221,23 @@ def assemble(cur, hn, get_setting=None) -> dict | None:
         meds = [{"name": r[0], "dose": r[1], "route": r[2], "freq": r[3]} for r in cur.fetchall()]
     except Exception as e:  # noqa: BLE001
         logger.debug("passport meds: %s", e)
+    # 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 5): วันครบคอร์สของยา (ถ้าแพทย์กำหนด) — อ่านแยก ล้มก็แสดงรายการยาเหมือนเดิม
+    try:
+        cur.execute("SAVEPOINT pp_course")
+        cur.execute("""SELECT drug_name, dose, course_end FROM hd_medication_orders
+                       WHERE patient_id = %s AND is_active = TRUE AND course_end IS NOT NULL""", (pid,))
+        _ce = {(r[0], r[1]): r[2] for r in cur.fetchall()}
+        cur.execute("RELEASE SAVEPOINT pp_course")
+        for m in meds:
+            d = _ce.get((m["name"], m["dose"]))
+            if d:
+                m["until"] = d.strftime("%d/%m/") + str(d.year + 543)
+    except Exception as e:  # noqa: BLE001
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT pp_course")
+        except Exception:
+            pass
+        logger.debug("passport med course: %s", e)
 
     clinic = {"name": "คลินิกระนอง รักษ์ไต", "phone": ""}
     try:

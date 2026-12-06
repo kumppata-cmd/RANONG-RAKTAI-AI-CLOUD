@@ -427,6 +427,14 @@
   </div>
 </div>
 <div class="card setting-card">
+  <div class="card-header"><span>⏰ LINE สรุป "ยาถึงกำหนดทบทวน" ถึงแพทย์ (ทุกวันจันทร์)</span><button class="btn btn-primary save-btn" onclick="saveSetting('med_review_line')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_med_review_line"><option value="off">ปิด (ค่าเริ่มต้น) — ดูได้ที่ Autopilot แท็บ 🧪 Lab→Order เท่านั้น</option><option value="on">เปิด — ทุกวันจันทร์ 08:00 ส่งสรุปถึง LINE ส่วนตัวของแพทย์ (เฉพาะเมื่อมีรายการ)</option></select>
+    <div class="setting-desc">รายการ = ยาที่ครบคอร์สหรือถึงนัดตรวจซ้ำ (รวมที่จะถึงใน 7 วัน) ที่แพทย์กำหนดไว้ในฟอร์มลงรายการยา · ข้อความมี HN และชื่อยา ไม่มีชื่อผู้ป่วย · ส่งถึงผู้รับแจ้งเตือนของแพทย์ (ไม่ส่งเข้ากลุ่ม) · ไม่มีรายการ = ไม่ส่ง · ระบบไม่หยุดยาเอง</div>
+    <div class="setting-status" id="status_med_review_line"></div>
+  </div>
+</div>
+<div class="card setting-card">
   <div class="card-header"><span>🎯 ปรับ Dry weight: แพทย์สั่ง → พยาบาลยืนยัน</span><button class="btn btn-primary save-btn" onclick="saveSetting('dw_nurse_confirm')">💾 บันทึก</button></div>
   <div class="form-group">
     <select class="form-control" id="setting_dw_nurse_confirm"><option value="off">ปิด (ค่าเริ่มต้น) — แพทย์แก้/อนุมัติ DW แล้วมีผลทันทีเหมือนเดิม</option><option value="on">เปิด — DW ที่แพทย์สั่งจะมีผลเมื่อพยาบาลกดยืนยันที่หน้าเริ่มฟอก</option></select>

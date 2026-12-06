@@ -48,6 +48,9 @@
   .mr-item{border-top:1px dashed #d9770666;padding:6px 0}
   .mr-item .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
   .mr-item .btn{padding:4px 10px;font-size:.8rem;min-height:0}
+  .mf-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:999px;padding:3px 4px 3px 10px;margin:3px 4px 0 0;font-size:.78rem;background:var(--bg);color:var(--fg);cursor:pointer}
+  .mf-chip b{font-weight:600}
+  .mf-chip .x{border:none;background:none;color:var(--fg-muted);font-size:.9rem;cursor:pointer;padding:0 4px}
 </style>
 {% endblock %}
 
@@ -75,14 +78,16 @@
   <button data-tab="laball" onclick="setTab('laball')">🧪 ประวัติ Lab→Order</button>
 </div>
 <div id="dwOrders"></div>
+<div id="medSuspects"></div>
 <div id="medReviews"></div>
 <!-- 💊 7 ธ.ค. 2569 (ชุด 2 · ⚙️ ap_med_form): ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order — สวิตช์ปิด = ไม่ถูกเปิด -->
 <div class="modal-overlay" id="mfOverlay">
   <div class="modal" style="max-height:92vh;overflow-y:auto">
     <div class="modal-title">💊 ลงรายการยา — <span id="mfWho"></span></div>
     <div class="mf-sub" id="mfTrig"></div>
-    <label class="mf-l">คำสั่งถึงพยาบาล (ส่งตามนี้)</label>
-    <textarea id="mfText" class="form-control" rows="2" maxlength="400"></textarea>
+    <div id="mfTextWrap"><label class="mf-l">คำสั่งถึงพยาบาล (ส่งตามนี้)</label>
+    <textarea id="mfText" class="form-control" rows="2" maxlength="400"></textarea></div>
+    <div id="mfPresets"></div>
     <label class="mf-l">ลงรายการยาอย่างไร</label>
     <select id="mfMode" class="form-control" onchange="mfSync(true)"></select>
     <div id="mfOld" class="mf-sub"></div>
@@ -104,6 +109,7 @@
     </div>
     <div id="mfStops"></div>
     <div id="mfPreview" class="mf-prev"></div>
+    <div style="margin-top:6px"><button type="button" class="btn btn-secondary" id="mfSave" style="padding:4px 10px;font-size:.78rem;min-height:0" onclick="mfPresetSave()">⭐ บันทึกชุดนี้เป็นคำสั่งที่ใช้บ่อย</button></div>
     <div id="mfErr" style="color:#b91c1c;font-weight:700;font-size:.85rem;margin-top:6px"></div>
     <div class="modal-actions">
       <button class="btn btn-secondary" onclick="mfClose()">ยกเลิก</button>
@@ -147,7 +153,7 @@ function setTab(t){ tab = t; document.querySelectorAll('.esa-tabs button').forEa
 /* 🧪 Lab→Order (ว้าว B ระยะ 1) */
 const PRI_TH = {urgent:'🚨 ด่วน', routine:'ปกติ'};
 async function loadLab(){
-  try{ loadMedReviews(); }catch(e){}
+  try{ loadMedReviews(); loadMedSuspects(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/lab-ap/proposals?status=' + (tab==='laball'?'all':'pending'));
@@ -228,16 +234,19 @@ function mfSync(modeChanged){
   document.getElementById('mfPreview').innerHTML = h;
   document.getElementById('mfErr').textContent = '';
 }
-async function mfOpen(id){
+/* kind = 'lab' (แท็บ Lab→Order) หรือ 'esa' (ปุ่ม "ให้เหล็ก IV ก่อน" ในแท็บ ESA — ข้อเสนอเพิ่ม 2) */
+async function mfOpen(id, kind){
+  kind = kind || 'lab';
   const s = document.getElementById('runStatus');
-  const proposed = (document.getElementById('lprop_'+id)||{}).value || '';
-  const note = (document.getElementById('lnote_'+id)||{}).value || '';
+  const proposed = (document.getElementById((kind==='esa'?'dose_':'lprop_')+id)||{}).value || '';
+  const note = (document.getElementById((kind==='esa'?'note_':'lnote_')+id)||{}).value || '';
   try{
-    const r = await hdFetch(`/hd/api/v1/lab-ap/proposals/${id}/med-form?proposed=${encodeURIComponent(proposed)}&note=${encodeURIComponent(note)}`);
+    const r = await hdFetch(`/hd/api/v1/${kind==='esa'?'esa':'lab-ap'}/proposals/${id}/med-form?proposed=${encodeURIComponent(proposed)}&note=${encodeURIComponent(note)}`);
     const d = await r.json();
     if(!r.ok) throw new Error(d.error||r.status);
-    if(!d.enabled || !d.is_med) return decideLab(id, 'approve', true);      /* สวิตช์เพิ่งถูกปิด/ไม่ใช่คำสั่งยา → ทางเดิม */
-    MF = d; MF.note = note;
+    if(!d.enabled || !d.is_med) return kind==='esa' ? decide(id, 'approve', true) : decideLab(id, 'approve', true);      /* สวิตช์เพิ่งถูกปิด/ไม่ใช่คำสั่งยา → ทางเดิม */
+    MF = d; MF.note = note; MF.kind = kind;
+    document.getElementById('mfTextWrap').style.display = kind==='esa' ? 'none' : '';
     document.getElementById('mfWho').textContent = (d.name||'')+' HN '+(d.hn||'');
     document.getElementById('mfTrig').textContent = (d.action_th||'')+' · '+(d.trigger_text||'');
     document.getElementById('mfText').value = d.text || '';
@@ -254,6 +263,7 @@ async function mfOpen(id){
     document.getElementById('mfStops').innerHTML = rows.length ? '<label class="mf-l">หยุดยาเดิม (ติ๊กเฉพาะที่ต้องการหยุด)</label>' +
       rows.map(r0=>`<label class="mf-stop"><input type="checkbox" value="${r0.id}" ${pre.includes(r0.id)?'checked':''} onchange="mfSync()"> <span>${lab(r0)}</span></label>`).join('') : '';
     mfSync(true);
+    mfPresetsLoad();
     document.getElementById('mfOverlay').classList.add('show');
   }catch(e){ s.textContent = '❌ ' + (e.message||e); }
 }
@@ -270,14 +280,76 @@ async function mfSubmit(){
   const btn = document.getElementById('mfOk'); btn.disabled = true;
   const s = document.getElementById('runStatus');
   try{
-    const r = await hdFetch(`/hd/api/v1/lab-ap/proposals/${MF.id}/decide`, {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({decision:'approve', proposed: mfVal('mfText'), note: MF.note||'', med: m})});
+    const esa = MF.kind==='esa';
+    const r = await hdFetch(`/hd/api/v1/${esa?'esa':'lab-ap'}/proposals/${MF.id}/decide`, {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(esa ? {decision:'approve', dose:'', note: MF.note||'', med: m} : {decision:'approve', proposed: mfVal('mfText'), note: MF.note||'', med: m})});
     const d = await r.json();
     if(!r.ok){ err.textContent = d.error || ('ไม่สำเร็จ ('+r.status+')'); return; }
-    s.textContent = '✅ อนุมัติแล้ว — ' + ((d.orders&&d.orders.done)||'') + (d.relayed_to_nurses ? ' · ส่งเข้ากลุ่มพยาบาลแล้ว' : ' · ⚠️ ยังไม่ถึงกลุ่มพยาบาล โปรดแจ้งเอง');
-    mfClose(); loadLab();
+    s.textContent = '✅ อนุมัติแล้ว — ' + ((d.orders&&d.orders.done)||'') + (esa ? '' : (d.relayed_to_nurses ? ' · ส่งเข้ากลุ่มพยาบาลแล้ว' : ' · ⚠️ ยังไม่ถึงกลุ่มพยาบาล โปรดแจ้งเอง'));
+    mfClose(); esa ? load() : loadLab();
   }catch(e){ err.textContent = 'ไม่สำเร็จ: ' + (e.message||e); }
   finally{ btn.disabled = false; }
+}
+/* ⭐ 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 3): คำสั่งที่ใช้บ่อย — แพทย์บันทึกเอง กดแล้วเติมทุกช่อง (ยังต้องดูกล่องสรุปและกดยืนยันเหมือนเดิม) */
+let MF_PRESETS = [];
+function mfPresetLabel(p){ let t = [p.drug_name,p.dose,p.route,p.frequency].filter(Boolean).join(' '); if(p.course_weeks) t += ' · '+p.course_weeks+' สป.'; if(p.recheck_weeks) t += ' · ตรวจซ้ำ '+(p.recheck_note?p.recheck_note+' ':'')+p.recheck_weeks+' สป.'; return t; }
+function mfPresetsRender(){
+  const box = document.getElementById('mfPresets'); if(!box || !MF) return;
+  const groups = MF.groups || [];
+  const list = MF_PRESETS.map((p,i)=>({p,i})).filter(x=>!x.p.group || !groups.length || groups.includes(x.p.group));
+  box.innerHTML = list.length ? '<label class="mf-l">⭐ คำสั่งที่ใช้บ่อย (กดเพื่อเติม)</label>' + list.map(x=>
+    `<span class="mf-chip" onclick="mfPresetUse(${x.i})"><b>${esc(mfPresetLabel(x.p))}</b><button type="button" class="x" title="ลบออกจากรายการ" onclick="event.stopPropagation();mfPresetRemove(${x.i})">✕</button></span>`).join('') : '';
+}
+async function mfPresetsLoad(){
+  try{ const r = await hdFetch('/hd/api/v1/med-form/presets'); const d = await r.json(); MF_PRESETS = d.items || []; }catch(e){ MF_PRESETS = []; }
+  mfPresetsRender();
+}
+function mfPresetUse(i){
+  const p = MF_PRESETS[i]; if(!p) return;
+  document.getElementById('mfName').value = p.drug_name||''; document.getElementById('mfDose').value = p.dose||''; document.getElementById('mfRoute').value = p.route||'';
+  document.getElementById('mfFreq').value = p.frequency||''; document.getElementById('mfWeeks').value = p.course_weeks||''; document.getElementById('mfReWeeks').value = p.recheck_weeks||'';
+  document.getElementById('mfReNote').value = p.recheck_note||'';
+  if(mfModeVal().mode==='none') document.getElementById('mfMode').value = 'new';
+  mfSync();
+}
+async function mfPresetSave(){
+  const m = mfRead(); const err = document.getElementById('mfErr');
+  if(m.mode==='none' || !m.drug_name || !m.dose || !m.route || !m.frequency){ err.textContent = 'กรอก ชื่อยา · ขนาด · ทางให้ · ความถี่ ให้ครบก่อนบันทึกเป็นคำสั่งที่ใช้บ่อย'; return; }
+  try{
+    const r = await hdFetch('/hd/api/v1/med-form/presets', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({add: m})});
+    const d = await r.json(); if(!r.ok){ err.textContent = d.error || 'บันทึกไม่สำเร็จ'; return; }
+    MF_PRESETS = d.items || []; mfPresetsRender(); err.textContent = '';
+    showToast('⭐ บันทึกเป็นคำสั่งที่ใช้บ่อยแล้ว','success');
+  }catch(e){ err.textContent = 'บันทึกไม่สำเร็จ'; }
+}
+async function mfPresetRemove(i){
+  const p = MF_PRESETS[i]; if(!p || !confirm('ลบ "'+mfPresetLabel(p)+'" ออกจากคำสั่งที่ใช้บ่อย?')) return;
+  try{
+    const r = await hdFetch('/hd/api/v1/med-form/presets', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({remove: i})});
+    const d = await r.json(); if(r.ok){ MF_PRESETS = d.items || []; mfPresetsRender(); }
+  }catch(e){}
+}
+/* ⚠️ 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 1): แถวยาที่ระบบรุ่นเดิมอาจแก้ผิดตัว — อ่านอย่างเดียว · เปิดรายการยาเพื่อแก้กลับ แล้วกด "ตรวจแล้ว" */
+async function loadMedSuspects(){
+  const box = document.getElementById('medSuspects'); if(!box) return;
+  if(!(typeof tab==='string' && tab.indexOf('lab')===0) || !(ROLE==='physician'||ROLE==='admin')){ box.innerHTML = ''; return; }
+  try{
+    const r = await hdFetch('/hd/api/v1/med-bridge-check'); const d = await r.json(); const items = d.items || [];
+    if(!items.length){ box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="mr-box" style="border-color:#dc2626;background:#fef2f2;color:#7f1d1d"><b>⚠️ แถวยาที่ควรตรวจ ('+items.length+')</b>'
+      + '<div style="font-size:.78rem">ระบบรุ่นก่อน 7 ธ.ค. 69 อาจเขียนคำสั่งของยาอีกตัวทับลงแถวเหล่านี้ — เปิดรายการยา แก้ขนาด/ความถี่ของแถวเดิมกลับ และเพิ่มยาที่สั่งเป็นแถวใหม่ แล้วกด "ตรวจแล้ว"</div>'
+      + items.map(it=>`<div class="mr-item" style="border-color:#dc262666"><div><b>${esc(it.name)}</b> <small>HN ${esc(it.hn)}</small> ${it.kind==='wrong'?'<span class="esa-badge b-rejected">คนละตัวยา</span>':'<span class="esa-badge b-pending">ตัดสินไม่ได้ — โปรดดู</span>'}</div>
+        <div>แถวตอนนี้: <b>${esc(it.now)}</b>${it.now_th?' <small>('+esc(it.now_th)+')</small>':''}</div>
+        <div>คำสั่งที่ถูกเขียนลงแถวนี้: <b>${esc(it.order_text)}</b>${it.order_th?' <small>('+esc(it.order_th)+')</small>':''}</div>
+        <div class="row"><a class="btn btn-secondary" style="text-decoration:none" target="_blank" href="/hd/dashboard?med=${encodeURIComponent(it.hn)}">💊 เปิดรายการยา</a>
+          <button class="btn btn-primary" onclick="medSuspectDone(${it.id})">✓ ตรวจแล้ว</button></div></div>`).join('') + '</div>';
+  }catch(e){ box.innerHTML = ''; }
+}
+async function medSuspectDone(id){
+  if(!confirm('ยืนยันว่าตรวจและแก้รายการยาแถวนี้แล้ว? (รายการนี้จะหายจากกล่องเตือน)')) return;
+  try{ const r = await hdFetch('/hd/api/v1/med-bridge-check/'+id+'/checked', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+    const d = await r.json(); if(!r.ok) throw new Error(d.error||r.status); loadMedSuspects(); }
+  catch(e){ document.getElementById('runStatus').textContent = '❌ ' + (e.message||e); }
 }
 /* ⏰ 7 ธ.ค. 2569 (ชุด 3): ยาที่ครบคอร์ส / ถึงนัดตรวจซ้ำ — แพทย์ตัดสิน (ระบบไม่หยุดยาเอง) · ไม่มีรายการ = ไม่แสดง */
 function mrWhen(days){ return days<0 ? 'เลยมา '+(-days)+' วัน' : (days===0 ? 'วันนี้' : 'อีก '+days+' วัน'); }
@@ -329,7 +401,7 @@ async function decideLab(id, decision, skipForm){
 
 async function loadDw(){
   try{ loadDwOrders(); }catch(e){}
-  try{ loadMedReviews(); }catch(e){}
+  try{ loadMedReviews(); loadMedSuspects(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/dw/proposals?status=' + (tab==='dwall'?'all':'pending'));
@@ -407,12 +479,13 @@ function fmtDate(iso){ if(!iso) return ''; const d=new Date(iso); return d.toLoc
 
 async function load(){
   try{ loadDwOrders(); }catch(e){}
-  try{ loadMedReviews(); }catch(e){}
+  try{ loadMedReviews(); loadMedSuspects(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/esa/proposals?status=' + (tab==='all'?'all':'pending'));
     const d = await r.json();
     const p = d.protocol || {};
+    ESA_FORM = !!d.med_form; ESA_ITEMS = {}; (d.items||[]).forEach(it=>{ ESA_ITEMS[it.id] = it; });
     document.getElementById('proto').innerHTML =
       `<span>เป้า Hb <b>${p.esa_target_low}–${p.esa_target_high}</b> g/dL</span><span>งดเมื่อ Hb &gt; <b>${p.esa_hold_above}</b></span>` +
       `<span>ปรับครั้งละ <b>${p.esa_step_pct}%</b></span><span>เว้นอย่างน้อย <b>${p.esa_min_interval_days}</b> วัน</span><span>กลับมาให้เมื่อ Hb &lt; <b>${p.esa_resume_below}</b></span>`;
@@ -446,7 +519,10 @@ async function load(){
   }catch(e){ list.innerHTML = `<div class="esa-empty">โหลดไม่สำเร็จ: ${esc(e.message||e)}</div>`; }
 }
 
-async function decide(id, decision){
+let ESA_FORM = false, ESA_ITEMS = {};
+async function decide(id, decision, skipForm){
+  /* 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 2 · ⚙️ ap_med_form): "ให้เหล็ก IV ก่อน" → ฟอร์มลงรายการยาเดียวกับแท็บ Lab→Order · สวิตช์ปิด = ทางเดิม */
+  if(decision==='approve' && !skipForm && ESA_FORM && ESA_ITEMS[id] && ESA_ITEMS[id].action==='iron') return mfOpen(id, 'esa');
   const dose = (document.getElementById('dose_'+id)||{}).value || '';
   const note = (document.getElementById('note_'+id)||{}).value || '';
   const btns = document.querySelectorAll(`#dose_${id} ~ .row .btn`); btns.forEach(b=>b.disabled=true);

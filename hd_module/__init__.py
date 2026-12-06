@@ -1264,6 +1264,18 @@ def _start_daily_reminder_scheduler(app):
                             from .blueprint import run_quality_report
                             res = ops.run_guarded("quality_report", run_quality_report, trigger="scheduled", timeout=600) or {}
                             logger.info("Quality report %s: drive=%s line=%s", res.get("month"), res.get("drive"), res.get("line_sent"))
+                    # ⏰ 7 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ med_review_line ค่าเริ่ม off): สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ 08:00
+                    try:
+                        if now.weekday() == 0 and now.hour == 8:
+                            from .blueprint import get_setting_value as _gsv_mr
+                            if (str(_gsv_mr("med_review_line", "off") or "off").strip().lower() == "on"
+                                    and _claim_once(app, "med_review_line", now.date())):
+                                with app.app_context():
+                                    from .blueprint import run_med_review_line
+                                    _mr = ops.run_guarded("med_review_line", run_med_review_line, timeout=60) or {}
+                                    logger.info("Med review LINE: %s", _mr)
+                    except Exception as _mre:  # noqa: BLE001
+                        logger.warning("med review line: %s", type(_mre).__name__)
                     # Patient Education: weekly tips every Monday 10:00
                     if now.weekday() == 0 and now.hour == 10 and _claim_once(app, "patient_education", now.date()):
                         with app.app_context():

@@ -1504,6 +1504,17 @@ function medSrcView(id){
               (o.notes ? '<div style="color:#ffcf7a">' + _esc(o.notes) + '</div>' : '');
   hdDocView('/hd/api/v1/medications/source/' + encodeURIComponent(o.source_doc), {title: '🖼 ใบยา', caption: cap});
 }
+/* 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 5): วันครบคอร์ส / นัดตรวจซ้ำ ที่แพทย์กำหนดไว้ — ไม่มีค่า = ไม่แสดงอะไร (เหมือนเดิม) */
+function medCourseTag(o){
+  if(!o || (!o.course_end && !o.recheck_date)) return '';
+  const f = iso=>{ try{ return new Date(iso+'T00:00:00').toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'2-digit'}); }catch(e){ return iso; } };
+  const today = new Date(); today.setHours(0,0,0,0);
+  const late = iso=> new Date(iso+'T00:00:00') <= today;
+  let h = '<div style="font-size:.72rem;margin-top:2px">';
+  if(o.course_end) h += '<span style="border-radius:6px;padding:1px 6px;margin-right:4px;'+(late(o.course_end)?'background:#fee2e2;color:#991b1b':'background:#e0f2fe;color:#075985')+'">📅 ให้ถึง '+f(o.course_end)+(late(o.course_end)?' — ครบคอร์สแล้ว':'')+'</span>';
+  if(o.recheck_date) h += '<span style="border-radius:6px;padding:1px 6px;'+(late(o.recheck_date)?'background:#fee2e2;color:#991b1b':'background:#fef3c7;color:#92400e')+'">🧪 ตรวจซ้ำ '+_esc(o.recheck_note||'')+' '+f(o.recheck_date)+'</span>';
+  return h + '</div>';
+}
 function medRow(o, draft){
   const st = o.verify_status==='pending' ? ' <span style="color:#e67e22;font-size:.68rem;font-weight:700">⏳ รอแพทย์รับทราบ</span>'
            : (draft ? '' : '');
@@ -1517,6 +1528,7 @@ function medRow(o, draft){
   return '<div style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:7px 9px;margin-bottom:5px;font-size:.82rem;'+(draft?'background:#f5f3ff;':'')+(o.active?'':'opacity:.65;')+'">'
        + '<b>'+_esc(o.drug)+'</b>'+(o.intra_hd?' <span style="font-size:.66rem;background:#dbeafe;border-radius:6px;padding:1px 5px">💉 ระหว่างฟอก</span>':'')+st+stopTag
        + '<div style="color:var(--fg-muted);font-size:.74rem">'+_esc(o.dose||'')+' '+_esc(o.frequency||'')+(o.notes?' · '+_esc(o.notes):'')+'</div>'
+       + medCourseTag(o)
        + '<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">'+btns+'</div></div>';
 }
 /* แถบเลือกขนาด/วิธี (22 พ.ย. 2569 — แพทย์ขอ): เลือกจากชุดที่ใช้บ่อย หรือ "พิมพ์เอง" */

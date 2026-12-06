@@ -325,7 +325,7 @@ def form_data(cur, patient_id, action, text, note=""):
         stop = [r["id"] for r in rows if r["ident"] == "iron_iv"]
     elif action == "vitd_active_hold":
         stop = [r["id"] for r in rows if r["ident"] == "vitd_active"]
-    return {"is_med": True, "is_hold": is_hold, "rows": rows, "suggest": sug, "default_mode": mode, "default_order_id": oid,
+    return {"is_med": True, "is_hold": is_hold, "rows": rows, "suggest": sug, "default_mode": mode, "default_order_id": oid, "groups": list(groups),
             "default_stop_ids": stop, "maxlen": MAXLEN, "routes": list(ROUTES)}
 
 
@@ -445,3 +445,117 @@ def review(cur, order_id, action, who, weeks=None, user_id=None, today=None):
     cur.execute("UPDATE hd_medication_orders SET recheck_date = %s, updated_at = NOW(), updated_by = %s WHERE id = %s", (new, user_id, order_id))
     return f"เลื่อนนัดตรวจซ้ำ ({r[1]}) เป็น {_d_th(new)}", None
 
+
+
+# ── 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 1 — แพทย์อนุมัติ): แถวยาที่สะพานรุ่นเดิมอาจแก้ผิดตัว (อ่านอย่างเดียว + ทำเครื่องหมาย "ตรวจแล้ว") ──
+_BRIDGE_NOTE_RE = re.compile(r"^Autopilot: (iron_iv|binder_up|pth_treat|vitd_supp): (.*?)(?: · เดิม:| \(อนุมัติโดย|$)", re.S)
+CHECKED_PREFIX = "ตรวจแล้ว · "
+
+
+def bridge_suspects(cur):
+    """แถวยาที่ใช้อยู่ ซึ่งสะพานรุ่นเดิม (ก่อน 7 ธ.ค. 2569) เขียนคำสั่งของยา "คนละตัว" ทับลงไป หรือระบบตัดสินไม่ได้
+    → [{"id","hn","name","now","order_text","kind": "wrong"|"unsure","now_th","order_th"}] · ไม่แก้ข้อมูล"""
+    cur.execute("""SELECT o.id, p.hn, p.patient_name, o.drug_name, o.dose, o.route, o.frequency, o.notes
+                   FROM hd_medication_orders o JOIN hd_patient_mapping p ON p.id = o.patient_id
+                   WHERE o.is_active = TRUE AND p.is_active = TRUE AND o.notes LIKE 'Autopilot: %%' AND COALESCE(o.source, 'manual') <> 'autopilot'
+                   ORDER BY p.hn, o.id""")
+    out = []
+    for r in cur.fetchall():
+        m = _BRIDGE_NOTE_RE.match(r[7] or "")
+        if not m:
+            continue
+        a, _ga = ident(r[3], r[5], f"{r[4] or ''} {r[6] or ''}")
+        b = suggest(m.group(2))["ident"]
+        if a and b and a == b:
+            continue                                   # ตัวยาเดียวกัน = แก้ถูกแถว
+        out.append({"id": r[0], "hn": r[1], "name": r[2] or "", "now": " ".join(str(x or "").strip() for x in r[3:7]).strip(),
+                    "order_text": m.group(2).strip(), "kind": "wrong" if (a and b) else "unsure",
+                    "now_th": IDENT_TH.get(a, ""), "order_th": IDENT_TH.get(b, "")})
+    return out
+
+
+def bridge_mark_checked(cur, order_id, who):
+    """แพทย์ตรวจ/แก้แถวนั้นแล้ว → ใส่คำนำหน้าในหมายเหตุ ให้หายจากรายการ (ไม่แก้ชื่อยา/ขนาด)"""
+    cur.execute("SELECT notes FROM hd_medication_orders WHERE id = %s FOR UPDATE", (order_id,))
+    r = cur.fetchone()
+    if not r or not (r[0] or "").startswith("Autopilot: "):
+        return False
+    cur.execute("UPDATE hd_medication_orders SET notes = %s, updated_at = NOW() WHERE id = %s",
+                ((f"{CHECKED_PREFIX}{who or '-'} · " + r[0])[:300], order_id))
+    return True
+
+
+# ── 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 3): คำสั่งที่ใช้บ่อย — แพทย์บันทึกเองจากฟอร์ม (ระบบไม่ตั้งสูตรยาให้) ──
+PRESET_KEY = "med_form_presets"
+PRESET_MAX = 40
+
+
+def presets_load(raw):
+    """ค่าตั้ง (JSON list) → รายการที่ผ่านการตรวจแล้ว · อ่านไม่ได้ = ว่าง"""
+    import json
+    try:
+        data = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for p in data if isinstance(data, list) else []:
+        c, err = validate(dict(p, mode="new") if isinstance(p, dict) else None)
+        if err:
+            continue
+        out.append({k: c.get(k) for k in ("drug_name", "dose", "route", "frequency", "course_weeks", "recheck_weeks", "recheck_note")})
+    return out[:PRESET_MAX]
+
+
+def preset_group(p):
+    return ident(p.get("drug_name"), p.get("route"), f"{p.get('dose') or ''} {p.get('frequency') or ''}")[1]
+
+
+def presets_add(raw, med):
+    """→ (รายการใหม่, None) หรือ (None, ข้อความผิดพลาด) · ซ้ำกับที่มี = ไม่เพิ่ม"""
+    cur_list = presets_load(raw)
+    c, err = validate(dict(med or {}, mode="new"))
+    if err:
+        return None, err
+    item = {k: c.get(k) for k in ("drug_name", "dose", "route", "frequency", "course_weeks", "recheck_weeks", "recheck_note")}
+    if item in cur_list:
+        return cur_list, None
+    if len(cur_list) >= PRESET_MAX:
+        return None, f"คำสั่งที่ใช้บ่อยเต็มแล้ว ({PRESET_MAX} รายการ) — กรุณาลบรายการที่ไม่ใช้ก่อน"
+    return cur_list + [item], None
+
+
+def presets_remove(raw, index):
+    cur_list = presets_load(raw)
+    try:
+        i = int(index)
+    except (TypeError, ValueError):
+        return None, "ไม่พบรายการ"
+    if not (0 <= i < len(cur_list)):
+        return None, "ไม่พบรายการ"
+    return cur_list[:i] + cur_list[i + 1:], None
+
+
+# ── 7 ธ.ค. 2569 (ข้อเสนอเพิ่ม 4 · ⚙️ med_review_line ค่าเริ่ม off): สรุปยาถึงกำหนดทบทวนถึง LINE ส่วนตัวแพทย์ สัปดาห์ละครั้ง ──
+LINE_SWITCH = "med_review_line"
+
+
+def review_line_text(items, base_url=""):
+    """ข้อความสรุป (ไม่มีชื่อผู้ป่วย — HN เท่านั้น) · ไม่มีรายการ = None (ไม่ส่ง)"""
+    if not items:
+        return None
+    lines = [f"⏰ ยาถึงกำหนดทบทวน {len(items)} รายการ"]
+    for it in items[:15]:
+        bits = []
+        if it.get("course_end"):
+            bits.append("ครบคอร์ส " + _when(it["course_days"]))
+        if it.get("recheck_date"):
+            bits.append(f"นัดตรวจซ้ำ {it.get('recheck_note') or ''} {_when(it['recheck_days'])}".replace("  ", " "))
+        lines.append(f"• HN {it['hn']} — {it['drug']} · " + " · ".join(bits))
+    if len(items) > 15:
+        lines.append(f"… และอีก {len(items) - 15} รายการ")
+    lines.append("เปิด Autopilot → แท็บ 🧪 Lab→Order เพื่อตัดสิน (ระบบไม่หยุดยาเอง)" + (f"\n{base_url}/hd/esa" if base_url else ""))
+    return "\n".join(lines)
+
+
+def _when(days):
+    return f"เลยมา {-days} วัน" if days < 0 else ("วันนี้" if days == 0 else f"อีก {days} วัน")

@@ -108,7 +108,7 @@ table{width:100%;border-collapse:collapse;font-size:.92rem}td,th{padding:5px 6px
   <div class="card">
     <h2>💊 {{ 'Current medications' if en else 'ยาปัจจุบัน' }}</h2>
     <table>
-      {% for m in data.medications %}<tr><td><b>{{ m.name }}</b></td><td>{{ m.dose or '' }} {{ m.route or '' }} {{ m.freq or '' }}</td></tr>{% endfor %}
+      {% for m in data.medications %}<tr><td><b>{{ m.name }}</b></td><td>{{ m.dose or '' }} {{ m.route or '' }} {{ m.freq or '' }}{% if m.until %} <small>({{ 'until' if en else 'ถึง' }} {{ m.until }})</small>{% endif %}</td></tr>{% endfor %}
     </table>
   </div>
   {% endif %}
