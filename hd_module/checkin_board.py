@@ -124,7 +124,7 @@ def collect(conn, day):
                 logger.info("checkin board attend: %s", type(e).__name__)
             if _q(cur, "cb_oa0", "SELECT to_regclass('hd_order_acks') IS NOT NULL") in ([(True,)], [[True]]):
                 for oid, kind, hn, relayed, by, at in _q(cur, "cb_oa", """SELECT id, kind, hn, relayed, ack_by, ack_at FROM hd_order_acks
-                        WHERE kind IN ('checkin', 'attend') AND hn = ANY(%s::text[]) AND sent_at >= %s::date - INTERVAL '1 day'
+                        WHERE kind IN ('checkin', 'attend') AND hn = ANY(%s::text[]) AND sent_at >= ((%s::date - 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
                         ORDER BY id""", (hns, day)):
                     acks.setdefault(str(hn), {})[kind] = {"code": f"C{oid}", "relayed": bool(relayed), "by": by or "",
                                                           "at": _hhmm(at) if at else ""}
