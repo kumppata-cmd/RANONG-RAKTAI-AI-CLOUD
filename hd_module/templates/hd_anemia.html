@@ -27,6 +27,8 @@
 @media (max-width:640px){.an-item{grid-template-columns:1fr}}
   .an-warn{font-size:.74rem;font-weight:600;color:#b45309;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:1px 7px}
   .an-warn a{color:#b45309}
+  .an-note{font-size:.78rem;color:var(--fg-muted);margin-top:4px}
+  .an-note.ok{color:#15803d}
 </style>
 {% endblock %}
 
@@ -148,6 +150,9 @@ function render(L){
           <span>เหล็ก 90 วัน <b>${i.iron_recent_mg?Math.round(i.iron_recent_mg)+' mg':'—'}</b>${i.iron_last_date?` <small style="color:var(--fg-muted)">ล่าสุด ${dTH(i.iron_last_date)}</small>`:''}</span>
         </div>
         ${i.hb_suspect&&i.hb_suspect.length?`<div class="an-warn" style="display:inline-block;margin-top:4px">⚠️ มีค่า Hb น่าสงสัย ไม่นำมาคิด: ${i.hb_suspect.map(x=>esc(x[1])+' ('+dTH(x[0])+')').join(', ')} — <a href="/hd/labs/${encodeURIComponent(i.hn)}">ตรวจที่หน้า Lab</a></div>`:''}
+        ${i.hb_typed&&i.hb_typed.length?`<div class="an-note">✍️ มีค่า Hb ที่พิมพ์ในรอบฟอก ${i.hb_typed.map(x=>esc(x[1])+' ('+dTH(x[0])+')').join(', ')} — ยังไม่นำมาคิด (ใช้เฉพาะผลแล็บ) · ถ้าเป็นผลตรวจจริงให้ลงที่ <a href="/hd/labs/${encodeURIComponent(i.hn)}">หน้า Lab</a></div>`:''}
+        ${i.iron_order?`<div class="an-note ok">💉 มีคำสั่งเหล็กในรายการยา: <b>${esc(i.iron_order.text)}</b>${i.iron_order.since?' · สั่ง '+dTH(i.iron_order.since):''}</div>`:''}
+        ${i.esa_pending?`<div class="an-note">🤖 มีข้อเสนอปรับ ESA รอแพทย์ — <a href="/hd/esa">เปิด Autopilot</a></div>`:''}
         <div class="an-rec">💡 ${esc(i.recommendation||'')} <a href="/hd/labs/${encodeURIComponent(i.hn)}" style="font-size:.78rem;white-space:nowrap">🔬 ดู Lab</a></div>
         ${i.reasons&&i.reasons.length?`<div class="an-why">${i.reasons.map(esc).join(' · ')}</div>`:''}
       </div>

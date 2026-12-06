@@ -136,3 +136,55 @@ def test_anemia_page_shows_real_date_source_and_warnings():
     for s in ("i.hb_src==='lab'", "i.hb_suspect", "ผลเหล็กเก่า &gt; 3 เดือน", "i.esa_given_n", "i.fer_date", "i.tsat_date", "/hd/labs/${encodeURIComponent(i.hn)}", "__suspect"):
         assert s in page, s
     assert "(ได้จริง ${i.esa_given_rate}%)" in page                        # ทางถอยของข้อความเดิมยังอยู่ (API รุ่นเก่า)
+
+
+# ── 6 ธ.ค. 2569 (แพทย์สั่ง "ให้ข้อมูลเป็นชุดเดียวกัน"): ค่าเริ่มต้นใช้เฉพาะผลแล็บ — ชุดเดียวกับหน้าที่อ่าน hd_labs
+def test_default_is_lab_only_and_typed_values_are_reported_not_lost():
+    pts, _ = hs.merge([(D(2026, 11, 2), 9.5, None)], [(D(2026, 11, 20), 9.5, None, 1), (D(2026, 12, 4), 7.0, 21, 2), (D(2026, 12, 5), 7.0, 21, 3)])
+    use, typed = hs.split_typed(pts, include_session=False)
+    assert _vals(use) == [(D(2026, 11, 2), 9.5, "lab")]
+    assert [(t["date"], t["hb"]) for t in typed] == [(D(2026, 12, 4), 7.0)]      # ค่าคัดลอกไม่ใช่ "ค่าที่พิมพ์"
+    use, typed = hs.split_typed(pts, include_session=True)
+    assert len(use) == 2 and typed == []
+
+
+def test_typed_values_older_than_latest_lab_are_not_shown():
+    pts, _ = hs.merge([(D(2026, 10, 1), 9.0, None), (D(2026, 12, 1), 10.0, None)], [(D(2026, 11, 10), 9.6, None, 1)])
+    use, typed = hs.split_typed(pts, include_session=False)
+    assert [p["hb"] for p in use] == [9.0, 10.0] and typed == []
+
+
+class _SetCur:
+    def __init__(self, rows=None, fail=False):
+        self.rows, self.fail, self.sql = rows or [], fail, []
+
+    def execute(self, q, p=None):
+        self.sql.append(q)
+        if self.fail and "hd_settings" in q:
+            raise RuntimeError("no table")
+
+    def fetchall(self):
+        return self.rows
+
+
+def test_setting_defaults_to_off_and_never_raises():
+    assert hs.count_session_typed(_SetCur([])) is False
+    assert hs.count_session_typed(_SetCur([("off",)])) is False
+    assert hs.count_session_typed(_SetCur([("on",)])) is True
+    assert hs.count_session_typed(_SetCur(fail=True)) is False
+    assert '"hb_count_session_typed"' in _read("hd_module", "blueprint.py")
+
+
+def test_anemia_links_iron_orders_and_pending_esa_read_only():
+    an, page = _read("hd_module", "anemia.py"), _read("hd_module", "templates", "hd_anemia.html")
+    assert "FROM hd_medication_orders" in an and "is_active = TRUE" in an and "status = 'pending'" in an
+    assert "SAVEPOINT an5" in an and "SAVEPOINT an6" in an
+    for w in ("INSERT", "UPDATE ", "DELETE"):
+        assert w not in an, w
+    for s_ in ("i.iron_order", "i.esa_pending", "i.hb_typed"):
+        assert s_ in page, s_
+
+
+def test_line_hb_hook_reads_the_same_lab_source():
+    lb = _read("hd_module", "line_bridge.py")
+    assert "hb_from_hd" in lb and "hd_labs" in lb                          # LINE ติดตามHb (เมื่อเปิดสวิตช์) = ผลแล็บชุดเดียวกัน

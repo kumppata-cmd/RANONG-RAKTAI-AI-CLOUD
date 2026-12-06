@@ -158,6 +158,7 @@ TAG_TH = {"iron_first": "🧲 ให้เหล็กก่อน", "check_iron
 
 
 IRON_STALE_DAYS = 90
+IRON_NAME_PATTERNS = ['%iron%', '%venofer%', '%ferric%', '%ferrous%', '%sucrose%', '%เหล็ก%']
 
 
 def _legacy_hb_points(cur, ids, since_long):
@@ -194,17 +195,20 @@ def collect(conn, limits=None, days=90):
         if not ids:
             return out
         # Hb points — 6 ธ.ค. 2569: ใช้ตัวอ่าน "Hb ที่วัดจริง" ชุดเดียว (ไม่นับค่าคัดลอกในรอบฟอก · ตัดค่านอกช่วง 3–20)
-        hbp, hb_src, hb_suspect = {}, {}, {}
+        hbp, hb_src, hb_suspect, hb_typed = {}, {}, {}, {}
         try:
             from . import hb_source as _hbs
-            _pts, _sus = _hbs.measured(cur, ids, since_long, savepoint=True)
+            _r = _hbs.measured_ex(cur, ids, since_long, savepoint=True)
+            _pts, _sus = _r["points"], _r["suspects"]
+            # ค่าที่พิมพ์ในรอบฟอก (ใหม่กว่าผลแล็บล่าสุด) ที่ไม่ได้นำมาคิด — แสดงให้แพทย์เห็น ไม่ซ่อน
+            hb_typed = {pid: [(x["date"].isoformat(), x["hb"]) for x in lst[-2:]] for pid, lst in _r["typed"].items()}
             for pid, lst in _pts.items():
                 hbp[pid] = {x["date"]: x["hb"] for x in lst}
                 hb_src[pid] = {x["date"]: x["src"] for x in lst}
             hb_suspect = {pid: [(x["date"].isoformat(), x["hb"]) for x in lst] for pid, lst in _sus.items()}
         except Exception as e:
             logger.warning("anemia: measured-Hb reader failed, using legacy sources (%s)", str(e)[:80])
-            hbp, hb_src, hb_suspect = _legacy_hb_points(cur, ids, since_long), {}, {}
+            hbp, hb_src, hb_suspect, hb_typed = _legacy_hb_points(cur, ids, since_long), {}, {}, {}
         # iron studies — 6 ธ.ค. 2569: ferritin ล่าสุด และ TSAT ล่าสุด แยกกัน (เดิมหยิบใบล่าสุดใบเดียว → TSAT หาย 74 ราย)
         iron = {}
         try:
@@ -248,6 +252,31 @@ def collect(conn, limits=None, days=90):
             cur.execute("RELEASE SAVEPOINT an4")
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT an4")
+
+    # 6 ธ.ค. 2569 (ข้อมูลชุดเดียว): คำสั่งเหล็กที่ใช้อยู่ (รายการยา) + ข้อเสนอ ESA ที่รอแพทย์ (Autopilot) — อ่านอย่างเดียว ล้ม = ไม่แสดง
+    iron_orders, esa_pending = {}, set()
+    with conn.cursor() as cur:
+        try:
+            cur.execute("SAVEPOINT an5")
+            cur.execute("""SELECT patient_id, drug_name, dose, frequency, ordered_at FROM hd_medication_orders
+                           WHERE patient_id = ANY(%s) AND is_active = TRUE AND COALESCE(verify_status, 'confirmed') = 'confirmed'
+                             AND (drug_category = 'iron' OR drug_name ILIKE ANY(%s))
+                           ORDER BY ordered_at""", (ids, IRON_NAME_PATTERNS))
+            for _pid, _nm, _dose, _freq, _at in cur.fetchall():
+                iron_orders[_pid] = {"text": " ".join(x for x in (str(_nm or "").strip(), str(_dose or "").strip(), str(_freq or "").strip()) if x),
+                                     "since": _at.date().isoformat() if hasattr(_at, "date") else None}
+            cur.execute("RELEASE SAVEPOINT an5")
+        except Exception as e:
+            cur.execute("ROLLBACK TO SAVEPOINT an5")
+            logger.warning("anemia iron orders skipped: %s", str(e)[:200])
+        try:
+            cur.execute("SAVEPOINT an6")
+            cur.execute("SELECT DISTINCT patient_id FROM hd_esa_proposals WHERE patient_id = ANY(%s) AND status = 'pending'", (ids,))
+            esa_pending = {r[0] for r in cur.fetchall()}
+            cur.execute("RELEASE SAVEPOINT an6")
+        except Exception as e:
+            cur.execute("ROLLBACK TO SAVEPOINT an6")
+            logger.info("anemia esa pending skipped: %s", str(e)[:80])
 
     for pid, hn, name, dw, esa_drug, esa_dose, per_week in pats:
         per_week = float(per_week) if per_week is not None else 3.0   # esa_per_week may be NUMERIC
@@ -294,7 +323,8 @@ def collect(conn, limits=None, days=90):
                   "weight": _f(dw), "tag_th": TAG_TH.get(a["tag"], a["tag"]),
                   # 6 ธ.ค. 2569 (Hb ชุดเดียว): ที่มาของ Hb ล่าสุด · ค่าน่าสงสัยที่ไม่นำมาคิด · วันที่ของ ferritin/TSAT แยกกัน · ESA ตามช่วงที่บันทึกจริง
                   "hb_src": ((hb_src.get(pid) or {}).get(hb_date) or "").split(":")[0] or None,
-                  "hb_suspect": hb_suspect.get(pid, []),
+                  "hb_suspect": hb_suspect.get(pid, []), "hb_typed": hb_typed.get(pid, []),
+                  "iron_order": iron_orders.get(pid), "esa_pending": pid in esa_pending,
                   "fer_date": fer_date.isoformat() if fer_date else None, "tsat_date": tsat_date.isoformat() if tsat_date else None,
                   "iron_stale": iron_stale, "esa_given_n": esa_n, "esa_expected_n": esa_expected,
                   "esa_weeks": round(esa_weeks, 1) if esa_weeks else None})

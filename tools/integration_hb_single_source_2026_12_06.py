@@ -34,7 +34,12 @@ def check(name, cond, extra=""):
 
 def wipe():
     ids = "(SELECT id FROM hd_patient_mapping WHERE hn = ANY(%s))"
-    for sql in (f"DELETE FROM hd_esa_proposals WHERE patient_id IN {ids}", f"DELETE FROM hd_lab_results WHERE patient_id IN {ids}",
+    try:
+        cur.execute("DELETE FROM hd_settings WHERE key = 'hb_count_session_typed'")
+        conn.commit()
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+    for sql in (f"DELETE FROM hd_esa_proposals WHERE patient_id IN {ids}", f"DELETE FROM hd_medication_orders WHERE patient_id IN {ids}", f"DELETE FROM hd_lab_results WHERE patient_id IN {ids}",
                 f"DELETE FROM hd_sessions WHERE patient_id IN {ids}", "DELETE FROM hd_patient_mapping WHERE hn = ANY(%s)"):
         try:
             cur.execute(sql, (HNS,))
@@ -89,7 +94,16 @@ lab(E, 100, fer=150)
 lab(E, 20, hb=8.0)
 conn.commit()
 
-# ── ตัวอ่านชุดเดียว
+def setting(value):
+    cur.execute("DELETE FROM hd_settings WHERE key = %s", (hs.SETTING_KEY,))
+    if value is not None:
+        cur.execute("INSERT INTO hd_settings (key, value) VALUES (%s, %s)", (hs.SETTING_KEY, value))
+    conn.commit()
+
+
+# ── โหมด "นับค่าที่พิมพ์ในรอบฟอกด้วย" (เปิดด้วยค่าตั้ง) — ตรวจกติกาค่าคัดลอก
+setting("on")
+check("ค่าตั้ง on → อ่านได้ว่าเปิด", hs.count_session_typed(cur) is True)
 pts, sus = hs.measured(cur, list(pid.values()), T - timedelta(days=180))
 check("A: เหลือ Hb จริง 1 จุด (วันเจาะ) · ค่า 24 ถูกแยกเป็นค่าน่าสงสัย", [(x["hb"], x["src"]) for x in pts[pid[A]]] == [(6.5, "lab")]
       and pts[pid[A]][0]["date"] == T - timedelta(days=34) and [s["hb"] for s in sus[pid[A]]] == [24.0], (pts.get(pid[A]), sus.get(pid[A])))
@@ -98,6 +112,18 @@ check("C: ค่าที่พยาบาลพิมพ์ใหม่นั�
 check("D: แล็บ 120 วันยังอยู่ · ค่าคัดลอกไม่ถูกนับ", [x["hb"] for x in pts[pid[D]]] == [8.8] and pts[pid[D]][0]["src"] == "lab")
 p1, _ = hs.measured_for_hn(cur, C, T - timedelta(days=180))
 check("อ่านรายคนตาม HN ได้ผลเดียวกัน", [x["hb"] for x in p1] == [9.0, 11.0])
+items_on = {i["hn"]: i for i in anemia.collect(conn) if i["hn"] in HNS}
+conn.rollback()
+check("โหมดเปิด — Anemia C: ใช้ค่าที่พิมพ์ 11.0 · ที่มา = รอบฟอก · ไม่มีรายการ 'ยังไม่นำมาคิด'",
+      items_on[C]["hb"] == 11.0 and items_on[C]["hb_src"] == "session" and items_on[C]["hb_typed"] == [], items_on[C])
+
+# ── ค่าเริ่มต้น (ไม่มีค่าตั้ง) = ใช้เฉพาะผลแล็บ — ชุดเดียวกับหน้าที่อ่าน hd_labs
+setting(None)
+check("ไม่มีค่าตั้ง → ปิด (ใช้เฉพาะผลแล็บ)", hs.count_session_typed(cur) is False)
+rx = hs.measured_ex(cur, list(pid.values()), T - timedelta(days=180))
+check("ค่าเริ่มต้น C: ใช้ผลแล็บ 9.0 · ค่าที่พิมพ์ 11.0 รายงานแยก (ไม่หาย)", [x["hb"] for x in rx["points"][pid[C]]] == [9.0]
+      and [x["hb"] for x in rx["typed"][pid[C]]] == [11.0] and rx["include_session"] is False, (rx["points"].get(pid[C]), rx["typed"].get(pid[C])))
+check("ค่าเริ่มต้น A/B/D: ไม่มีค่าที่พิมพ์ใหม่ (ค่าคัดลอกไม่ใช่ค่าที่พิมพ์)", not any(pid[h] in rx["typed"] for h in (A, B, D)), rx["typed"])
 check("HN ที่ไม่มี → ว่าง ไม่พัง", hs.measured_for_hn(cur, "no-such-hn") == ([], []))
 conn.commit()
 
@@ -114,13 +140,24 @@ check("Anemia A: ยังจัดกลุ่ม 'ให้เหล็กก�
 b = items[B]
 check("Anemia B: Hb 10.4 วันเจาะจริง · แนวโน้มจากค่าจริง 2 จุด (+1.31/4 สป.)", b["hb"] == 10.4 and b["hb_date"] == (T - timedelta(days=30)).isoformat() and b["slope"] == 1.31, (b["hb_date"], b["slope"]))
 c = items[C]
-check("Anemia C: ใช้ค่าที่พยาบาลพิมพ์ 11.0 · วันที่ = รอบที่พิมพ์ครั้งแรก · ที่มา = รอบฟอก", c["hb"] == 11.0 and c["hb_date"] == (T - timedelta(days=7)).isoformat() and c["hb_src"] == "session", c)
+check("Anemia C (ค่าเริ่มต้น): ใช้ผลแล็บ 9.0 วันเจาะจริง · แสดงค่าที่พิมพ์ 11.0 แยกไว้", c["hb"] == 9.0 and c["hb_date"] == (T - timedelta(days=40)).isoformat() and c["hb_src"] == "lab"
+      and c["hb_typed"] == [[(T - timedelta(days=7)).isoformat(), 11.0]] or c["hb_typed"] == [((T - timedelta(days=7)).isoformat(), 11.0)], c)
 d_ = items[D]
 check("Anemia D: ไม่มี Hb ใน 90 วัน (เดิม: ดูเหมือนมีผลเมื่อวาน)", d_["tag"] == "no_hb" and d_["hb"] is None, d_["tag"])
 e = items[E]
 check("Anemia E: ได้ทั้ง ferritin 150 และ TSAT 13 จากคนละใบ + วันที่แยกกัน", e["ferritin"] == 150 and e["tsat"] == 13 and e["fer_date"] == (T - timedelta(days=100)).isoformat()
       and e["tsat_date"] == (T - timedelta(days=150)).isoformat(), e)
 check("Anemia E: ป้ายผลเหล็กเก่า + คำแนะนำให้ตรวจซ้ำ · กลุ่มไม่เปลี่ยน", e["iron_stale"] is True and e["tag"] == "iron_first" and "ควรตรวจ iron study ซ้ำ" in e["recommendation"], e["recommendation"])
+
+# ── เชื่อมรายการยา: คำสั่งเหล็กที่ใช้อยู่
+check("ยังไม่มีคำสั่งเหล็ก → ไม่แสดง", items[A]["iron_order"] is None and items[A]["esa_pending"] is False)
+cur.execute("INSERT INTO hd_medication_orders (patient_id, drug_name, drug_category, dose, frequency, is_active) VALUES (%s,'Venofer','iron','100 mg','สัปดาห์ละครั้ง',TRUE)", (pid[A],))
+cur.execute("INSERT INTO hd_medication_orders (patient_id, drug_name, drug_category, dose, is_active) VALUES (%s,'Iron sucrose','iron','100 mg',FALSE)", (pid[B],))
+conn.commit()
+it2 = {i["hn"]: i for i in anemia.collect(conn) if i["hn"] in HNS}
+conn.rollback()
+check("มีคำสั่งเหล็กที่ใช้อยู่ → การ์ดแสดงชื่อยา/ขนาด · คำสั่งที่หยุดแล้วไม่แสดง", it2[A]["iron_order"] and it2[A]["iron_order"]["text"] == "Venofer 100 mg สัปดาห์ละครั้ง"
+      and it2[B]["iron_order"] is None and it2[A]["tag"] == "iron_first", it2[A]["iron_order"])
 
 # ── ESA Autopilot
 conn2 = pgshim.connect()
@@ -131,7 +168,7 @@ conn.commit()
 check("Autopilot A: เสนอจาก Hb 6.5 วันเจาะจริง · คีย์ lab:<วันที่>", A in props and float(props[A][1]) == 6.5 and props[A][2] == T - timedelta(days=34)
       and props[A][3] == "lab:" + (T - timedelta(days=34)).isoformat(), props.get(A))
 check("Autopilot D: แล็บเก่า 120 วัน ไม่ถูกเสนอ (เดิม: เสนอจากค่าคัดลอกเมื่อวาน)", D not in props, props.get(D))
-check("Autopilot C: ใช้ค่าที่พยาบาลพิมพ์ (ถ้ามีข้อเสนอ คีย์ = session:<id>)", C not in props or props[C][3] == f"session:{c_new}", props.get(C))
+check("Autopilot C (ค่าเริ่มต้น): ใช้ผลแล็บ ไม่ใช้ค่าที่พิมพ์ในรอบฟอก", C in props and float(props[C][1]) == 9.0 and props[C][3].startswith("lab:"), props.get(C))
 n0 = len(props)
 sess(A, 0, hb=6.5, esa=True)
 sess(B, 0, hb=10.4, esa=True)
@@ -161,6 +198,7 @@ with app.app_context():
 r = cl.get("/hd/api/v1/anemia", headers=DOC)
 j = r.get_json()
 mine = {i["hn"]: i for i in j["items"] if i["hn"] in HNS}
+check("API /anemia: มีป้ายข้อเสนอ ESA รอแพทย์ (เชื่อม Autopilot) ตรงกับตารางข้อเสนอ", mine[A]["esa_pending"] is True and mine[D]["esa_pending"] is False, (mine[A]["esa_pending"], mine[D]["esa_pending"]))
 check("API /anemia: 200 · มีฟิลด์ใหม่ + ข้อความ ESA เดิม (esa_text) ยังอยู่", r.status_code == 200 and mine[B]["hb_src"] == "lab" and "esa_text" in mine[B] and "counts" in j, list(mine[B])[:5])
 r = cl.get("/hd/anemia")
 check("หน้า /hd/anemia เปิดได้", r.status_code == 200 and "an-warn" in r.get_data(as_text=True))
@@ -196,14 +234,14 @@ conn.rollback()
 check("รายงานคุณภาพรายเดือน: สร้างได้ · มีหมวด anemia", isinstance(Dm.get("anemia"), dict) and "checked" in Dm["anemia"], Dm.get("anemia"))
 
 # ── ทางถอย: ตัวอ่านใหม่ล้ม → ทุกหน้ายังทำงานด้วยวิธีเดิม
-_orig = hs.measured
+_orig, _orig_ex = hs.measured, hs.measured_ex
 
 
 def boom(*a, **k):
     raise RuntimeError("simulated failure")
 
 
-hs.measured = boom
+hs.measured = hs.measured_ex = boom
 try:
     r = cl.get("/hd/api/v1/anemia", headers=DOC)
     mine = {i["hn"]: i for i in r.get_json()["items"] if i["hn"] in HNS}
@@ -226,7 +264,7 @@ try:
         check("ทางถอย ESA Autopilot: รันจบไม่พัง", False, ex)
     c3.close()
 finally:
-    hs.measured = _orig
+    hs.measured, hs.measured_ex = _orig, _orig_ex
 
 wipe()
 print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
