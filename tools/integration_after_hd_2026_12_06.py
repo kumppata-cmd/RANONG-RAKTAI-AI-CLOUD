@@ -19,7 +19,7 @@ from hd_module.patient_engage import make_token  # noqa: E402
 
 A, B, C, D = "90981", "90982", "90983", "90984"
 HNS = [A, B, C, D]
-KEYS = [ah.SWITCH_RECOVERY, ah.SWITCH_BUDGET, ah.KEY_DELAY_H, "post_hd_recovery_hns", "patient_push_requires_consent"]
+KEYS = [ah.SWITCH_RECOVERY, ah.SWITCH_BUDGET, ah.KEY_DELAY_H, ah.KEY_SINCE, "post_hd_recovery_hns", "patient_push_requires_consent", "nurse_group_id"]
 conn = pgshim.connect()
 cur = conn.cursor()
 for q in ah.SQL:
@@ -141,6 +141,19 @@ r = c.post("/hd/api/v1/aftercare/recovery/run", json={"dry_run": True}, headers=
 check("พยาบาลสั่งตรวจ/ส่งไม่ได้ (403)", r.status_code == 403, r.status_code)
 
 # ── 2) คำถามหลังฟอก ──
+# 2ก) เปิดสวิตช์ครั้งแรก "ตอนนี้" → ไม่ถามย้อนหลังแม้มี 3 รอบที่จบไปแล้ว
+d = run(dry=True)
+check("ยังไม่เคยเปิด: ดูตัวอย่าง = 0 รอบ (ไม่ถามย้อนหลัง) และไม่บันทึกอะไร", d["due"] == 0 and not pushed and rows_for() == [], d)
+d = run()
+conn.rollback()
+cur.execute("SELECT value FROM hd_settings WHERE key = %s", (ah.KEY_SINCE,))
+_since = cur.fetchone()
+check("เปิดครั้งแรก: จำเวลาเปิด · ไม่ส่งถึงรอบที่จบก่อนเปิด", d["due"] == 0 and d["sent"] == 0 and not pushed and rows_for() == []
+      and _since and str(_since[0]).replace(" ", "T") == NOW_UTC.isoformat(), (d, _since))
+d = run(now=NOW_UTC + timedelta(hours=4))
+check("4 ชม.หลังเปิด: รอบที่จบก่อนเปิดยังไม่ถูกถาม", d["due"] == 0 and not pushed, d)
+# 2ข) จำลองว่าเปิดสวิตช์ไว้ตั้งแต่เมื่อวาน → ส่วนที่เหลือทดสอบการส่งตามปกติ
+setting(ah.KEY_SINCE, (NOW_UTC - timedelta(hours=20)).isoformat())
 d = run(dry=True)
 check("ดูตัวอย่าง: ถึงเวลา 3 รอบ (A, B, C) · จะส่ง 1 · ไม่ผูก LINE 1 · ไม่ยินยอม 1 · ยังไม่ส่งจริง",
       (d["due"], d["sent"], d["no_line"], d["blocked"]) == (3, 1, 1, 1) and not pushed and rows_for() == [], d)

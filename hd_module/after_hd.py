@@ -4,6 +4,7 @@
         จบรอบแล้ว N ชม. (ค่าเริ่ม 3) → LINE ถึงผู้ป่วย 1 ข้อความ พร้อมลิงก์ตอบ 2 ข้อ:
         "ใช้เวลานานแค่ไหนจึงรู้สึกเป็นปกติ" (ช่วงเวลา ไม่ใช่ตัวเลขแม่น) + อาการ
         ไม่ส่ง 21:00–07:00 · รอบละ 1 ครั้ง ไม่ถามซ้ำ · ไม่ตอบ = ไม่ตีความ · อาการอันตราย → กลุ่มพยาบาล
+        ถามเฉพาะรอบที่จบ "หลัง" เปิดสวิตช์ (ไม่ถามย้อนหลัง) · เปิดสวิตช์ = ถามทุกคนที่ผูก LINE
 
 ขั้น 2  งบน้ำส่วนตัว (⚙️ fluid_budget)
         เป้า "น้ำหนักขึ้นระหว่างรอบ" ของแต่ละคน คำนวณจากรอบฟอกของตัวเอง (รอบที่ราบรื่น vs รอบที่ความดันตก)
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 SWITCH_RECOVERY = "post_hd_recovery"
 SWITCH_BUDGET = "fluid_budget"
 KEY_DELAY_H = "post_hd_recovery_delay_h"
+KEY_SINCE = "post_hd_recovery_since"     # เวลา (UTC) ที่สวิตช์ถูกเปิด — ระบบบันทึกเอง ไม่ใช่ค่าที่ผู้ใช้ตั้ง
 DEFAULT_DELAY_H = 3.0
 LOOKBACK_H = 30               # รอบที่จบเกินนี้แล้วยังไม่ได้ถาม = ไม่ถามแล้ว (กันถามย้อนหลังเป็นกองตอนเปิดสวิตช์ครั้งแรก)
 QUIET_FROM, QUIET_TO = 21, 7  # ไม่ส่ง 21:00–06:59 น. เวลาไทย
@@ -135,8 +137,39 @@ def question_text(url, when_th="วันนี้"):
             f"{url}\n\n{EMERGENCY_LINE}")
 
 
-def due_sessions(cur, now_utc, delay_h):
-    """รอบที่จบแล้ว ≥ delay_h ชม. (และไม่เกิน LOOKBACK_H) ที่ยังไม่เคยถาม → [(session_id, patient_id, hn, name, session_date, ended_at)]"""
+def _read_since(cur):
+    cur.execute("SELECT value FROM hd_settings WHERE key = %s", (KEY_SINCE,))
+    r = cur.fetchone()
+    try:
+        return datetime.fromisoformat(str(r[0])) if r and r[0] else None
+    except ValueError:
+        return None
+
+
+def track_switch(conn, on, now_utc=None):
+    """จำเวลาที่สวิตช์คำถามหลังฟอกถูกเปิด (6 ธ.ค. 2569 แพทย์อนุมัติ: ถามเฉพาะรอบที่จบ "หลัง" เปิดสวิตช์ — ไม่ถามย้อนหลัง)
+    on  + ยังไม่มีเวลา → บันทึก "ตอนนี้" · on + มีแล้ว → คงเดิม · off → ลบ (เปิดครั้งหน้าเริ่มนับใหม่) → คืนเวลาเริ่ม หรือ None"""
+    now_utc = now_utc or datetime.utcnow()
+    with conn.cursor() as cur:
+        since = _read_since(cur)
+        if on and since is None:
+            cur.execute("DELETE FROM hd_settings WHERE key = %s", (KEY_SINCE,))
+            cur.execute("INSERT INTO hd_settings (key, value, description) VALUES (%s, %s, %s)",
+                        (KEY_SINCE, now_utc.replace(microsecond=0).isoformat(), "เวลาเปิดสวิตช์คำถามหลังฟอก (UTC) — ระบบบันทึกเอง"))
+            since = now_utc.replace(microsecond=0)
+        elif not on and since is not None:
+            cur.execute("DELETE FROM hd_settings WHERE key = %s", (KEY_SINCE,))
+            since = None
+    conn.commit()
+    return since
+
+
+def due_sessions(cur, now_utc, delay_h, since=None):
+    """รอบที่จบแล้ว ≥ delay_h ชม. ที่ยังไม่เคยถาม — เฉพาะรอบที่จบหลัง since (เวลาเปิดสวิตช์) และไม่เกิน LOOKBACK_H
+    → [(session_id, patient_id, hn, name, session_date, ended_at)]"""
+    lower = now_utc - timedelta(hours=LOOKBACK_H)
+    if since is not None and since > lower:
+        lower = since
     cur.execute("""SELECT s.id, s.patient_id, p.hn, p.patient_name, s.session_date, COALESCE(s.ended_at, s.bed_released_at)
                    FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id
                    WHERE s.status = 'completed' AND p.is_active = TRUE
@@ -145,7 +178,7 @@ def due_sessions(cur, now_utc, delay_h):
                      AND COALESCE(s.ended_at, s.bed_released_at) >= %s
                      AND NOT EXISTS (SELECT 1 FROM hd_recovery_reports r WHERE r.session_id = s.id)
                    ORDER BY COALESCE(s.ended_at, s.bed_released_at)""",
-                (now_utc - timedelta(hours=delay_h), now_utc - timedelta(hours=LOOKBACK_H)))
+                (now_utc - timedelta(hours=delay_h), lower))
     return cur.fetchall()
 
 
@@ -155,12 +188,20 @@ def send_due(conn, push_fn, resolve_line_id, get_setting, base_url, make_token, 
     now_utc = now_utc or datetime.utcnow()
     now_th = (now_utc.replace(tzinfo=timezone.utc)).astimezone(_THAI)
     out = {"due": 0, "sent": 0, "no_line": 0, "blocked": 0, "failed": 0, "quiet": False, "dry_run": bool(dry_run)}
+    # ถามเฉพาะรอบที่จบหลังเปิดสวิตช์: ส่งจริง = บันทึกเวลาเริ่มถ้ายังไม่มี · ดูตัวอย่าง = อ่านอย่างเดียว (ยังไม่เคยเปิด = นับจากตอนนี้ → 0 รอบ)
+    if dry_run:
+        with conn.cursor() as cur:
+            since = _read_since(cur) or now_utc
+        conn.rollback()
+    else:
+        since = track_switch(conn, True, now_utc)
+    out["since"] = since.isoformat() + "Z" if since else None
     if is_quiet(now_th):
         out["quiet"] = True
         if not dry_run:
             return out
     with conn.cursor() as cur:
-        rows = due_sessions(cur, now_utc, delay_hours(get_setting))
+        rows = due_sessions(cur, now_utc, delay_hours(get_setting), since)
     conn.rollback()
     out["due"] = len(rows)
     for sid, pid, hn, _name, sdate, ended in rows:

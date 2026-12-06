@@ -178,7 +178,9 @@ def test_wiring_and_guards():
     assert "[flex] + ([{\"type\": \"text\", \"text\": _fb_note}] if _fb_note else [])" in bp
     init = _src("hd_module/__init__.py")
     assert "from .after_hd import SQL as _ah_sql" in init
-    assert "if _ah.enabled(_gsv_ah, _ah.SWITCH_RECOVERY) and not _ah.is_quiet(now):" in init
+    assert "_ah_on = _ah.enabled(_gsv_ah, _ah.SWITCH_RECOVERY)" in init and "recovery_track_switch(_ah_on)" in init
+    assert "if _ah_on and not _ah.is_quiet(now):" in init
+    assert init.index("recovery_track_switch(_ah_on)") < init.index("if _ah_on and not _ah.is_quiet(now):")      # จำเวลาเปิดแม้ช่วงงดส่ง
     st = _src("hd_module/templates/hd_settings.html")
     for key in ("post_hd_recovery", "post_hd_recovery_delay_h", "fluid_budget"):
         assert f'id="setting_{key}"' in st and f'id="status_{key}"' in st
@@ -196,3 +198,85 @@ def test_server_py_and_uf_logic_untouched():
     mod = _src("hd_module/after_hd.py")
     for forbidden in ("uf_goal", "UPDATE hd_sessions", "UPDATE hd_prescriptions", "UPDATE hd_patient_mapping", "antihiv", "push_fn(gid"):
         assert forbidden not in mod, forbidden                         # โมดูลนี้ไม่ตั้ง UF ไม่แก้ใบสั่ง/ทะเบียน ไม่แตะผล HIV
+
+
+# ── ถามเฉพาะรอบที่จบหลังเปิดสวิตช์ (ไม่ถามย้อนหลัง) ─────────────────────────
+class SinceConn:
+    """จำลอง hd_settings 1 คีย์ + จับพารามิเตอร์ของคำสั่งหารอบที่ถึงเวลา"""
+    def __init__(self, since=None):
+        self.store = {ah.KEY_SINCE: since} if since else {}
+        self.due_args, self.commits = None, 0
+        outer = self
+
+        class C:
+            def __enter__(s2):
+                return s2
+
+            def __exit__(s2, *a):
+                return False
+
+            def execute(s2, sql, args=None):
+                s2.last = sql
+                if sql.startswith("DELETE FROM hd_settings"):
+                    outer.store.pop(args[0], None)
+                elif sql.startswith("INSERT INTO hd_settings"):
+                    outer.store[args[0]] = args[1]
+                elif "FROM hd_sessions" in sql:
+                    outer.due_args = args
+
+            def fetchone(s2):
+                v = outer.store.get(ah.KEY_SINCE)
+                return (v,) if v else None
+
+            def fetchall(s2):
+                return []
+        self._c = C
+
+    def cursor(self):
+        return self._c()
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        pass
+
+
+NOON = datetime(2026, 12, 7, 5, 0)          # 12:00 น. เวลาไทย
+
+
+def _send(conn, now=NOON, dry=False):
+    return ah.send_due(conn, lambda *a: True, lambda hn: "U1", lambda k, d="": d, "https://x", lambda *a: "t", now_utc=now, dry_run=dry)
+
+
+def test_first_run_after_switch_on_records_the_time_and_asks_nothing_older():
+    c = SinceConn()
+    out = _send(c)
+    assert c.store[ah.KEY_SINCE] == "2026-12-07T05:00:00" and out["since"] == "2026-12-07T05:00:00Z"
+    assert c.due_args == (NOON - timedelta(hours=3), NOON)          # ต้องจบหลังเปิดสวิตช์ และจบมาแล้ว ≥ 3 ชม. → ตอนเปิดไม่มีรอบไหนเข้าเกณฑ์
+    later = NOON + timedelta(hours=5)
+    _send(c, later)
+    assert c.store[ah.KEY_SINCE] == "2026-12-07T05:00:00"            # เวลาเริ่มไม่เลื่อน
+    assert c.due_args == (later - timedelta(hours=3), NOON)          # รอบที่จบหลังเปิด (ช่วง 12:00–14:00) ถูกถาม
+
+
+def test_since_older_than_lookback_uses_lookback_and_off_clears():
+    c = SinceConn("2026-11-01T00:00:00")
+    _send(c)
+    assert c.due_args == (NOON - timedelta(hours=3), NOON - timedelta(hours=ah.LOOKBACK_H))
+    assert ah.track_switch(c, False, NOON) is None and ah.KEY_SINCE not in c.store      # ปิดสวิตช์ = ล้าง
+    assert ah.track_switch(c, False, NOON) is None                                       # ปิดซ้ำ ไม่พัง
+    again = NOON + timedelta(days=2)
+    assert ah.track_switch(c, True, again) == again and c.store[ah.KEY_SINCE] == again.isoformat()   # เปิดใหม่ = นับใหม่
+    c2 = SinceConn("ไม่ใช่วันที่")
+    assert ah.track_switch(c2, True, NOON) == NOON                                        # ค่าเสีย → เริ่มนับใหม่
+
+
+def test_preview_never_writes_and_quiet_hours_still_record_the_time():
+    c = SinceConn()
+    out = _send(c, dry=True)
+    assert c.store == {} and out["due"] == 0 and c.due_args == (NOON - timedelta(hours=3), NOON)     # ดูตัวอย่างตอนยังไม่เปิด = 0 รอบ ไม่บันทึกอะไร
+    night = datetime(2026, 12, 7, 15, 0)                               # 22:00 น. เวลาไทย
+    c = SinceConn()
+    out = _send(c, night)
+    assert out["quiet"] is True and c.store[ah.KEY_SINCE] == "2026-12-07T15:00:00" and c.due_args is None   # งดส่ง แต่จำเวลาเปิดแล้ว

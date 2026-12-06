@@ -1168,7 +1168,13 @@ def _start_daily_reminder_scheduler(app):
                     with app.app_context():
                         from . import after_hd as _ah
                         from .blueprint import get_setting_value as _gsv_ah
-                        if _ah.enabled(_gsv_ah, _ah.SWITCH_RECOVERY) and not _ah.is_quiet(now):
+                        _ah_on = _ah.enabled(_gsv_ah, _ah.SWITCH_RECOVERY)
+                        try:        # จำเวลาที่เปิดสวิตช์ (ทุกรอบ รวมช่วงงดส่ง) → ถามเฉพาะรอบที่จบหลังเปิด · ปิด = ล้าง
+                            from .blueprint import recovery_track_switch
+                            recovery_track_switch(_ah_on)
+                        except Exception as _ah_te:  # noqa: BLE001
+                            logger.info("post-HD recovery switch tracking: %s", type(_ah_te).__name__)
+                        if _ah_on and not _ah.is_quiet(now):
                             from .blueprint import run_recovery_cycle
                             _r_ah = ops.run_guarded("post_hd_recovery", run_recovery_cycle, timeout=120)
                             if _r_ah and (_r_ah.get("sent") or _r_ah.get("failed")):

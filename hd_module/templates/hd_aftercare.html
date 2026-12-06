@@ -37,7 +37,7 @@
 
   <div id="paneRec">
     <div class="ac-off" id="recOff" style="display:none">สวิตช์ "คำถามหลังฟอก" ยังปิดอยู่ — ระบบยังไม่ส่งคำถามถึงผู้ป่วย (เปิดได้ที่ ⚙️ ตั้งค่า)</div>
-    <div class="ac-note">หลังจบรอบ <b id="recDelay">3</b> ชม. ระบบส่ง LINE ถามผู้ป่วย 1 ครั้ง: ใช้เวลานานแค่ไหนจึงรู้สึกเป็นปกติ + อาการ · งดส่ง 21:00–07:00 · ไม่ตอบ = ไม่ตีความ
+    <div class="ac-note">หลังจบรอบ <b id="recDelay">3</b> ชม. ระบบส่ง LINE ถามผู้ป่วย 1 ครั้ง: ใช้เวลานานแค่ไหนจึงรู้สึกเป็นปกติ + อาการ · งดส่ง 21:00–07:00 · ถามเฉพาะรอบที่จบหลังเปิดสวิตช์ (ไม่ถามย้อนหลัง) · ไม่ตอบ = ไม่ตีความ
       · อาการอันตราย (เจ็บอก หอบ เลือดออกจากเส้น) แจ้งกลุ่มพยาบาลทันที · <b>ข้อมูลประกอบการดูแล ไม่ใช่คำวินิจฉัย</b></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
       <select id="recDays" onchange="recLoad()" class="ac-kg" style="width:auto"><option value="7">7 วัน</option><option value="14" selected>14 วัน</option><option value="30">30 วัน</option><option value="90">90 วัน</option></select>

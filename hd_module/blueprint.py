@@ -14891,6 +14891,16 @@ def run_recovery_cycle(dry_run=False):
         conn.close()
 
 
+def recovery_track_switch(on):
+    """scheduler เรียกทุกรอบ: จำ/ล้างเวลาที่สวิตช์คำถามหลังฟอกถูกเปิด (ถามเฉพาะรอบที่จบหลังเปิด)"""
+    from . import after_hd as _ah
+    conn = _hd_conn()
+    try:
+        return _ah.track_switch(conn, bool(on))
+    finally:
+        conn.close()
+
+
 def run_fluid_budget_refresh():
     """คำนวณค่าที่เสนอของงบน้ำใหม่ทั้งหน่วย (สัปดาห์ละครั้ง เมื่อ ⚙️ fluid_budget เปิด) — ไม่แตะค่าที่แพทย์เห็นชอบ"""
     from . import after_hd as _ah
