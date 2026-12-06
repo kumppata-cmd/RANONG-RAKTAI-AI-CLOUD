@@ -99,8 +99,12 @@ check("body ว่าง = รับทราบ (ค่าเริ่มเด
 post("a", {"status": "open"}, DOC)
 
 # ── คะแนน: แพทย์เท่านั้น
-r = post("a", {"status": "ack", "verdict": "useful"}, ADM)
-check("admin ให้คะแนนไม่ได้ (403) และสถานะไม่เปลี่ยน", r.status_code == 403 and row("a")[:2] == ("open", None), (r.status_code, row("a")))
+r = post("a", {"status": "ack", "verdict": "known"}, ADM)
+check("admin (แพทย์เจ้าของระบบ) รับทราบ + ให้คะแนนได้", r.status_code == 200 and row("a")[:3] == ("ack", "known", "admin1"), (r.status_code, row("a")))
+post("a", {"verdict": ""}, ADM)
+post("a", {"status": "open"}, ADM)
+r = post("a", {"status": "ack", "verdict": "useful"}, NUR)
+check("พยาบาล รับทราบ/ให้คะแนนไม่ได้ และสถานะไม่เปลี่ยน", r.status_code == 403 and row("a")[:2] == ("open", None), (r.status_code, row("a")))
 r = post("a", {"verdict": "useful"}, NUR)
 check("พยาบาลให้คะแนนไม่ได้ (403)", r.status_code == 403 and row("a")[1] is None, r.status_code)
 r = post("a", {"status": "ack", "verdict": "useful"}, DOC)
@@ -129,15 +133,18 @@ check("รายการ: แพทย์ can_rate=true + มี verdict + ช�
       and mine[fid["a"]].get("rule_th") == sr.RULE_TH["k_high"] and "verdict" not in mine[fid["d"]], mine[fid["a"]])
 r = c.get("/hd/api/v1/shadow/findings?status=all", headers=NUR)
 check("รายการ: พยาบาลยังดูได้ แต่ can_rate=false", r.status_code == 200 and r.get_json().get("can_rate") is False)
+r = c.get("/hd/api/v1/shadow/findings?status=all", headers=ADM)
+check("รายการ: admin can_rate=true (เห็นการ์ดรายงาน)", r.get_json().get("can_rate") is True)
 r = c.get("/hd/api/v1/shadow/findings?status=unack", headers=DOC)
 ids = {f["id"] for f in r.get_json()["findings"]}
 check("หมวด 'ยังไม่ได้รับทราบ' ยังทำงานเหมือนเดิม", fid["d"] in ids and fid["a"] not in ids and fid["c"] not in ids)
 
 # ── รายงาน: แพทย์เท่านั้น
 for path in ("/hd/api/v1/shadow/report", "/hd/api/v1/shadow/report.pdf", "/hd/api/v1/shadow/report.xlsx"):
-    for who, h in (("พยาบาล", NUR), ("admin", ADM)):
-        r = c.get(path + "?month=" + MONTH, headers=h)
-        check(f"{who} เปิด {path.rsplit('/', 1)[1]} ไม่ได้ (403)", r.status_code == 403, r.status_code)
+    r = c.get(path + "?month=" + MONTH, headers=NUR)
+    check(f"พยาบาล เปิด {path.rsplit('/', 1)[1]} ไม่ได้ (403)", r.status_code == 403, r.status_code)
+    r = c.get(path + "?month=" + MONTH, headers=ADM)
+    check(f"admin เปิด {path.rsplit('/', 1)[1]} ได้ (200)", r.status_code == 200, r.status_code)
     check(f"ไม่ล็อกอิน เปิด {path.rsplit('/', 1)[1]} ไม่ได้ (401)", c.get(path + "?month=" + MONTH).status_code == 401)
 r = c.get("/hd/api/v1/shadow/report?month=2026-13", headers=DOC)
 check("เดือนผิดรูปแบบ → 400", r.status_code == 400, r.status_code)

@@ -165,18 +165,19 @@ def _route(path):
     return m.group(1)
 
 
-def test_report_and_downloads_are_physician_only():
+def test_report_and_downloads_are_physician_and_admin_only():
+    # แพทย์สั่ง 6 ธ.ค. 2569: admin ดาวน์โหลดได้ด้วย (admin = แพทย์เจ้าของระบบ) · พยาบาล/ผู้ตรวจสอบ ไม่ได้
     for p in ("/shadow/report", "/shadow/report.pdf", "/shadow/report.xlsx"):
-        assert _route(p) == '"physician"', p
+        assert _route(p).split("#")[0].strip() == '"physician", "admin"', p
     assert BP.count('action="shadow_doc.report_export"') == 2            # ดาวน์โหลดไฟล์ที่มีชื่อผู้ป่วย → audit ทุกครั้ง
 
 
-def test_verdict_is_physician_only_and_old_ack_unchanged():
+def test_verdict_is_physician_admin_only_and_old_ack_unchanged():
     body = BP[BP.index("def shadow_ack(fid):"):BP.index("def _shadow_report(month):")]
-    assert 'has_verdict and g.get("hd_role") != "physician"' in body and "403" in body
+    assert 'has_verdict and g.get("hd_role") not in ("physician", "admin")' in body and "403" in body
     assert '_sd.ack(conn, fid, body.get("status", "ack")' in body        # ไม่ส่ง verdict → ทำงานเหมือนเดิม
     assert _route("/shadow/findings/<int:fid>") == '"physician", "admin"'
-    assert '"can_rate": g.get("hd_role") == "physician"' in BP
+    assert '"can_rate": g.get("hd_role") in ("physician", "admin")' in BP
 
 
 def test_page_has_rating_and_report_ui():

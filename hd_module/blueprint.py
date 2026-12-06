@@ -19704,7 +19704,7 @@ def shadow_findings():
                 conn.rollback()
             except Exception:
                 pass
-        return jsonify({"findings": rows, "enabled": _sd.is_enabled(), "can_rate": g.get("hd_role") == "physician"})
+        return jsonify({"findings": rows, "enabled": _sd.is_enabled(), "can_rate": g.get("hd_role") in ("physician", "admin")})
     finally:
         conn.close()
 
@@ -19726,8 +19726,8 @@ def shadow_ack(fid):
     from . import shadow_doc as _sd
     body = request.get_json(silent=True) or {}
     has_verdict = "verdict" in body
-    if has_verdict and g.get("hd_role") != "physician":
-        return jsonify({"error": "การให้คะแนนประเด็นทำได้เฉพาะแพทย์"}), 403
+    if has_verdict and g.get("hd_role") not in ("physician", "admin"):
+        return jsonify({"error": "การให้คะแนนประเด็นทำได้เฉพาะแพทย์และผู้ดูแลระบบ"}), 403
     who = g.get("hd_username") or str(g.get("hd_user_id") or "")
     conn = _w3_db()
     if conn is None:
@@ -19767,9 +19767,9 @@ def _shadow_report(month):
 
 
 @hd_bp.route("/shadow/report", methods=["GET"])
-@require_role("physician")
+@require_role("physician", "admin")      # 6 ธ.ค. 2569: admin = แพทย์เจ้าของระบบ (แพทย์สั่ง)
 def shadow_report_json():
-    """📊 หมอเงา — สรุปประจำเดือน (ตัวเลขรวม + ต่อกฎ) · แพทย์เท่านั้น"""
+    """📊 หมอเงา — สรุปประจำเดือน (ตัวเลขรวม + ต่อกฎ) · แพทย์และ admin (แพทย์เจ้าของระบบ) เท่านั้น"""
     from . import shadow_report as _sr
     rep, err = _shadow_report(request.args.get("month"))
     if err:
@@ -19780,9 +19780,9 @@ def shadow_report_json():
 
 
 @hd_bp.route("/shadow/report.pdf", methods=["GET"])
-@require_role("physician")
+@require_role("physician", "admin")      # 6 ธ.ค. 2569: admin = แพทย์เจ้าของระบบ (แพทย์สั่ง)
 def shadow_report_pdf():
-    """🖨 หมอเงา — รายงานประจำเดือน PDF (มีชื่อผู้ป่วย) · แพทย์เท่านั้น · บันทึก audit ทุกครั้ง"""
+    """🖨 หมอเงา — รายงานประจำเดือน PDF (มีชื่อผู้ป่วย) · แพทย์และ admin เท่านั้น · บันทึก audit ทุกครั้ง"""
     from . import shadow_report as _sr
     rep, err = _shadow_report(request.args.get("month"))
     if err:
@@ -19794,9 +19794,9 @@ def shadow_report_pdf():
 
 
 @hd_bp.route("/shadow/report.xlsx", methods=["GET"])
-@require_role("physician")
+@require_role("physician", "admin")      # 6 ธ.ค. 2569: admin = แพทย์เจ้าของระบบ (แพทย์สั่ง)
 def shadow_report_xlsx():
-    """📥 หมอเงา — รายงานประจำเดือน Excel (มีชื่อผู้ป่วย) · แพทย์เท่านั้น · บันทึก audit ทุกครั้ง"""
+    """📥 หมอเงา — รายงานประจำเดือน Excel (มีชื่อผู้ป่วย) · แพทย์และ admin เท่านั้น · บันทึก audit ทุกครั้ง"""
     from . import shadow_report as _sr
     rep, err = _shadow_report(request.args.get("month"))
     if err:
