@@ -146,6 +146,15 @@
         <label>Dry Weight (kg)</label>
         <input type="number" class="form-control" id="dryWeight" inputmode="decimal" step="0.1" placeholder="-" oninput="calcIDWG()">
       </div>
+      <!-- 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm): แพทย์สั่งปรับ DW → พยาบาลยืนยันก่อนเริ่มฟอก · สวิตช์ปิด/ไม่มีคำสั่ง = ซ่อน -->
+      <div id="dwOrderBox" style="display:none;grid-column:1/-1;border:2px solid #d97706;background:#fffbeb;color:#78350f;border-radius:12px;padding:10px 12px">
+        <div style="font-weight:800">🎯 <span id="dwOrderText"></span></div>
+        <div style="font-size:.8rem;margin-top:2px">ยังเริ่มฟอกไม่ได้จนกว่าจะกดอย่างใดอย่างหนึ่ง · ค่าใหม่จะเข้าทุกส่วนของระบบเมื่อกดรับทราบ</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button type="button" class="btn btn-primary" onclick="dwOrderConfirm()">✓ รับทราบและใช้ค่าใหม่</button>
+          <button type="button" class="btn btn-secondary" onclick="dwOrderDecline()">ยังไม่ใช้ — แจ้งแพทย์</button>
+        </div>
+      </div>
       <div class="vital-input">
         <label>น้ำหนักหลังฟอกครั้งก่อน (kg)</label>
         <input type="number" class="form-control" id="prevPostWeight" inputmode="decimal" step="0.1" placeholder="-">
@@ -995,9 +1004,52 @@ function _showSero(sr){
   if(sp.length){ el.style.cssText='margin-top:6px;display:inline-block;color:#c0392b;font-weight:900;font-size:1rem;border:2px solid #c0392b;border-radius:8px;padding:3px 10px;background:#fdecea'; el.textContent='🩸 '+sp.join(' · ')+' — ใช้เครื่อง/โซนแยกตามมาตรการ IC'; }
   else { el.style.cssText='margin-top:4px;font-size:.75rem;color:var(--fg-muted)'; el.textContent = sr&&sr.hbsag==='negative' ? 'HBsAg −'+(sr.antihcv==='negative'?' · Anti-HCV −':'') : ''; }
 }
+/* 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm): คำสั่งปรับ DW ที่รอพยาบาลยืนยัน — สวิตช์ปิด = API ตอบ order:null → ไม่แสดงอะไร */
+let _dwOrder = null;
+function dwOrderShow(o, text){
+  _dwOrder = o || null;
+  const box = document.getElementById('dwOrderBox'); if(!box) return;
+  if(!o){ box.style.display = 'none'; return; }
+  const frm = o.from_dw!=null ? Number(o.from_dw).toFixed(1) : 'ยังไม่มี';
+  document.getElementById('dwOrderText').textContent = text || ('แพทย์สั่งปรับ Dry weight '+frm+' → '+Number(o.to_dw).toFixed(1)+' kg'+(o.note?' ('+o.note+')':'')+' · โดย '+(o.ordered_by||'-'));
+  box.style.display = 'block';
+  try{ box.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
+}
+function dwOrderCheck(hn){
+  dwOrderShow(null);
+  if(!hn) return;
+  hdFetch('/hd/api/v1/dw/orders?hn='+encodeURIComponent(hn)).then(r=>r.ok?r.json():null).then(d=>{
+    if(d && d.order && document.getElementById('patientSelect').value === hn) dwOrderShow(d.order, d.text);
+  }).catch(()=>{});
+}
+function dwOrderConfirm(){
+  if(!_dwOrder) return;
+  const o = _dwOrder;
+  if(!confirm('ยืนยันใช้ Dry weight ใหม่ '+Number(o.to_dw).toFixed(1)+' kg ตามคำสั่งแพทย์?\nค่าใหม่จะถูกใช้ทั้งระบบตั้งแต่รอบนี้')) return;
+  hdFetch('/hd/api/v1/dw/orders/'+o.id+'/confirm',{method:'POST',body:JSON.stringify({})}).then(r=>r.json()).then(d=>{
+    if(d.error){ showToast(d.error,'danger'); return; }
+    document.getElementById('dryWeight').value = Number(o.to_dw).toFixed(1);
+    sessionData.dry_weight = Number(o.to_dw);
+    dwOrderShow(null);
+    try{ calcIDWG(); }catch(e){}
+    showToast('✅ ใช้ Dry weight ใหม่ '+Number(o.to_dw).toFixed(1)+' kg แล้ว','success');
+  }).catch(()=>showToast('ยืนยันไม่สำเร็จ — ลองใหม่','danger'));
+}
+function dwOrderDecline(){
+  if(!_dwOrder) return;
+  const reason = prompt('เหตุผลที่ยังไม่ใช้ Dry weight ใหม่ (ส่งถึงแพทย์ทาง LINE)');
+  if(reason === null) return;
+  if(!reason.trim()){ showToast('กรุณาระบุเหตุผล','warning'); return; }
+  hdFetch('/hd/api/v1/dw/orders/'+_dwOrder.id+'/decline',{method:'POST',body:JSON.stringify({reason: reason.trim()})}).then(r=>r.json()).then(d=>{
+    if(d.error){ showToast(d.error,'danger'); return; }
+    dwOrderShow(null);
+    showToast('แจ้งแพทย์แล้ว — รอบนี้ใช้ Dry weight เดิม','success');
+  }).catch(()=>showToast('บันทึกไม่สำเร็จ — ลองใหม่','danger'));
+}
 function onPatientSelect(){
   const hn = document.getElementById('patientSelect').value;
   if(!hn) return;
+  dwOrderCheck(hn);
   loadUfCoach(hn);
   hdFetch('/hd/api/v1/patients/'+hn).then(r=>r.ok?r.json():Promise.reject()).then(p=>{
     document.getElementById('patientName').textContent = p.patient_name || p.name || 'HN '+hn;
@@ -1399,6 +1451,7 @@ function startSession(){
           return;
         }
       }
+      if(e && e.dw_order){ dwOrderShow(e.dw_order); }      /* 🎯 มีคำสั่งปรับ DW รอยืนยัน → แสดงแถบให้กดก่อนเริ่มฟอก */
       const msg = typeof e === 'string' ? e : (e && (e.error || e.message) ? (e.error || e.message) : 'ไม่สามารถเริ่มรอบฟอกได้');
       showToast('❌ '+msg, 'danger');
     });

@@ -307,6 +307,12 @@ def _run_hd_migrations():
                 fixes.extend(_ah_sql)
             except Exception as _ahe:  # noqa: BLE001
                 logger.warning("after-HD care boot tables: %s", type(_ahe).__name__)
+            # ── 6 ธ.ค. 2569 (แพทย์อนุมัติ): 🎯 คำสั่งปรับ Dry weight รอพยาบาลยืนยัน (ตารางว่างจนกว่าจะเปิดสวิตช์ dw_nurse_confirm)
+            try:
+                from .dw_order import SQL as _dwo_sql
+                fixes.extend(_dwo_sql)
+            except Exception as _dwoe:  # noqa: BLE001
+                logger.warning("dw order boot table: %s", type(_dwoe).__name__)
             # ── Family Link: ญาติรับสรุปหลังฟอกทาง LINE (ผูกด้วยรหัสจากเจ้าหน้าที่) ──
             fixes.append("""
                 CREATE TABLE IF NOT EXISTS hd_family_codes (

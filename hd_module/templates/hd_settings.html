@@ -419,6 +419,14 @@
   </div>
 </div>
 <div class="card setting-card">
+  <div class="card-header"><span>🎯 ปรับ Dry weight: แพทย์สั่ง → พยาบาลยืนยัน</span><button class="btn btn-primary save-btn" onclick="saveSetting('dw_nurse_confirm')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_dw_nurse_confirm"><option value="off">ปิด (ค่าเริ่มต้น) — แพทย์แก้/อนุมัติ DW แล้วมีผลทันทีเหมือนเดิม</option><option value="on">เปิด — DW ที่แพทย์สั่งจะมีผลเมื่อพยาบาลกดยืนยันที่หน้าเริ่มฟอก</option></select>
+    <div class="setting-desc">เปิดแล้ว: (1) แพทย์สั่งปรับ DW ที่หน้าแก้ไขผู้ป่วย หรืออนุมัติใน Autopilot แท็บ 🎯 → เป็น "คำสั่งรอยืนยัน" ค่าเดิมยังใช้อยู่ · (2) หน้าเริ่มฟอกของผู้ป่วยรายนั้นขึ้นแถบแจ้ง และ<b>เริ่มฟอกไม่ได้</b>จนกว่าพยาบาลจะกด "รับทราบและใช้ค่าใหม่" หรือ "ยังไม่ใช้ — แจ้งแพทย์" (ผู้ยืนยันต้องไม่ใช่ผู้สั่ง) · (3) กดรับทราบแล้วค่าใหม่เข้าทะเบียน ใบสั่งฟอก และทุกฟีเจอร์พร้อมกัน · เปลี่ยนเกิน 2 kg ระบบให้แพทย์ยืนยันซ้ำ · ผู้ป่วยที่กำลังฟอกอยู่ มีผลรอบถัดไป · การนำเข้า Excel รายชื่อ และการแก้ DW โดยพยาบาล ยังมีผลทันทีเหมือนเดิม</div>
+    <div class="setting-status" id="status_dw_nurse_confirm"></div>
+  </div>
+</div>
+<div class="card setting-card">
   <div class="card-header"><span>🎯 งบน้ำส่วนตัว</span><button class="btn btn-primary save-btn" onclick="saveSetting('fluid_budget')">💾 บันทึก</button></div>
   <div class="form-group">
     <select class="form-control" id="setting_fluid_budget"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — ใช้งบน้ำที่แพทย์เห็นชอบ แทนเกณฑ์ % น้ำหนักแห้ง ในข้อความถึงผู้ป่วย</option></select>

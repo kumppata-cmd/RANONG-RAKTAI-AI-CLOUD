@@ -64,6 +64,7 @@
   <button data-tab="lab" onclick="setTab('lab')">🧪 Lab→Order รออนุมัติ <span id="cntLab"></span></button>
   <button data-tab="laball" onclick="setTab('laball')">🧪 ประวัติ Lab→Order</button>
 </div>
+<div id="dwOrders"></div>
 <div class="esa-list" id="list"><div class="esa-empty">กำลังโหลด…</div></div>
 <div class="esa-note" id="dwNote" style="display:none">🎯 <b>Dry Weight Autopilot</b> ทบทวนทุกเช้า 07:00 จาก 10 รอบล่าสุด: น้ำหนักหลังฟอกเทียบ DW, IDH/ตะคริว, BP หลังฟอก, บวม, UF ไม่ถึงเป้า → <b>เสนอ</b> ปรับ ±0.5 kg พร้อมเหตุผล · DW ในระบบเปลี่ยนเมื่อแพทย์กด ✓ เท่านั้น (แก้ตัวเลขก่อนกดได้) แล้วแจ้งกลุ่มพยาบาล · เว้นอย่างน้อย 21 วันหลังตัดสินใจครั้งล่าสุด</div>
 <div class="esa-note" id="labNote" style="display:none">🧪 <b>Lab-to-Order Autopilot</b> (27 พ.ย. 2569) เมื่อมีผลแล็บใหม่ที่ยืนยันแล้ว ระบบ <b>เสนอ</b> คำสั่งตามโปรโตคอลที่แพทย์ตั้งใน ⚙️: เหล็ก IV (TSAT/Ferritin), Ca/P/PTH (binder, active vit D, cinacalcet), วิตามินดี, HBV booster (anti-HBs ต่ำ), HBsAg/anti-HCV บวกใหม่ → แพทย์แก้ข้อความ/กด ✓ แล้วระบบส่งคำสั่งเข้ากลุ่มพยาบาลทันที · ไม่มีอะไรถูกสั่งเอง · เว้น min interval ต่อหมวดหลังตัดสิน</div>
@@ -152,6 +153,7 @@ async function decideLab(id, decision){
 }
 
 async function loadDw(){
+  try{ loadDwOrders(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/dw/proposals?status=' + (tab==='dwall'?'all':'pending'));
@@ -186,11 +188,41 @@ async function loadDw(){
       </div>`; }).join('');
   }catch(e){ list.innerHTML = `<div class="esa-empty">โหลดไม่สำเร็จ: ${esc(e.message||e)}</div>`; }
 }
-async function decideDw(id, decision){
+async function decideDw(id, decision, confirmLarge){
   const dw = (document.getElementById('dwv_'+id)||{}).value || '';
   const note = (document.getElementById('dwn_'+id)||{}).value || '';
-  try{ const r = await hdFetch(`/hd/api/v1/dw/proposals/${id}/decide`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({decision, dry_weight: dw||null, note})});
-    const d = await r.json(); if(!r.ok) throw new Error(d.error||r.status); loadDw(); }
+  try{ const r = await hdFetch(`/hd/api/v1/dw/proposals/${id}/decide`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({decision, dry_weight: dw||null, note, confirm_large: !!confirmLarge})});
+    const d = await r.json();
+    /* 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm): เปลี่ยนเกิน 2 kg ต้องยืนยันซ้ำ · สำเร็จ = เป็นคำสั่งรอพยาบาลยืนยัน */
+    if(!r.ok && d.code==='need_confirm_large'){ if(confirm(d.error)) return decideDw(id, decision, true); return; }
+    if(!r.ok) throw new Error(d.error||r.status);
+    if(d.message) document.getElementById('runStatus').textContent = '🎯 ' + d.message;
+    loadDw(); }
+  catch(e){ document.getElementById('runStatus').textContent = '❌ ' + (e.message||e); }
+}
+/* 🎯 คำสั่งปรับ DW ที่รอพยาบาลยืนยัน — แสดงเหนือรายการข้อเสนอ (สวิตช์ปิด/ไม่มีคำสั่ง = ไม่แสดง) */
+async function loadDwOrders(){
+  const box = document.getElementById('dwOrders'); if(!box) return;
+  if(!(typeof tab==='string' && tab.indexOf('dw')===0)){ box.innerHTML = ''; return; }
+  try{
+    const r = await hdFetch('/hd/api/v1/dw/orders?status=pending'); const d = await r.json();
+    const rows = (d.orders||[]);
+    if(!d.enabled && !rows.length){ box.innerHTML = ''; return; }
+    if(!rows.length){ box.innerHTML = '<div class="esa-why" style="margin:6px 0">🎯 ไม่มีคำสั่งปรับ Dry weight ที่รอพยาบาลยืนยัน</div>'; return; }
+    const canCancel = (ROLE==='physician'||ROLE==='admin');
+    box.innerHTML = '<div style="font-weight:700;margin:6px 0">🎯 คำสั่งปรับ Dry weight ที่รอพยาบาลยืนยัน ('+rows.length+')</div>' + rows.map(o=>{
+      const days = Math.floor((Date.now() - new Date(o.ordered_at).getTime())/86400000);
+      return `<div class="esa-item" style="border-left-color:#d97706"><div>
+        <div class="esa-who">${esc(o.name||'')}<small>HN ${esc(o.hn||'')}</small><span class="esa-badge b-pending">รอพยาบาลยืนยัน</span></div>
+        <div class="esa-why">DW ${o.from_dw!=null?Number(o.from_dw).toFixed(1):'—'} → <b>${Number(o.to_dw).toFixed(1)} kg</b> · สั่งโดย ${esc(o.ordered_by||'-')} · ${fmtDate(o.ordered_at)}${o.note?' · '+esc(o.note):''}</div>
+        ${days>=7?`<div class="esa-why" style="color:#b45309;font-weight:700">⚠️ ค้างมา ${days} วัน — ผู้ป่วยยังไม่ได้เริ่มฟอก หรือพยาบาลยังไม่ได้กดยืนยัน</div>`:''}
+      </div>${canCancel?`<div class="esa-act"><button class="btn btn-secondary" onclick="cancelDwOrder(${o.id})">ยกเลิกคำสั่ง</button></div>`:''}</div>`; }).join('');
+  }catch(e){ box.innerHTML = ''; }
+}
+async function cancelDwOrder(id){
+  if(!confirm('ยกเลิกคำสั่งปรับ Dry weight นี้? (ค่า Dry weight เดิมไม่เปลี่ยน)')) return;
+  try{ const r = await hdFetch(`/hd/api/v1/dw/orders/${id}/cancel`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); const d = await r.json();
+    if(!r.ok) throw new Error(d.error||r.status); loadDwOrders(); }
   catch(e){ document.getElementById('runStatus').textContent = '❌ ' + (e.message||e); }
 }
 
@@ -198,6 +230,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;
 function fmtDate(iso){ if(!iso) return ''; const d=new Date(iso); return d.toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'2-digit'}); }
 
 async function load(){
+  try{ loadDwOrders(); }catch(e){}
   const list = document.getElementById('list');
   try{
     const r = await hdFetch('/hd/api/v1/esa/proposals?status=' + (tab==='all'?'all':'pending'));

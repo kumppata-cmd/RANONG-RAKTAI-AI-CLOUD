@@ -3518,6 +3518,107 @@ def dw_proposals():
     return jsonify({"items": items, "limits": _dw_limits()})
 
 
+# ── 🎯 คำสั่งปรับ Dry weight: แพทย์สั่ง → พยาบาลยืนยันที่หน้าเริ่มฟอก (6 ธ.ค. 2569 · ⚙️ dw_nurse_confirm ค่าเริ่ม off) ──
+def _dw_confirm_on():
+    from . import dw_order as _dwo
+    return _dwo.is_on(get_setting_value)
+
+
+def _dw_order_notify_nurses(order):
+    """แจ้งกลุ่มพยาบาลว่ามีคำสั่งรอยืนยัน (ใช้ช่องทางเดียวกับคำสั่งแพทย์เดิม) — ล้มไม่กระทบการบันทึก"""
+    try:
+        from . import dw_order as _dwo
+        txt = (f"🎯 {_dwo.order_text(order)}\nHN {order['hn']} — ยังไม่มีผลจนกว่าพยาบาลจะกดยืนยันที่หน้าเริ่มฟอก (Pre-HD) ของผู้ป่วยรายนี้")
+        _relay_order("dw", order["id"], order["hn"], None, f"สั่งปรับน้ำหนักแห้ง → {order['to_dw']:.1f} kg (รอพยาบาลยืนยัน)", order.get("ordered_by"), txt)
+    except Exception as e:
+        logger.warning("dw order nurse push: %s", e)
+
+
+def _dw_order_notify_physician(order):
+    """พยาบาลยังไม่ใช้ค่าใหม่ → แจ้ง LINE ส่วนตัวของแพทย์ — ล้มไม่กระทบการบันทึก"""
+    try:
+        push_fn = current_app.config.get("LINE_PUSH_FN")
+        ids = get_setting_value("alert_recipients", "") or get_setting_value("physician_line_id", "")
+        if not (push_fn and ids):
+            return False
+        frm = f"{order['from_dw']:.1f}" if order.get("from_dw") is not None else "ยังไม่มี"
+        msg = (f"🎯 พยาบาลยังไม่ใช้ Dry weight ใหม่\nHN {order['hn']}: {frm} → {order['to_dw']:.1f} kg (สั่งโดย {order.get('ordered_by') or '-'})\n"
+               f"เหตุผล: {order.get('decide_note') or '-'}\nโดย {order.get('decided_by') or '-'} · รอบนี้ใช้ค่าเดิม — ถ้ายังต้องการปรับ กรุณาสั่งใหม่")
+        sent = False
+        for uid in str(ids).split(","):
+            if uid.strip():
+                try:
+                    push_fn(uid.strip(), msg)
+                    sent = True
+                except Exception as e:
+                    logger.warning("dw order physician push: %s", e)
+        return sent
+    except Exception as e:
+        logger.warning("dw order physician notify: %s", e)
+        return False
+
+
+@hd_bp.route("/dw/orders", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def dw_orders_list():
+    """คำสั่งปรับ DW · ?hn= → คำสั่งที่รอยืนยันของผู้ป่วยรายนั้น (ใช้ที่หน้าเริ่มฟอก) · ไม่ระบุ → รายการตาม ?status= (pending|all|…)"""
+    from . import dw_order as _dwo
+    on = _dw_confirm_on()
+    hn = (request.args.get("hn") or "").strip()
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"enabled": on, "order": None, "orders": [], "error": "no db"})
+    try:
+        with conn.cursor() as cur:
+            if hn:
+                o = _dwo.pending_for(cur, hn=hn) if on else None
+                conn.commit()
+                return jsonify({"enabled": on, "order": o, "text": _dwo.order_text(o) if o else ""})
+            rows = _dwo.list_orders(cur, request.args.get("status", "pending"))
+            conn.commit()
+            return jsonify({"enabled": on, "orders": rows})
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/dw/orders/<int:oid>/<action>", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def dw_order_action(oid, action):
+    """confirm = พยาบาลรับทราบและใช้ค่าใหม่ (ต้องไม่ใช่ผู้สั่ง) · decline = ยังไม่ใช้ แจ้งแพทย์ (เหตุผลบังคับ) · cancel = แพทย์ยกเลิกคำสั่ง"""
+    from . import dw_order as _dwo
+    if action not in ("confirm", "decline", "cancel"):
+        return jsonify({"error": "action ไม่ถูกต้อง"}), 400
+    role, who = g.get("hd_role") or "", g.get("hd_username") or str(g.get("hd_user_id") or "")
+    if action == "cancel" and role not in ("physician", "admin"):
+        return jsonify({"error": "ยกเลิกคำสั่งได้เฉพาะแพทย์"}), 403
+    body = request.get_json(silent=True) or {}
+    conn = _w3_db()
+    if conn is None:
+        return jsonify({"error": "no db"}), 503
+    try:
+        with conn.cursor() as cur:
+            if action == "confirm":
+                _dwo.ensure(cur)
+                cur_o = _dwo._get(cur, oid, for_update=False)
+                if cur_o and cur_o.get("ordered_by") and cur_o["ordered_by"] == who:
+                    conn.rollback()
+                    return jsonify({"error": "ผู้ยืนยันต้องเป็นพยาบาลหน้างาน ไม่ใช่ผู้สั่งเอง", "code": "same_user"}), 403
+                o, err = _dwo.confirm(cur, oid, who)
+            else:
+                o, err = _dwo.close(cur, oid, who, "declined" if action == "decline" else "cancelled", body.get("reason") or body.get("note") or "")
+            if err:
+                conn.rollback()
+                return jsonify(err), (404 if err.get("code") == "not_found" else 409 if err.get("code") in ("not_pending", "in_progress") else 400)
+        conn.commit()
+    finally:
+        conn.close()
+    log_action(user_id=g.get("hd_user_id"), action=f"dw.order_{action}", resource_type="dw_order", resource_id=oid,
+               new_values={"hn": o["hn"], "from": o["from_dw"], "to": o["to_dw"], "note": o.get("decide_note") or ""},
+               ip_address=request.remote_addr or "")
+    notified = _dw_order_notify_physician(o) if action == "decline" else None
+    return jsonify({"ok": True, "order": o, "applied": o["to_dw"] if action == "confirm" else None, "physician_notified": notified})
+
+
 @hd_bp.route("/dw/proposals/<int:pid>/decide", methods=["POST"])
 @require_role("physician", "admin")
 def dw_decide(pid):
@@ -3560,6 +3661,23 @@ def dw_decide(pid):
                     return jsonify({"error": "dry_weight ต้องเป็นตัวเลข"}), 400
                 if not (20 <= new_dw <= 200):
                     return jsonify({"error": "dry_weight อยู่นอกช่วงที่สมเหตุสมผล"}), 400
+                if _dw_confirm_on():
+                    # ⚙️ dw_nurse_confirm: ยังไม่เขียนค่า — เก็บเป็นคำสั่งรอพยาบาลยืนยันที่หน้าเริ่มฟอก
+                    from . import dw_order as _dwo
+                    _order, _oerr = _dwo.create(cur, patient_id, hn, new_dw, who, g.get("hd_role") or "", source=f"autopilot:{pid}", note=note,
+                                                confirm_large=bool(data.get("confirm_large")))
+                    if _oerr:
+                        conn.rollback()
+                        return jsonify(_oerr), (409 if _oerr.get("code") == "need_confirm_large" else 400)
+                    cur.execute("""UPDATE hd_dw_proposals SET status = 'approved', decided_by = %s, decided_at = NOW(), note = %s,
+                                   proposed_dw = %s WHERE id = %s""", (who, (note + " · รอพยาบาลยืนยัน").strip(" ·")[:300], new_dw, pid))
+                    conn.commit()
+                    log_action(user_id=g.get("hd_user_id"), action="dw.order_create", resource_type="dw_order", resource_id=_order["id"],
+                               new_values={"hn": hn, "from": _order["from_dw"], "to": _order["to_dw"], "source": f"autopilot:{pid}"},
+                               ip_address=request.remote_addr or "")
+                    _dw_order_notify_nurses(_order)
+                    return jsonify({"ok": True, "decision": decision, "applied": None, "dw_order": _order,
+                                    "message": f"ส่งคำสั่งปรับ Dry weight → {new_dw:.1f} kg แล้ว — รอพยาบาลยืนยันที่หน้าเริ่มฟอก"})
                 cur.execute("UPDATE hd_patient_mapping SET dry_weight = %s, updated_at = NOW() WHERE id = %s", (new_dw, patient_id))
                 cur.execute("UPDATE hd_prescriptions SET dry_weight_target = %s, updated_at = NOW() WHERE patient_id = %s AND is_active = TRUE",
                             (new_dw, patient_id))
@@ -6911,6 +7029,28 @@ def create_session():
             # - Can't double-schedule same bed same status
             is_schedule = data.get("schedule_only", False)
             init_status = "scheduled" if is_schedule else "in_progress"
+            # 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm): มีคำสั่งปรับ DW ของแพทย์ที่พยาบาลยังไม่ยืนยัน → ยังเริ่มฟอกไม่ได้
+            # ตรวจไม่ได้ (ตาราง/DB มีปัญหา) = ปล่อยผ่านเหมือนเดิม — ไม่ให้การตรวจนี้ทำให้เริ่มฟอกไม่ได้ทั้งคลินิก
+            if init_status == "in_progress":
+                _dw_pending = None
+                try:
+                    if _dw_confirm_on():
+                        from . import dw_order as _dwo
+                        cur.execute("SAVEPOINT dw_lock")
+                        try:
+                            _dw_pending = _dwo.pending_for(cur, patient_id=patient_id)
+                            cur.execute("RELEASE SAVEPOINT dw_lock")
+                        except Exception:
+                            cur.execute("ROLLBACK TO SAVEPOINT dw_lock")
+                            raise
+                except Exception as _dwe:
+                    logger.warning("dw order lock check skipped: %s", str(_dwe)[:100])
+                    _dw_pending = None
+                if _dw_pending:
+                    conn.rollback()
+                    conn.close()
+                    return jsonify({"error": "🎯 " + _dwo.order_text(_dw_pending) + " — กรุณากด \"รับทราบและใช้ค่าใหม่\" หรือ \"ยังไม่ใช้ — แจ้งแพทย์\" ก่อนเริ่มฟอก",
+                                    "code": "dw_order_pending", "dw_order": _dw_pending}), 409
 
             shift = data.get("shift", "morning")
             if shift not in ("morning", "afternoon", "evening"):
@@ -8747,6 +8887,9 @@ def update_pre_hd(session_id):
                     cur.execute("SAVEPOINT sp_dw")
                     try:
                         cur.execute("UPDATE hd_patient_mapping SET dry_weight = %s WHERE id = %s", (dw, plan["patient_id"]))
+                        if _dw_confirm_on():      # 🎯 6 ธ.ค. 2569: ให้ใบสั่งฟอก + ข้อเสนอ Autopilot ตามค่าใหม่ (เดิมทางนี้แก้เฉพาะทะเบียน)
+                            from . import dw_order as _dwo
+                            _dwo.sync_downstream(cur, plan["patient_id"], dw)
                         cur.execute("RELEASE SAVEPOINT sp_dw")
                     except Exception as e:
                         cur.execute("ROLLBACK TO SAVEPOINT sp_dw")
@@ -10079,19 +10222,39 @@ def edit_patient(hn):
         updates.update(esa_fields)          # esa_per_week อาจเป็น None (ไม่ได้รับ ESA) → เขียน NULL
     if not updates:
         return jsonify({"error": "ไม่มีข้อมูลที่จะแก้"}), 400
+    # 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm · ค่าเริ่ม off): แพทย์แก้ DW → เป็นคำสั่งรอพยาบาลยืนยัน ไม่เขียนค่าทันที (ช่องอื่นบันทึกตามปกติ)
+    _dw_req = updates.pop("dry_weight") if ("dry_weight" in updates and updates["dry_weight"] not in ("", None) and _dw_confirm_on()) else None
+    _dw_order = None
     conn = psycopg2.connect(db_url, connect_timeout=5)
     with conn.cursor() as cur:
-        sets = ", ".join(f"{k} = %s" for k in updates)
-        vals = list(updates.values()) + [hn]
-        cur.execute(f"UPDATE hd_patient_mapping SET {sets} WHERE hn = %s RETURNING id, patient_name", vals)
+        if updates:
+            sets = ", ".join(f"{k} = %s" for k in updates)
+            vals = list(updates.values()) + [hn]
+            cur.execute(f"UPDATE hd_patient_mapping SET {sets} WHERE hn = %s RETURNING id, patient_name", vals)
+        else:
+            cur.execute("SELECT id, patient_name FROM hd_patient_mapping WHERE hn = %s", (hn,))
         r = cur.fetchone()
         if not r:
             conn.close()
             return jsonify({"error": "ไม่พบ HN"}), 404
+        if _dw_req is not None:
+            from . import dw_order as _dwo
+            _dw_order, _oerr = _dwo.create(cur, r[0], hn, _dw_req, g.get("hd_username") or str(g.get("hd_user_id") or ""), g.get("hd_role") or "",
+                                           source="edit", confirm_large=bool(data.get("confirm_large")))
+            if _oerr and _oerr.get("code") != "same":
+                conn.rollback()
+                conn.close()
+                return jsonify(_oerr), (409 if _oerr.get("code") == "need_confirm_large" else 400)
         conn.commit()
     conn.close()
     log_action(user_id=g.get("hd_user_id"), action="patient.edit", resource_type="patient", resource_id=hn,
                new_values=updates, ip_address=request.remote_addr)
+    if _dw_order:
+        log_action(user_id=g.get("hd_user_id"), action="dw.order_create", resource_type="dw_order", resource_id=_dw_order["id"],
+                   new_values={"hn": hn, "from": _dw_order["from_dw"], "to": _dw_order["to_dw"], "source": "edit"}, ip_address=request.remote_addr or "")
+        _dw_order_notify_nurses(_dw_order)
+        return jsonify({"ok": True, "hn": hn, "updated": updates, "dw_order": _dw_order,
+                        "message": f"ส่งคำสั่งปรับ Dry weight → {_dw_order['to_dw']:.1f} kg แล้ว — รอพยาบาลยืนยันที่หน้าเริ่มฟอก"})
     return jsonify({"ok": True, "hn": hn, "updated": updates})
 
 
@@ -14336,6 +14499,7 @@ def update_settings():
         "deploy_notify_mode", "night_report_mode", "handover_resend_confirm",   # 4 ธ.ค. 2569: ลดข้อความระบบถึงแพทย์ (ข้อ 5, 7, 9 · ค่าเริ่ม = แบบเดิม)
         "post_hd_recovery", "post_hd_recovery_delay_h",   # 6 ธ.ค. 2569: 🌿 คำถามหลังฟอก (ค่าเริ่ม off)
         "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
+        "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
@@ -15508,8 +15672,15 @@ def update_patient(hn):
         return jsonify({"error": "default_shift ต้องเป็น morning / afternoon / evening"}), 400
     updates = []
     params = []
+    # 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm · ค่าเริ่ม off): แพทย์แก้ DW → คำสั่งรอพยาบาลยืนยัน (พยาบาลแก้เอง = เหมือนเดิม)
+    _dw_req = None
+    if ("dry_weight" in data and data["dry_weight"] not in ("", None) and g.get("hd_role") in ("physician", "admin") and _dw_confirm_on()):
+        _dw_req = data["dry_weight"]
+    _dw_order = None
     for key in allowed:
         if key in data:
+            if key == "dry_weight" and _dw_req is not None:
+                continue
             if key in ("dry_weight", "idwg_limit_pct"):
                 updates.append(f"{key} = %s")
                 params.append(float(data[key]) if data[key] not in ("", None) else None)
@@ -15520,7 +15691,7 @@ def update_patient(hn):
                 updates.append(f"{key} = %s")
                 params.append(data[key])
 
-    if not updates:
+    if not updates and _dw_req is None:
         return jsonify({"error": "No valid fields to update"}), 400
 
     # If schedule_days is being set, clear needs_review
@@ -15532,14 +15703,25 @@ def update_patient(hn):
         import psycopg2
         conn = psycopg2.connect(db_url, connect_timeout=5)
         with conn.cursor() as cur:
-            sql = f"UPDATE hd_patient_mapping SET {', '.join(updates)} WHERE hn = %s RETURNING id"
-            params.append(hn)
-            cur.execute(sql, params)
+            if updates:
+                sql = f"UPDATE hd_patient_mapping SET {', '.join(updates)} WHERE hn = %s RETURNING id"
+                params.append(hn)
+                cur.execute(sql, params)
+            else:
+                cur.execute("SELECT id FROM hd_patient_mapping WHERE hn = %s", (hn,))
             row = cur.fetchone()
             if not row:
                 conn.close()
                 return jsonify({"error": f"ไม่พบ HN {hn}"}), 404
-            if "dry_weight" in data:
+            if _dw_req is not None:
+                from . import dw_order as _dwo
+                _dw_order, _oerr = _dwo.create(cur, row[0], hn, _dw_req, g.get("hd_username") or str(g.get("hd_user_id") or ""),
+                                               g.get("hd_role") or "", source="edit", confirm_large=bool(data.get("confirm_large")))
+                if _oerr and _oerr.get("code") != "same":
+                    conn.rollback()
+                    conn.close()
+                    return jsonify(_oerr), (409 if _oerr.get("code") == "need_confirm_large" else 400)
+            elif "dry_weight" in data:
                 # keep the active prescription in step and retire DW proposals made against the old value
                 try:
                     cur.execute("UPDATE hd_prescriptions SET dry_weight_target = %s, updated_at = NOW() WHERE patient_id = %s AND is_active = TRUE",
@@ -15555,6 +15737,12 @@ def update_patient(hn):
         log_action(user_id=g.get("hd_user_id"), action="patient.update",
                    resource_type="patient", resource_id=hn,
                    ip_address=request.remote_addr or "")
+        if _dw_order:
+            log_action(user_id=g.get("hd_user_id"), action="dw.order_create", resource_type="dw_order", resource_id=_dw_order["id"],
+                       new_values={"hn": hn, "from": _dw_order["from_dw"], "to": _dw_order["to_dw"], "source": "edit"}, ip_address=request.remote_addr or "")
+            _dw_order_notify_nurses(_dw_order)
+            return jsonify({"success": True, "hn": hn, "updated": list(data.keys()), "dw_order": _dw_order,
+                            "message": f"ส่งคำสั่งปรับ Dry weight → {_dw_order['to_dw']:.1f} kg แล้ว — รอพยาบาลยืนยันที่หน้าเริ่มฟอก"})
         return jsonify({"success": True, "hn": hn, "updated": list(data.keys())})
     except Exception as e:
         logger.error("update_patient error: %s", e)

@@ -312,12 +312,16 @@ function submitEdit(){
   if('patient_name' in body && !body.patient_name){ alert('ชื่อ-สกุลเว้นว่างไม่ได้'); return; }
   if('dry_weight' in body){ const w=parseFloat(body.dry_weight); if(isNaN(w)){ delete body.dry_weight; } else body.dry_weight=w; }
   if(!Object.keys(body).length){ labsCloseModal('editModal'); return; }      // ไม่ได้แก้อะไร = ไม่ส่ง ไม่เขียนทับ
-  hdFetch('/hd/api/v1/patients/'+hn+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},
+  /* 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm): เปลี่ยน DW เกิน 2 kg → ยืนยันซ้ำ · สำเร็จ = คำสั่งรอพยาบาลยืนยัน (สวิตช์ปิด = เหมือนเดิม) */
+  const send=()=>hdFetch('/hd/api/v1/patients/'+hn+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)
   }).then(r=>r.json()).then(d=>{
+    if(d.code==='need_confirm_large'){ if(confirm(d.error)){ body.confirm_large=true; return send(); } return; }
     if(d.error){alert(d.error);return;}
     labsCloseModal('editModal'); loadPatients();
+    if(d.message) alert('🎯 '+d.message);
   }).catch(()=>alert('บันทึกไม่สำเร็จ — ลองใหม่'));
+  send();
 }
 
 /* ── Deactivate ── */

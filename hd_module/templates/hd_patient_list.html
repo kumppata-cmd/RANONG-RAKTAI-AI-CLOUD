@@ -610,12 +610,16 @@ function submitEdit(){
   const goalChanged=(_edGoalOrig===null)?(goal!==''):(goal!==_edGoalOrig);
   const saveGoal=()=>goalChanged?hdFetch('/hd/api/v1/patients/'+hn+'/goal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal})}).catch(()=>{}):Promise.resolve();
   if(!Object.keys(body).length){saveGoal().then(()=>{closeM('editModal');if(goalChanged)loadP();});return;}
-  hdFetch('/hd/api/v1/patients/'+hn+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  /* 🎯 6 ธ.ค. 2569 (⚙️ dw_nurse_confirm): เปลี่ยน DW เกิน 2 kg → ยืนยันซ้ำ · สำเร็จ = คำสั่งรอพยาบาลยืนยัน (สวิตช์ปิด = ไม่มี code/message เหมือนเดิม) */
+  const send=()=>hdFetch('/hd/api/v1/patients/'+hn+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(r=>r.json()).then(d=>{
+      if(d.code==='need_confirm_large'){ if(confirm(d.error)){ body.confirm_large=true; return send(); } return; }
       if(d.error){alert(d.error);return;}
       saveGoal();
       closeM('editModal');loadP();
+      if(d.message) alert('🎯 '+d.message);
     }).catch(()=>alert('บันทึกไม่สำเร็จ — ลองใหม่อีกครั้ง'));
+  send();
 }
 function deactivateFromEdit(){
   const hn=document.getElementById('editHn').value;
