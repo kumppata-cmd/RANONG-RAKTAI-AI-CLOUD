@@ -30,7 +30,7 @@ for hn, nm, dose in (("301", "นายเหล็ก ทดสอบ", "4000 I
     cur.execute("""INSERT INTO hd_patient_mapping (hn, patient_name, dry_weight, esa_dose, esa_drug, vascular_access, is_active, schedule_days)
                    VALUES (%s, %s, 60.0, %s, 'Epiao', 'AVF', TRUE, 'mon,wed,fri') RETURNING id""", (hn, nm, dose))
     pids[hn] = cur.fetchone()[0]
-today = date.today()
+today = bpmod._thai_today()   # 7 ธ.ค. 2569: ใช้วันที่ไทยแบบเดียวกับระบบจริง (เดิม date.today() = UTC → ล้มช่วง 00:00–07:00 น.)
 for hn in pids:
     s = datetime.combine(today - timedelta(days=2), datetime.min.time()) + timedelta(hours=7)
     cur.execute("""INSERT INTO hd_sessions (patient_id, bed_number, session_date, status, started_at, ended_at, shift)

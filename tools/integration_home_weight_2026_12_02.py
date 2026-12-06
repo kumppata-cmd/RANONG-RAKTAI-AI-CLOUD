@@ -46,8 +46,10 @@ for k, (clin, home) in enumerate(((62.8, 62.0), (61.6, 61.0), (63.0, 62.0)), sta
 # วันนี้: LINE ตอน 06:10 น. ไทย = 23:10 UTC เมื่อวาน (เดิมคิวรีแบบวันที่ UTC จะหาไม่เจอ) + เช็คอิน 06:40 น.
 t_line = datetime(today.year, today.month, today.day, 6, 10) - timedelta(hours=7)
 cur.execute("INSERT INTO hd_home_weights (hn, weight, via, recorded_at) VALUES (%s, 63.0, 'line', %s)", (HN, t_line))
+# 7 ธ.ค. 2569: กำหนดเวลาเช็คอิน 06:40 น. ไทยให้ตายตัว (เดิมใช้ NOW() → ถ้ารันก่อน 06:10 น. เช็คอินจะ "เก่ากว่า" LINE แล้วล้ม)
+t_ci = t_line + timedelta(minutes=30)
 cur.execute("""INSERT INTO hd_prehd_checkins (hn, checkin_date, weight_home, symptoms, meds_taken, flagged, created_at)
-               VALUES (%s,%s,63.4,'ขา/หน้าบวมมากขึ้น','ไม่ครบ',FALSE, NOW())""", (HN, today))
+               VALUES (%s,%s,63.4,'ขา/หน้าบวมมากขึ้น','ไม่ครบ',FALSE, %s)""", (HN, today, t_ci))
 conn.commit()
 
 # 1) อ่านน้ำหนักบ้านวันนี้ (ช่วงเวลาไทย) + เครื่องชั่ง
@@ -59,7 +61,7 @@ cur.execute("DELETE FROM hd_prehd_checkins WHERE hn = %s AND checkin_date = %s",
 conn.commit()
 assert hw.today_for(cur, [HN], today)[HN] == {"weight": 63.0, "via": "line", "at": t_line.isoformat() + "Z"}
 cur.execute("""INSERT INTO hd_prehd_checkins (hn, checkin_date, weight_home, symptoms, meds_taken, flagged, created_at)
-               VALUES (%s,%s,63.4,'ขา/หน้าบวมมากขึ้น','ไม่ครบ',FALSE, NOW())""", (HN, today))
+               VALUES (%s,%s,63.4,'ขา/หน้าบวมมากขึ้น','ไม่ครบ',FALSE, %s)""", (HN, today, t_ci))
 conn.commit()
 print("✔ 1 น้ำหนักบ้านวันนี้ (ช่วงเวลาไทย: LINE 06:10 น. หาเจอ) · เช็คอินใหม่กว่าใช้ก่อน · เครื่องชั่งบ้านต่ำกว่าคลินิกเฉลี่ย 0.8 (3 ครั้ง)")
 

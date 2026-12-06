@@ -30,7 +30,7 @@ conn.commit()
 cur.execute("""INSERT INTO hd_patient_mapping (hn, patient_name, dry_weight, esa_dose, esa_drug, vascular_access, is_active, date_of_birth, schedule_days)
                VALUES ('200','นายทดสอบ ปรับปรุง',60.0,'4000 IU','Epiao','AVF',TRUE,'1954-05-01','mon,wed,fri') RETURNING id""")
 pid = cur.fetchone()[0]
-today = date.today()
+today = bpmod._thai_today()   # 7 ธ.ค. 2569: วันที่ไทยแบบเดียวกับระบบจริง
 # 3 รอบฟอกที่เสร็จ: BFR 280→300, ตัวกรอง F8→FX-80
 for i, (dz, bfr) in enumerate([("F8", 280), ("F8", 280), ("FX-80", 300)]):
     d = today - timedelta(days=14 - i * 5)
@@ -80,7 +80,8 @@ r = client.post("/hd/api/v1/patients/hn/200/labs", headers=H, json=bad_lab)
 assert r.status_code == 201 and "warnings" not in j(r), (r.status_code, j(r))   # ปิด = บันทึกตรง ไม่มีคีย์ใหม่
 lid_off = j(r)["id"]
 r = client.get("/hd/api/v1/patients/200/last-clinical", headers=H)
-assert r.status_code == 200 and "home_weight_today" not in j(r), j(r)
+# 7 ธ.ค. 2569: ตั้งแต่ 2 ธ.ค. (แพทย์สั่ง) น้ำหนักบ้านแสดงเป็นค่าอ้างอิงเสมอ ไม่ขึ้นกับสวิตช์ uf_rate_guard และไม่เติมช่องน้ำหนักก่อนฟอก
+assert r.status_code == 200 and (j(r).get("home_weight_today") or {}).get("weight") == 63.1 and "pre_weight" not in j(r), j(r)
 r = client.get("/hd/api/v1/patients/hn/200/rx-timeline", headers=H)
 assert j(r) == {"enabled": False}
 r = client.get(f"/hd/api/v1/report/quality-indicators?month={today.month}&year={today.year}", headers=H)
