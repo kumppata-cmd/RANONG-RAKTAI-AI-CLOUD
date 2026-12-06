@@ -103,6 +103,25 @@ def _thai_today():
     return (datetime.now(timezone.utc) + timedelta(hours=7)).date()
 
 
+def _legacy_latest_hb(cur, since):
+    """วิธีเดิม (ก่อน 6 ธ.ค. 2569) — ทางถอยเมื่อตัวอ่าน Hb ชุดเดียวล้ม"""
+    cur.execute("""
+        WITH src AS (
+            SELECT patient_id, hb, lab_date AS d, 'lab' AS src
+            FROM hd_labs WHERE hb IS NOT NULL AND lab_date >= %s
+            UNION ALL
+            SELECT patient_id, hb_value, session_date, 'session:' || id FROM hd_sessions
+            WHERE hb_value IS NOT NULL AND session_date >= %s
+        )
+        SELECT DISTINCT ON (s.patient_id) s.patient_id, p.hn, p.patient_name, s.hb, s.d, s.src,
+               p.esa_drug, p.esa_dose
+        FROM src s JOIN hd_patient_mapping p ON p.id = s.patient_id
+        WHERE p.is_active = TRUE
+        ORDER BY s.patient_id, s.d DESC, s.src DESC
+    """, (since, since))
+    return cur.fetchall()
+
+
 def generate(conn, protocol=None, lookback_days=60):
     """Scan patients with a recent Hb and create pending proposals.
     Returns list of created proposals (dicts)."""
@@ -111,22 +130,31 @@ def generate(conn, protocol=None, lookback_days=60):
     since = (_thai_today() - timedelta(days=lookback_days)).isoformat()
     with conn.cursor() as cur:
         cur.execute(CREATE_SQL)
-        # newest Hb per patient: lab documents and session entries
-        cur.execute("""
-            WITH src AS (
-                SELECT patient_id, hb, lab_date AS d, 'lab' AS src
-                FROM hd_labs WHERE hb IS NOT NULL AND lab_date >= %s
-                UNION ALL
-                SELECT patient_id, hb_value, session_date, 'session:' || id FROM hd_sessions
-                WHERE hb_value IS NOT NULL AND session_date >= %s
-            )
-            SELECT DISTINCT ON (s.patient_id) s.patient_id, p.hn, p.patient_name, s.hb, s.d, s.src,
-                   p.esa_drug, p.esa_dose
-            FROM src s JOIN hd_patient_mapping p ON p.id = s.patient_id
-            WHERE p.is_active = TRUE
-            ORDER BY s.patient_id, s.d DESC, s.src DESC
-        """, (since, since))
-        rows = cur.fetchall()
+        # newest Hb per patient — 6 ธ.ค. 2569: ใช้ตัวอ่าน "Hb ที่วัดจริง" ชุดเดียวกับ Anemia Center
+        # (เดิมนับ Hb ที่หน้ารอบฟอกคัดลอกจากแล็บทุกรอบ เป็นผลตรวจใหม่ → เสนอซ้ำบนค่าเดิม) · ล้ม = กลับไปใช้วิธีเดิม
+        rows, single_source = None, False
+        try:
+            from . import hb_source as _hbs
+            cur.execute("SAVEPOINT esa_hb")
+            cur.execute("SELECT id, hn, patient_name, esa_drug, esa_dose FROM hd_patient_mapping WHERE is_active = TRUE ORDER BY id")
+            pats = cur.fetchall()
+            pts, _ = _hbs.measured(cur, [r[0] for r in pats], since)
+            cur.execute("RELEASE SAVEPOINT esa_hb")
+            rows = []
+            for pid, hn, name, drug, dose in pats:
+                lst = pts.get(pid)
+                if lst:
+                    rows.append((pid, hn, name, lst[-1]["hb"], lst[-1]["date"], _hbs.source_key(lst[-1]), drug, dose))
+            single_source = True
+        except Exception as e:
+            try:
+                cur.execute("ROLLBACK TO SAVEPOINT esa_hb")
+            except Exception:
+                pass
+            logger.warning("esa autopilot: measured-Hb reader failed, using legacy query (%s)", str(e)[:80])
+            rows = None
+        if rows is None:
+            rows = _legacy_latest_hb(cur, since)
         for pid, hn, name, hb, d, src, drug, dose in rows:
             cur.execute("""SELECT status, action, decided_at, created_at FROM hd_esa_proposals
                            WHERE patient_id = %s ORDER BY id DESC LIMIT 1""", (pid,))
@@ -139,6 +167,12 @@ def generate(conn, protocol=None, lookback_days=60):
             cur.execute("SELECT 1 FROM hd_esa_proposals WHERE patient_id = %s AND hb_source = %s", (pid, src))
             if cur.fetchone():
                 continue
+            if single_source and d is not None:
+                # ผลตรวจครั้งนี้เคยถูกเสนอไปแล้ว (ภายใต้คีย์แบบเดิม 'lab' หรือ 'session:<id>' ที่เป็นค่าคัดลอก) → ไม่เสนอซ้ำบน Hb เดิม
+                cur.execute("""SELECT 1 FROM hd_esa_proposals WHERE patient_id = %s AND created_at::date >= %s
+                               AND ABS(hb - %s) < 0.05 LIMIT 1""", (pid, d, hb))
+                if cur.fetchone():
+                    continue
             prop = propose(hb, dose, p, held=held)
             if not prop:
                 continue

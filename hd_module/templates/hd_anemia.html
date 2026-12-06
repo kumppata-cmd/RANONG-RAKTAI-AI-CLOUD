@@ -25,6 +25,8 @@
 .an-note{font-size:.72rem;color:var(--fg-muted);margin-top:12px}
 .lo{color:var(--danger)}.hi{color:#e67e22}.okc{color:var(--success)}
 @media (max-width:640px){.an-item{grid-template-columns:1fr}}
+  .an-warn{font-size:.74rem;font-weight:600;color:#b45309;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:1px 7px}
+  .an-warn a{color:#b45309}
 </style>
 {% endblock %}
 
@@ -115,14 +117,16 @@ async function load(){
     document.getElementById('lim').textContent = `เป้า Hb ${L.anemia_hb_low}–${L.anemia_hb_high} · ขาดเหล็ก: ferritin <${L.anemia_ferritin_low} หรือ TSAT <${L.anemia_tsat_low}% · ERI สูง ≥${L.anemia_eri_high}`;
     const c = d.counts||{}; const order = ['iron_first','hyporesponse','check_iron','inflammation','esa_up','hb_high','iron_maint','drifting','overload','no_hb','ok'];
     const TAGS = Object.fromEntries(ITEMS.map(i=>[i.tag,i.tag_th]));
+    const nSus = ITEMS.filter(i=>i.hb_suspect&&i.hb_suspect.length).length;
     document.getElementById('stats').innerHTML = `<span class="an-stat ${FILTER===''?'on':''}" onclick="setF('')">ทั้งหมด <b>${ITEMS.length}</b></span>` +
+      (nSus?`<span class="an-stat ${FILTER==='__suspect'?'on':''}" onclick="setF('__suspect')">⚠️ ค่า Hb น่าสงสัย <b>${nSus}</b></span>`:'') +
       order.filter(t=>c[t]).map(t=>`<span class="an-stat ${FILTER===t?'on':''}" onclick="setF('${t}')">${TAGS[t]||t} <b>${c[t]}</b></span>`).join('');
     render(L);
   }catch(e){ list.innerHTML = `<div class="an-empty">โหลดไม่สำเร็จ: ${esc(e.message||e)}</div>`; }
 }
 function setF(t){ FILTER = t; load(); }
 function render(L){
-  const rows = FILTER ? ITEMS.filter(i=>i.tag===FILTER) : ITEMS;
+  const rows = FILTER==='__suspect' ? ITEMS.filter(i=>i.hb_suspect&&i.hb_suspect.length) : (FILTER ? ITEMS.filter(i=>i.tag===FILTER) : ITEMS);
   const list = document.getElementById('list');
   if(!rows.length){ list.innerHTML = '<div class="an-empty">ไม่มีผู้ป่วยในกลุ่มนี้</div>'; return; }
   const lo = L.anemia_hb_low||10, hi = L.anemia_hb_high||12;
@@ -135,15 +139,16 @@ function render(L){
       <div>
         <div class="an-who"><a href="/hd/patient/${encodeURIComponent(i.hn)}/360" style="color:inherit;text-decoration:none">${esc(i.name||'')}</a><small>HN ${esc(i.hn||'')}</small> <span class="an-tag">${esc(i.tag_th||'')}</span></div>
         <div class="an-row">
-          <span>Hb <b class="${hbc}">${f1(i.hb)}</b> <small style="color:var(--fg-muted)">${dTH(i.hb_date)}</small></span>
+          <span>Hb <b class="${hbc}">${f1(i.hb)}</b> <small style="color:var(--fg-muted)">${dTH(i.hb_date)}${i.hb_src==='lab'?' · ผลแล็บ':(i.hb_src==='session'?' · พิมพ์ในรอบฟอก':'')}</small></span>
           <span>แนวโน้ม <b>${i.slope==null?'—':(i.slope>0?'+':'')+i.slope}</b>/4 สป.${i.hb_4w!=null?` → ≈${i.hb_4w}`:''}</span>
-          <span>Ferritin <b class="${ferc}">${i.ferritin==null?'—':Math.round(i.ferritin)}</b></span>
-          <span>TSAT <b class="${tsc}">${i.tsat==null?'—':Math.round(i.tsat)+'%'}</b> <small style="color:var(--fg-muted)">${dTH(i.iron_date)}</small></span>
-          <span>ESA <b>${i.esa_text?esc(i.esa_text):(esc(i.esa_drug||'-')+' '+esc(i.esa_dose||''))}</b> ${i.esa_weekly_iu?`≈${i.esa_weekly_iu} IU/สป.`:''}${i.esa_given_rate!=null?` (ได้จริง ${i.esa_given_rate}%)`:''}</span>
+          <span>Ferritin <b class="${ferc}">${i.ferritin==null?'—':Math.round(i.ferritin)}</b> <small style="color:var(--fg-muted)">${dTH(i.fer_date||(i.ferritin!=null?i.iron_date:''))}</small></span>
+          <span>TSAT <b class="${tsc}">${i.tsat==null?'—':Math.round(i.tsat)+'%'}</b> <small style="color:var(--fg-muted)">${dTH(i.tsat_date||(i.tsat!=null?i.iron_date:''))}</small>${i.iron_stale?' <span class="an-warn">ผลเหล็กเก่า &gt; 3 เดือน</span>':''}</span>
+          <span>ESA <b>${i.esa_text?esc(i.esa_text):(esc(i.esa_drug||'-')+' '+esc(i.esa_dose||''))}</b> ${i.esa_weekly_iu?`ได้จริง ≈${i.esa_weekly_iu} IU/สป.`:''}${i.esa_given_n!=null?` (บันทึกฉีด ${i.esa_given_n}${i.esa_expected_n?' จากที่สั่ง ~'+i.esa_expected_n:''} ครั้ง ใน ${i.esa_weeks} สป.)`:(i.esa_given_rate!=null?` (ได้จริง ${i.esa_given_rate}%)`:'')}</span>
           <span>ERI <b class="${eric}">${i.eri==null?'—':i.eri}</b></span>
           <span>เหล็ก 90 วัน <b>${i.iron_recent_mg?Math.round(i.iron_recent_mg)+' mg':'—'}</b>${i.iron_last_date?` <small style="color:var(--fg-muted)">ล่าสุด ${dTH(i.iron_last_date)}</small>`:''}</span>
         </div>
-        <div class="an-rec">💡 ${esc(i.recommendation||'')}</div>
+        ${i.hb_suspect&&i.hb_suspect.length?`<div class="an-warn" style="display:inline-block;margin-top:4px">⚠️ มีค่า Hb น่าสงสัย ไม่นำมาคิด: ${i.hb_suspect.map(x=>esc(x[1])+' ('+dTH(x[0])+')').join(', ')} — <a href="/hd/labs/${encodeURIComponent(i.hn)}">ตรวจที่หน้า Lab</a></div>`:''}
+        <div class="an-rec">💡 ${esc(i.recommendation||'')} <a href="/hd/labs/${encodeURIComponent(i.hn)}" style="font-size:.78rem;white-space:nowrap">🔬 ดู Lab</a></div>
         ${i.reasons&&i.reasons.length?`<div class="an-why">${i.reasons.map(esc).join(' · ')}</div>`:''}
       </div>
       <div>${spark(i.hb_points, lo, hi)}</div>

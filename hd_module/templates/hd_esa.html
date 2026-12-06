@@ -218,7 +218,7 @@ async function load(){
           <div class="esa-who">${esc(it.name||'')}<small>HN ${esc(it.hn||'')}</small>
             <span class="esa-badge b-${it.status}">${ST_TH[it.status]||it.status}</span></div>
           <div style="display:flex;gap:16px;align-items:center;margin-top:6px;flex-wrap:wrap">
-            <div class="esa-hb">${Number(it.hb).toFixed(1)}<small>Hb · ${fmtDate(it.hb_date)} · ${it.hb_source&&it.hb_source.startsWith('doc:')?'เอกสารแล็บ':'บันทึกรอบฟอก'}</small></div>
+            <div class="esa-hb">${Number(it.hb).toFixed(1)}<small>Hb · ${fmtDate(it.hb_date)} · ${it.hb_source&&(it.hb_source.startsWith('doc:')||it.hb_source.startsWith('lab'))?'ผลแล็บ':'บันทึกรอบฟอก'}</small></div>
             <div class="esa-dose">${ACT_TH[it.action]||it.action}: ${esc(it.current_drug||it.now_drug||'ESA')} ${esc(it.current_dose||'—')}<span class="arrow">→</span>${dose}</div>
           </div>
           <div class="esa-why">${esc(it.rationale||'')}</div>

@@ -179,6 +179,13 @@ def collect_month(conn, year, month):
             for pid, d, v in _q(cur, sql, (f, l)):
                 if d and (pid not in hb or d > hb[pid][0]):
                     hb[pid] = (d, float(v))
+        # 6 ธ.ค. 2569: Hb ชุดเดียว — ค่าที่วัดจริงล่าสุดของแต่ละคนในเดือน (ไม่นับค่าคัดลอกในรอบฟอก · ตัดค่านอกช่วง) · ล้ม = ใช้ผลด้านบน
+        try:
+            from . import hb_source as _hbs
+            _pts, _ = _hbs.measured(cur, None, f, l, savepoint=True)
+            hb = {pid: (v[-1]["date"], v[-1]["hb"]) for pid, v in _pts.items()}
+        except Exception as e:
+            logger.warning("quality_report: measured Hb unavailable — legacy path (%s)", str(e)[:100])
         vals = [v for _, v in hb.values()]
         D["anemia"] = {"checked": len(vals), "in_target": sum(1 for v in vals if 10 <= v <= 12),
                        "below": sum(1 for v in vals if v < 10), "above": sum(1 for v in vals if v > 12),

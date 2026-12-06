@@ -3330,6 +3330,33 @@ def _anemia_limits():
     return out
 
 
+def _measured_hb_month(cur, month, year):
+    """🩸 Hb ที่วัดจริงของทุกคนในเดือน (ตัวอ่านชุดเดียว hb_source) → {patient_id: [points]} หรือ None ถ้าอ่านไม่ได้ (ผู้เรียกใช้วิธีเดิม)"""
+    try:
+        import calendar
+        from datetime import date as _date
+        from . import hb_source as _hbs
+        first = _date(int(year), int(month), 1)
+        last = _date(int(year), int(month), calendar.monthrange(int(year), int(month))[1])
+        pts, _ = _hbs.measured(cur, None, first, last, savepoint=True)
+        return pts
+    except Exception as e:
+        logger.warning("measured Hb (month) unavailable — legacy path: %s", str(e)[:100])
+        return None
+
+
+def _measured_hb_hn(cur, hn, days=None):
+    """🩸 Hb ที่วัดจริงของผู้ป่วยคนเดียว → [points] หรือ None ถ้าอ่านไม่ได้ (ผู้เรียกใช้วิธีเดิม)"""
+    try:
+        from . import hb_source as _hbs
+        since = (_thai_today() - timedelta(days=days)) if days else None
+        pts, _ = _hbs.measured_for_hn(cur, hn, since, savepoint=True)
+        return pts
+    except Exception as e:
+        logger.warning("measured Hb (patient) unavailable — legacy path: %s", str(e)[:100])
+        return None
+
+
 @hd_bp.route("/anemia", methods=["GET"])
 @require_role("physician", "nurse", "admin", "auditor")
 def anemia_center():
@@ -17440,6 +17467,7 @@ def epo_dashboard(hn):
                 ORDER BY s.session_date, s.started_at
             """, (hn,))
             rows = cur.fetchall()
+            _hb_measured = _measured_hb_hn(cur, hn, 180)      # 6 ธ.ค. 2569: Hb ชุดเดียว (ไม่นับค่าคัดลอกในรอบฟอก)
         conn.close()
 
         # Build trend data
@@ -17458,6 +17486,9 @@ def epo_dashboard(hn):
                     "drug": r[4], "dose": r[5], "route": r[6],
                     "skip_reason": r[7],
                 })
+
+        if _hb_measured is not None:
+            hb_trend = [{"date": x["date"].isoformat(), "hb": x["hb"], "hct": x["hct"], "source": x["src"].split(":")[0]} for x in _hb_measured]
 
         # Calculate stats
         hb_values = [h["hb"] for h in hb_trend]
@@ -17536,6 +17567,17 @@ def esa_monthly_report():
                 WHERE is_active = TRUE AND esa_drug IS NOT NULL AND esa_drug != ''
             """)
             total_esa_patients = cur.fetchone()[0]
+            # 6 ธ.ค. 2569: Hb ชุดเดียว — ค่าที่วัดจริงในเดือน ต่อ HN (ไม่นับค่าคัดลอกในรอบฟอก)
+            _hb_by_hn = None
+            _mp = _measured_hb_month(cur, month, year)
+            if _mp is not None:
+                try:
+                    cur.execute("SELECT id, hn FROM hd_patient_mapping WHERE id = ANY(%s)", (list(_mp.keys()) or [0],))
+                    _hn_of = dict(cur.fetchall())
+                    _hb_by_hn = {_hn_of[k]: [x["hb"] for x in v] for k, v in _mp.items() if k in _hn_of}
+                except Exception as _e:
+                    logger.warning("esa monthly: measured Hb map skipped (%s)", str(_e)[:80])
+                    _hb_by_hn = None
         conn.close()
 
         # Aggregate per patient
@@ -17573,6 +17615,13 @@ def esa_monthly_report():
                 pd["hb_values"].append(hb)
                 pd["hb_latest"] = hb
                 all_hb.append(hb)
+
+        if _hb_by_hn is not None:
+            all_hb = []
+            for _pd in patient_data.values():
+                _vals = _hb_by_hn.get(_pd["hn"], [])
+                _pd["hb_values"], _pd["hb_latest"] = list(_vals), (_vals[-1] if _vals else None)
+                all_hb.extend(_vals)
 
         # Summary
         avg_hb = round(sum(all_hb) / len(all_hb), 1) if all_hb else None
@@ -17794,6 +17843,11 @@ def quality_indicators_report():
             hb_row = cur.fetchone()
             hb_target = hb_row[0] or 0
             hb_measured = hb_row[1] or 0
+            # 6 ธ.ค. 2569: Hb ชุดเดียว — นับเฉพาะค่าที่วัดจริงในเดือน (เดิมนับทุกรอบฟอกที่มีค่าคัดลอก)
+            _mp = _measured_hb_month(cur, month, year)
+            if _mp is not None:
+                _vals = [x["hb"] for v in _mp.values() for x in v]
+                hb_target, hb_measured = sum(1 for h in _vals if 10 <= h <= 12), len(_vals)
 
             # 3. ESA coverage
             cur.execute("""
@@ -18264,6 +18318,9 @@ def patient_self_view(token):
                 LIMIT 20
             """, (hn,))
             hb_data = cur.fetchall()
+            _hbm = _measured_hb_hn(cur, hn, 180)      # 6 ธ.ค. 2569: Hb ชุดเดียว (ค่าที่วัดจริง 6 เดือนล่าสุด)
+            if _hbm is not None:
+                hb_data = [(x["date"], x["hb"]) for x in _hbm][-20:]
         conn.close()
 
         # Build SVG Hb trend chart

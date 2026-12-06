@@ -90,6 +90,8 @@ def assess(p, limits=None):
 
     slope = hb_slope(p.get("hb_points") or [])
     hb_4w = round(hb + slope, 1) if (hb is not None and slope is not None) else None
+    if hb_4w is not None:
+        hb_4w = max(3.0, min(20.0, hb_4w))      # 6 ธ.ค. 2569: ค่าคาดการณ์ต้องอยู่ในช่วงที่เป็นไปได้ (เคยขึ้นติดลบ)
     lo, hi = float(lim["anemia_hb_low"]), float(lim["anemia_hb_high"])
 
     if hb is None:
@@ -141,6 +143,10 @@ def assess(p, limits=None):
             tag, rec = "overload", "ferritin สูงมาก → งดเหล็ก ทบทวนสาเหตุ"
     if eri is not None and tag not in ("hyporesponse",) and eri >= float(lim["anemia_eri_mod"]):
         reasons.append(f"ERI {eri} (ปานกลาง)")
+    if p.get("iron_stale") and iron != "unknown":      # 6 ธ.ค. 2569: ผลเหล็กเก่า — บอกให้เห็น ไม่เปลี่ยนการจัดกลุ่ม
+        reasons.append("ผลเหล็กเก่ากว่า 3 เดือน")
+        if tag in ("iron_first", "iron_maint"):
+            rec += " · ผลเหล็กเก่ากว่า 3 เดือน — ควรตรวจ iron study ซ้ำก่อน"
     return {"eri": eri, "iron_status": iron, "slope": slope, "hb_4w": hb_4w, "priority": pri, "tag": tag,
             "recommendation": rec, "reasons": reasons}
 
@@ -149,6 +155,30 @@ TAG_TH = {"iron_first": "🧲 ให้เหล็กก่อน", "check_iron
           "inflammation": "🔥 functional iron def.", "esa_up": "💊 ปรับ ESA", "hb_high": "🔺 Hb สูง",
           "iron_maint": "🧲 เติมเหล็ก", "drifting": "📉 แนวโน้มออกนอกเป้า", "overload": "⛔ เหล็กเกิน",
           "no_hb": "❓ ไม่มี Hb", "ok": "✅ คงแผน"}
+
+
+IRON_STALE_DAYS = 90
+
+
+def _legacy_hb_points(cur, ids, since_long):
+    """วิธีเดิม (ก่อน 6 ธ.ค. 2569) — ใช้เป็นทางถอยเท่านั้นเมื่อตัวอ่าน Hb ชุดเดียวล้ม"""
+    hbp = {}
+    for sql in (
+        """SELECT patient_id, lab_date, hb FROM hd_labs
+           WHERE patient_id = ANY(%s) AND hb IS NOT NULL AND lab_date >= %s""",
+        """SELECT patient_id, session_date, hb_value FROM hd_sessions
+           WHERE patient_id = ANY(%s) AND hb_value IS NOT NULL AND session_date >= %s"""):
+        try:
+            cur.execute("SAVEPOINT an")
+            cur.execute(sql, (ids, since_long))
+            for pid, d, hb in cur.fetchall():
+                if d:
+                    hbp.setdefault(pid, {})[d] = float(hb)
+            cur.execute("RELEASE SAVEPOINT an")
+        except Exception as e:
+            cur.execute("ROLLBACK TO SAVEPOINT an")
+            logger.info("anemia hb source skipped: %s", str(e)[:80])
+    return hbp
 
 
 def collect(conn, limits=None, days=90):
@@ -163,48 +193,42 @@ def collect(conn, limits=None, days=90):
         ids = [p[0] for p in pats]
         if not ids:
             return out
-        # Hb points from all sources
-        hbp = {}
-        for sql in (
-            """SELECT patient_id, lab_date, hb FROM hd_labs
-               WHERE patient_id = ANY(%s) AND hb IS NOT NULL AND lab_date >= %s""",
-            """SELECT patient_id, session_date, hb_value FROM hd_sessions
-               WHERE patient_id = ANY(%s) AND hb_value IS NOT NULL AND session_date >= %s"""):
-            try:
-                cur.execute("SAVEPOINT an")
-                cur.execute(sql, (ids, since_long))
-                for pid, d, hb in cur.fetchall():
-                    if d:
-                        hbp.setdefault(pid, {})[d] = float(hb)
-                cur.execute("RELEASE SAVEPOINT an")
-            except Exception as e:
-                cur.execute("ROLLBACK TO SAVEPOINT an")
-                logger.info("anemia hb source skipped: %s", str(e)[:80])
-        # iron studies (newest)
+        # Hb points — 6 ธ.ค. 2569: ใช้ตัวอ่าน "Hb ที่วัดจริง" ชุดเดียว (ไม่นับค่าคัดลอกในรอบฟอก · ตัดค่านอกช่วง 3–20)
+        hbp, hb_src, hb_suspect = {}, {}, {}
+        try:
+            from . import hb_source as _hbs
+            _pts, _sus = _hbs.measured(cur, ids, since_long, savepoint=True)
+            for pid, lst in _pts.items():
+                hbp[pid] = {x["date"]: x["hb"] for x in lst}
+                hb_src[pid] = {x["date"]: x["src"] for x in lst}
+            hb_suspect = {pid: [(x["date"].isoformat(), x["hb"]) for x in lst] for pid, lst in _sus.items()}
+        except Exception as e:
+            logger.warning("anemia: measured-Hb reader failed, using legacy sources (%s)", str(e)[:80])
+            hbp, hb_src, hb_suspect = _legacy_hb_points(cur, ids, since_long), {}, {}
+        # iron studies — 6 ธ.ค. 2569: ferritin ล่าสุด และ TSAT ล่าสุด แยกกัน (เดิมหยิบใบล่าสุดใบเดียว → TSAT หาย 74 ราย)
         iron = {}
-        for sql in (
-            """SELECT DISTINCT ON (patient_id) patient_id, lab_date, ferritin, tsat FROM hd_labs
-               WHERE patient_id = ANY(%s) AND (ferritin IS NOT NULL OR tsat IS NOT NULL)
-               ORDER BY patient_id, lab_date DESC NULLS LAST""",):
-            try:
-                cur.execute("SAVEPOINT an2")
-                cur.execute(sql, (ids,))
-                for pid, d, fer, ts in cur.fetchall():
-                    cur_d = iron.get(pid, (None,))[0]
-                    if cur_d is None or (d and d > cur_d):
-                        iron[pid] = (d, _f(fer), _f(ts))
-                cur.execute("RELEASE SAVEPOINT an2")
-            except Exception as e:
-                cur.execute("ROLLBACK TO SAVEPOINT an2")
-                logger.info("anemia iron source skipped: %s", str(e)[:80])
+        try:
+            cur.execute("SAVEPOINT an2")
+            cur.execute("""SELECT patient_id, lab_date, ferritin, tsat FROM hd_labs
+                           WHERE patient_id = ANY(%s) AND (ferritin IS NOT NULL OR tsat IS NOT NULL) AND lab_date IS NOT NULL""", (ids,))
+            for pid, d, fer, ts in cur.fetchall():
+                cur_i = iron.setdefault(pid, {"fer": None, "fer_date": None, "tsat": None, "tsat_date": None})
+                if _f(fer) is not None and (cur_i["fer_date"] is None or d > cur_i["fer_date"]):
+                    cur_i["fer"], cur_i["fer_date"] = _f(fer), d
+                if _f(ts) is not None and (cur_i["tsat_date"] is None or d > cur_i["tsat_date"]):
+                    cur_i["tsat"], cur_i["tsat_date"] = _f(ts), d
+            cur.execute("RELEASE SAVEPOINT an2")
+        except Exception as e:
+            cur.execute("ROLLBACK TO SAVEPOINT an2")
+            logger.info("anemia iron source skipped: %s", str(e)[:80])
         # ESA actually given in the last 28 days
         esa_given = {}
         try:
             cur.execute("SAVEPOINT an3")
-            cur.execute("""SELECT patient_id, esa_dose_given, esa_drug_given, esa_given FROM hd_sessions
+            cur.execute("""SELECT patient_id, esa_dose_given, esa_drug_given, esa_given, session_date FROM hd_sessions
                            WHERE patient_id = ANY(%s) AND session_date >= CURRENT_DATE - 28 AND status = 'completed'""", (ids,))
-            for pid, dose_txt, drug, given in cur.fetchall():
-                esa_given.setdefault(pid, []).append((given, dose_txt, drug))
+            for pid, dose_txt, drug, given, sdate in cur.fetchall():
+                esa_given.setdefault(pid, []).append((given, dose_txt, drug, sdate))
             cur.execute("RELEASE SAVEPOINT an3")
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT an3")
@@ -230,14 +254,23 @@ def collect(conn, limits=None, days=90):
         pts = sorted(hbp.get(pid, {}).items())
         recent = [(d, h) for d, h in pts if d.isoformat() >= since]
         hb, hb_date = (recent[-1][1], recent[-1][0]) if recent else (None, None)
-        d_iron, fer, tsat = iron.get(pid, (None, None, None))
+        _ir = iron.get(pid) or {}
+        fer, tsat, fer_date, tsat_date = _ir.get("fer"), _ir.get("tsat"), _ir.get("fer_date"), _ir.get("tsat_date")
+        d_iron = max([x for x in (fer_date, tsat_date) if x], default=None)
+        iron_stale = bool(d_iron and (_thai_today() - d_iron).days > IRON_STALE_DAYS)
         # weekly ESA: actual doses in 28 days /4 ; fallback standing dose × per_week
         given = esa_given.get(pid, [])
-        iu_given = [parse_iu(dose) or parse_iu(esa_dose) for g, dose, drug in given if g]
+        iu_given = [parse_iu(g[1]) or parse_iu(esa_dose) for g in given if g[0]]
+        esa_n = esa_expected = esa_weeks = None
         if given:
-            esa_wk = sum(x for x in iu_given if x) / 4.0
+            # 6 ธ.ค. 2569: หารด้วยจำนวนสัปดาห์ที่มีบันทึกจริง (เดิมหาร 4 เสมอ → ต่ำเกินจริงเมื่อเพิ่งเริ่มบันทึก)
+            _first = min([g[3] for g in given if len(g) > 3 and g[3]], default=None)
+            esa_weeks = min(4.0, max(1.0, ((_thai_today() - _first).days + 1) / 7.0)) if _first else 4.0
+            esa_wk = sum(x for x in iu_given if x) / esa_weeks
             sessions_4w = len(given)
-            esa_rate = sum(1 for g, _, _ in given if g) / len(given)
+            esa_n = sum(1 for g in given if g[0])
+            esa_rate = esa_n / len(given)
+            esa_expected = max(1, int(round((per_week or 3) * esa_weeks))) if esa_dose else None
         else:
             base = parse_iu(esa_dose)
             esa_wk = base * (per_week or 3) if base else None
@@ -250,7 +283,7 @@ def collect(conn, limits=None, days=90):
                 iron_mg += float(m.group(1))
         pdata = {"hb": hb, "hb_date": hb_date, "hb_points": pts, "ferritin": fer, "tsat": tsat, "iron_date": d_iron,
                  "esa_weekly_iu": esa_wk, "weight": _f(dw), "iron_recent_mg": iron_mg,
-                 "iron_last_date": ig[-1][0] if ig else None, "esa_drug": esa_drug, "esa_dose": esa_dose}
+                 "iron_last_date": ig[-1][0] if ig else None, "esa_drug": esa_drug, "esa_dose": esa_dose, "iron_stale": iron_stale}
         a = assess(pdata, limits)
         a.update({"patient_id": pid, "hn": hn, "name": name, "hb": hb, "hb_date": hb_date.isoformat() if hb_date else None,
                   "hb_points": [(d.isoformat(), h) for d, h in pts[-8:]], "ferritin": fer, "tsat": tsat,
@@ -258,30 +291,36 @@ def collect(conn, limits=None, days=90):
                   "esa_weekly_iu": round(esa_wk) if esa_wk else None, "esa_sessions_4w": sessions_4w,
                   "esa_given_rate": round(esa_rate * 100) if esa_rate is not None else None,
                   "iron_recent_mg": iron_mg, "iron_last_date": ig[-1][0].date().isoformat() if ig and hasattr(ig[-1][0], "date") else None,
-                  "weight": _f(dw), "tag_th": TAG_TH.get(a["tag"], a["tag"])})
+                  "weight": _f(dw), "tag_th": TAG_TH.get(a["tag"], a["tag"]),
+                  # 6 ธ.ค. 2569 (Hb ชุดเดียว): ที่มาของ Hb ล่าสุด · ค่าน่าสงสัยที่ไม่นำมาคิด · วันที่ของ ferritin/TSAT แยกกัน · ESA ตามช่วงที่บันทึกจริง
+                  "hb_src": ((hb_src.get(pid) or {}).get(hb_date) or "").split(":")[0] or None,
+                  "hb_suspect": hb_suspect.get(pid, []),
+                  "fer_date": fer_date.isoformat() if fer_date else None, "tsat_date": tsat_date.isoformat() if tsat_date else None,
+                  "iron_stale": iron_stale, "esa_given_n": esa_n, "esa_expected_n": esa_expected,
+                  "esa_weeks": round(esa_weeks, 1) if esa_weeks else None})
         out.append(a)
     out.sort(key=lambda x: (-x["priority"], x["hb"] if x["hb"] is not None else 0))
     return out
 
 
 def iron_status_for(cur, patient_id, limits=None):
-    """Quick helper for ESA Autopilot: (status, ferritin, tsat) from the newest iron study, any source."""
+    """Quick helper for ESA Autopilot: (status, ferritin, tsat) — 6 ธ.ค. 2569: ferritin ล่าสุด และ TSAT ล่าสุด แยกกัน (ตรงกับ Anemia Center)"""
     lim = dict(DEFAULTS, **(limits or {}))
-    best = (None, None, None)
-    for sql in (
-        """SELECT lab_date, ferritin, tsat FROM hd_labs
-           WHERE patient_id = %s AND (ferritin IS NOT NULL OR tsat IS NOT NULL)
-           ORDER BY lab_date DESC NULLS LAST LIMIT 1""",):
+    fer = tsat = None
+    for col in ("ferritin", "tsat"):
         try:
             cur.execute("SAVEPOINT ir")
-            cur.execute(sql, (patient_id,))
+            cur.execute(f"""SELECT {col} FROM hd_labs WHERE patient_id = %s AND {col} IS NOT NULL
+                            ORDER BY lab_date DESC NULLS LAST LIMIT 1""", (patient_id,))
             r = cur.fetchone()
             cur.execute("RELEASE SAVEPOINT ir")
-            if r and r[0] and (best[0] is None or r[0] > best[0]):
-                best = (r[0], _f(r[1]), _f(r[2]))
+            if r:
+                if col == "ferritin":
+                    fer = _f(r[0])
+                else:
+                    tsat = _f(r[0])
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT ir")
-    d, fer, tsat = best
     if fer is None and tsat is None:
         return "unknown", None, None
     if (fer is not None and fer < float(lim["anemia_ferritin_low"])) or (tsat is not None and tsat < float(lim["anemia_tsat_low"])):
