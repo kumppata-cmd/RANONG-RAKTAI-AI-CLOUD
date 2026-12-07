@@ -4620,6 +4620,31 @@ def registers_vaccines_add():
     return _reg_add("vaccines", "validate_vaccine", "register.vaccine_add")
 
 
+@hd_bp.route("/registers/vaccines/<int:row_id>/edit", methods=["POST"])
+@require_role("physician", "admin")
+def registers_vaccines_edit(row_id):
+    """7 ธ.ค. 2569 (แพทย์อนุมัติ): แก้ไขรายการวัคซีนที่ลงผิด — ซ่อนรายการเดิม + เพิ่มรายการที่แก้แล้ว (ไม่ลบ) · แพทย์/แอดมิน"""
+    body = request.get_json(silent=True) or {}
+    who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+
+    def run(cur, cr):
+        clean, err = cr.validate_vaccine(body, _thai_today())
+        if err:
+            return {"error": err}, 400
+        new_id = cr.vaccine_edit(cur, row_id, clean, who)
+        if not new_id:
+            return {"error": "ไม่พบรายการ หรือถูกเอาออกไปแล้ว"}, 404
+        return {"ok": True, "id": new_id}
+    resp = _reg_call("vaccines", run, write=True)
+    try:
+        if not isinstance(resp, tuple):
+            log_action(user_id=g.get("hd_user_id"), action="register.vaccine_edit", resource_type="register",
+                       resource_id=row_id, ip_address=request.remote_addr or "")
+    except Exception:
+        pass
+    return resp
+
+
 @hd_bp.route("/registers/infections", methods=["GET"])
 @require_role("physician", "nurse", "admin")
 def registers_infections():

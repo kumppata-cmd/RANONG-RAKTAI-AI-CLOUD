@@ -85,7 +85,8 @@ function rgVaccines(d){
     rgF('vHn', 'HN', rgIn('vHn', 'text', 'style="width:110px"')) + rgF('vVac', 'วัคซีน', '<select class="form-control" id="vVac">' + rgOpts(V) + '</select>') +
     rgF('vDose', 'เข็มที่', rgIn('vDose', 'number', 'min="1" max="10" style="width:80px"')) + rgF('vGiven', 'วันที่ฉีด', rgIn('vGiven', 'date')) +
     rgF('vDue', 'ครบกำหนดครั้งถัดไป', rgIn('vDue', 'date')) + rgF('vPlace', 'สถานที่ฉีด', rgIn('vPlace')) + rgF('vNotes', 'หมายเหตุ', rgIn('vNotes')) +
-    '<button class="btn btn-primary" onclick="rgAddVaccine()">บันทึก</button></div><div class="rg-msg" id="rgMsg"></div></div>';
+    '<button class="btn btn-primary" id="vSave" onclick="rgAddVaccine()">บันทึก</button> <button class="btn btn-secondary" id="vCancel" style="display:none" onclick="rgVacEditCancel()">ยกเลิกการแก้ไข</button></div><div class="rg-msg" id="rgMsg"></div></div>';
+  rgVacEditId = null;
   h += '<div class="rg-card"><div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><div class="rg-h">รายชื่อ</div>' +
     '<select id="vFilter" class="form-control" style="width:auto" onchange="rgVacRows()"><option value="due">เลยกำหนด / ใกล้ครบ</option><option value="all">ทุกคน</option><option value="none">ยังไม่มีประวัติ</option></select></div>' +
     '<div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>ผู้ป่วย</th>' + Object.keys(V).filter(k => k !== 'other').map(k => '<th>' + rgEsc(V[k]) + '</th>').join('') + '<th>รายการ</th></tr></thead><tbody id="vRows"></tbody></table></div></div>';
@@ -97,10 +98,41 @@ function rgVacRows(){
   const rows = d.rows.filter(r => f === 'all' || (f === 'due' && (r.worst === 'overdue' || r.worst === 'soon')) || (f === 'none' && r.worst === 'none'));
   document.getElementById('vRows').innerHTML = rows.map(r => '<tr><td><b>' + rgEsc(r.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(r.hn) + '</div></td>' +
     cols.map(k => { const s = r.status[k]; return '<td>' + (s ? rgD(s.last) + ' <span class="rg-sub">(' + s.doses + ' เข็ม)</span>' + (s.due ? '<div class="rg-sub">ครบ ' + rgD(s.due) + ' ' + rgPill(s.state) + '</div>' : '') : '-') + '</td>'; }).join('') +
-    '<td>' + (r.records.length ? '<details><summary class="rg-sub">' + r.records.length + ' รายการ</summary>' + r.records.map(x => '<div class="rg-sub">' + rgD(x.given_date) + ' ' + rgEsc(V[x.vaccine] || x.vaccine) + (x.dose_no ? ' เข็ม ' + x.dose_no : '') + (x.place ? ' · ' + rgEsc(x.place) : '') + (x.notes ? ' · ' + rgEsc(x.notes) : '') + rgHideBtn('vaccines', x.id) + '</div>').join('') + '</details>' : '-') + '</td></tr>').join('') ||
+    '<td>' + (r.records.length ? '<details><summary class="rg-sub">' + r.records.length + ' รายการ</summary>' + r.records.map(x => '<div class="rg-sub">' + rgD(x.given_date) + ' ' + rgEsc(V[x.vaccine] || x.vaccine) + (x.dose_no ? ' เข็ม ' + x.dose_no : '') + (x.place ? ' · ' + rgEsc(x.place) : '') + (x.notes ? ' · ' + rgEsc(x.notes) : '') + rgVacBtns(r.hn, x) + '</div>').join('') + '</details>' : '-') + '</td></tr>').join('') ||
     '<tr><td colspan="' + (cols.length + 2) + '" class="rg-sub">ไม่มีรายการตามตัวกรอง</td></tr>';
 }
-function rgAddVaccine(){ rgPost('vaccines', {hn: rgVal('vHn'), vaccine: rgVal('vVac'), dose_no: rgVal('vDose'), given_date: rgVal('vGiven'), next_due: rgVal('vDue'), place: rgVal('vPlace'), notes: rgVal('vNotes')}, 'rgMsg'); }
+/* 7 ธ.ค. 2569 (แพทย์อนุมัติ): แก้ไข / เอาออก รายการวัคซีนที่ลงผิด — แพทย์/แอดมิน · ไม่ลบจริง (รายการเดิมถูกซ่อน) */
+let rgVacEditId = null;
+function rgVacBtns(hn, x){
+  if(!rgCanHide()) return '';
+  return ' <a href="#" onclick="rgVacEdit(\'' + rgEsc(hn) + '\',' + x.id + ');return false" class="rg-sub">✏️ แก้ไข</a>' +
+         ' <a href="#" onclick="rgHide(\'vaccines\',' + x.id + ');return false" class="rg-sub">🗑 เอาออก</a>';
+}
+function rgVacEdit(hn, id){
+  let rec = null; (rgData.rows || []).forEach(r => (r.records || []).forEach(x => { if(x.id === id) rec = x; }));
+  if(!rec) return;
+  const set = (i, v) => { const el = document.getElementById(i); if(el) el.value = v == null ? '' : v; };
+  set('vHn', hn); set('vVac', rec.vaccine); set('vDose', rec.dose_no); set('vGiven', rec.given_date); set('vDue', rec.next_due); set('vPlace', rec.place); set('vNotes', rec.notes);
+  document.getElementById('vHn').readOnly = true;
+  rgVacEditId = id;
+  document.getElementById('vSave').textContent = '💾 บันทึกการแก้ไข';
+  document.getElementById('vCancel').style.display = '';
+  const m = document.getElementById('rgMsg'); if(m){ m.style.color = ''; m.textContent = '✏️ กำลังแก้ไขรายการของ HN ' + hn + ' — แก้ช่องด้านบนแล้วกด "บันทึกการแก้ไข"'; }
+  document.getElementById('vHn').scrollIntoView({behavior: 'smooth', block: 'center'});
+}
+function rgVacEditCancel(){
+  rgVacEditId = null;
+  ['vHn','vDose','vGiven','vDue','vPlace','vNotes'].forEach(i => { const el = document.getElementById(i); if(el) el.value = ''; });
+  document.getElementById('vHn').readOnly = false;
+  document.getElementById('vSave').textContent = 'บันทึก';
+  document.getElementById('vCancel').style.display = 'none';
+  const m = document.getElementById('rgMsg'); if(m) m.textContent = '';
+}
+function rgAddVaccine(){
+  if(rgVacEditId){ rgPost('vaccines/' + rgVacEditId + '/edit', {vaccine: rgVal('vVac'), dose_no: rgVal('vDose'), given_date: rgVal('vGiven'), next_due: rgVal('vDue'), place: rgVal('vPlace'), notes: rgVal('vNotes')}, 'rgMsg'); return; }
+  rgAddVaccineNew();
+}
+function rgAddVaccineNew(){ rgPost('vaccines', {hn: rgVal('vHn'), vaccine: rgVal('vVac'), dose_no: rgVal('vDose'), given_date: rgVal('vGiven'), next_due: rgVal('vDue'), place: rgVal('vPlace'), notes: rgVal('vNotes')}, 'rgMsg'); }
 /* ── 🦠 ติดเชื้อเส้นฟอก ── */
 function rgInfections(d){
   const s = d.summary, L = d.labels, rate = v => v == null ? 'คำนวณไม่ได้' : v.toFixed(2);

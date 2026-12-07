@@ -187,6 +187,18 @@ def hide(cur, kind, row_id, by):
     return cur.rowcount == 1
 
 
+def vaccine_edit(cur, row_id, clean, by):
+    """แก้ไขรายการวัคซีน (7 ธ.ค. 2569 · แพทย์อนุมัติ) — ไม่เขียนทับ: ซ่อนรายการเดิม แล้วเพิ่มรายการใหม่ที่แก้แล้ว
+    (ผู้ป่วยคนเดิมเสมอ — เปลี่ยน HN ไม่ได้) → id ใหม่ หรือ None เมื่อไม่พบ/ซ่อนไปแล้ว"""
+    cur.execute("SELECT patient_id, hn FROM hd_vaccinations WHERE id = %s AND hidden = FALSE", (int(row_id),))
+    r = cur.fetchone()
+    if not r:
+        return None
+    if not hide(cur, "vaccines", row_id, f"{str(by or '')[:80]} (แก้ไข)"):
+        return None
+    return insert(cur, "vaccines", (r[0], r[1]), clean, by)
+
+
 def parse_removed(body, today):
     """→ (วันที่ถอดสาย, ข้อความผิดพลาด)"""
     try:

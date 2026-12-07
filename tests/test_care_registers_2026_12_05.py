@@ -91,12 +91,14 @@ def test_routes_check_switch_and_roles_and_keep_identifiers_out_of_logs():
     bp = _src("hd_module/blueprint.py")
     block = bp[bp.index("def _reg_call("):bp.index('@hd_bp.route("/checkin-digest"')]
     routes = re.findall(r'@hd_bp\.route\("(/registers[^"]*)", methods=\["(\w+)"\]\)\n@require_role\(([^)]*)\)', block)
-    assert len(routes) == 10
+    assert len(routes) == 11          # 7 ธ.ค. 2569: +1 /registers/vaccines/<id>/edit (แพทย์อนุมัติ)
     assert all("auditor" not in r[2] for r in routes)
     hide = [r for r in routes if r[0].endswith("/hide")][0]
     assert hide[2] == '"physician", "admin"'
+    edit = [r for r in routes if r[0].endswith("/edit")][0]
+    assert edit[2] == '"physician", "admin"' and edit[1] == "POST"
     # ทุก route ที่อ่าน/เขียนข้อมูล (9 ทาง · ไม่นับ /status) ผ่านด่านสวิตช์ใน _reg_call — ตรง 5 ทาง + ผ่าน _reg_add 4 ทาง
-    assert block.count("return _reg_call(") + block.count("resp = _reg_call(") - 1 + block.count("return _reg_add(") == 9
+    assert block.count("return _reg_call(") + block.count("resp = _reg_call(") - 1 + block.count("return _reg_add(") == 10
     assert "cr.enabled(get_setting_value, cr.KIND_SWITCH[kind])" in block
     for line in block.splitlines():
         if "logger." in line or "log_action(" in line:
