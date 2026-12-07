@@ -338,9 +338,29 @@ def make_docs_fn(app):
     return docs
 
 
+def make_contact_fn(app):
+    """server.py เรียก fn("open", hn) → ข้อความต่อท้าย (str) + เลขรหัส หรือ None · fn("sent", oid) หลังส่งถึงเจ้าหน้าที่แล้ว
+    สวิตช์ปิด / ผิดพลาด = None (server.py ส่งข้อความเดิมทุกตัวอักษร)"""
+    def fn(action, arg=None):
+        try:
+            from . import contact_ack as ca
+            with app.app_context():
+                from .blueprint import get_setting_value
+                if action == "open":
+                    oid = ca.open_request(_db_or_none, get_setting_value, arg)
+                    return {"id": oid, "suffix": ca.suffix(oid)} if oid else None
+                if action == "sent" and arg:
+                    return ca.mark_sent(_db_or_none, arg, True)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("contact ack %s: %s", action, type(e).__name__)
+        return None
+    return fn
+
+
 def register(app):
     """เรียกจาก register_hd_module — ลงทะเบียน hook ทั้ง 5 ใน app.config (server.py เรียกเมื่อมี)"""
     app.config["HD_ALERT_ACK_FN"] = hd_alert_ack_line
+    app.config["HD_CONTACT_ACK_FN"] = make_contact_fn(app)   # 7 ธ.ค. 2569: 📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → รหัส C (⚙️ contact_ack)
     # ระยะ 1 ข้อ 1 (2 ธ.ค. 2569): ทะเบียนเดียว — ผู้ป่วยจำหน่ายใน HD ไม่ได้รับ LINE · แก้ชื่อใน LINE เขียน HD
     from . import registry_sync as _rs
 

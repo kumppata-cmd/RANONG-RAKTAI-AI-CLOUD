@@ -376,6 +376,16 @@
   </div>
 </div>
 
+<!-- 7 ธ.ค. 2569 (แพทย์อนุมัติ): ผู้ป่วยกด "ติดต่อเจ้าหน้าที่" ใน LINE → รหัส C ปิดงาน -->
+<div class="card setting-card">
+  <div class="card-header"><span>📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → ปิดงานด้วยรหัส C</span><button class="btn btn-primary save-btn" onclick="saveSetting('contact_ack')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_contact_ack"><option value="off">ปิด — ข้อความแจ้งเจ้าหน้าที่แบบเดิม ไม่มีรหัส (ค่าเริ่มต้น)</option><option value="on">เปิด — ข้อความมีรหัส C · ผู้ที่ติดต่อกลับแล้วตอบ "รับทราบ C12"</option></select>
+    <div class="setting-desc">แพทย์/แอดมินตอบในแชตส่วนตัวกับบอท · พยาบาลตอบในกลุ่มพยาบาล · ค้าง 30 และ 60 นาที เตือนในกลุ่มพยาบาล (สูงสุด 2 ครั้ง) · เกิน 60 นาที แจ้งแพทย์ทาง LINE ส่วนตัว · 22:00–06:00 ไม่เตือนซ้ำ · ผู้ป่วยกดซ้ำภายใน 60 นาที ใช้รหัสเดิม · ระบบไม่เก็บข้อความของผู้ป่วย</div>
+    <div class="setting-status" id="status_contact_ack"></div>
+  </div>
+</div>
+
 <!-- 4 ธ.ค. 2569 (แพทย์อนุมัติ): คำตอบเช็คอิน → รหัส C ให้พยาบาลรับทราบ + สรุปค่ำ -->
 <div class="card setting-card">
   <div class="card-header"><span>✅ เช็คอินก่อนฟอก → พยาบาลรับทราบด้วยรหัส C</span><button class="btn btn-primary save-btn" onclick="saveSetting('checkin_ack')">💾 บันทึก</button></div>

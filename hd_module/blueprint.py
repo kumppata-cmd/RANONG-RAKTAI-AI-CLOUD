@@ -4337,8 +4337,14 @@ def run_order_reminders():
     from flask import current_app
     from . import order_ack as oa
     _ord_on, _ck_on = oa.enabled(get_setting_value), oa.checkin_enabled(get_setting_value)
+    try:   # 7 ธ.ค. 2569: 📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ (⚙️ contact_ack · ค่าเริ่ม off)
+        from . import contact_ack as _ca
+        _ct_on = _ca.enabled(get_setting_value)
+    except Exception:  # noqa: BLE001
+        _ca, _ct_on = None, False
     if not _ord_on and not _ck_on:
-        return {"off": True}
+        if not _ct_on:
+            return {"off": True}
     push_fn = current_app.config.get("LINE_PUSH_FN")
 
     def _phys(msg):
@@ -4357,6 +4363,15 @@ def run_order_reminders():
                 except Exception:
                     pass
                 logger.warning("checkin reminders: %s", type(_e).__name__)
+        if _ct_on:
+            try:
+                out = dict(out, contact=_ca.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys))
+            except Exception as _e:  # noqa: BLE001
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                logger.warning("contact reminders: %s", type(_e).__name__)
         return out
     finally:
         conn.close()
@@ -14757,6 +14772,7 @@ def update_settings():
         "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
+        "contact_ack",               # 7 ธ.ค. 2569: 📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → รหัส C ปิดงาน (ค่าเริ่ม off)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)
         "patient_absent_report",                                      # 2 ธ.ค. 2569 ระยะ 2 ข้อ 6: เช็คอินมีข้อ "วันนี้มาฟอกได้ไหม" (default off)

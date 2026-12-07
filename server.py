@@ -9292,8 +9292,21 @@ def handle_search_command(
                         f"━━━━━━━━━━━━━━\n"
                         f"เรื่อง: {msg}\n"
                         f"ความเร่งด่วน: {esc.get('urgency', 'ปกติ')}\n"
-                        f"เวลา: {esc.get('created_at', '')[:16]}"
+                        f"เวลา: {_esc_time_th(esc.get('created_at', ''))}"   # 7 ธ.ค. 2569 (แพทย์อนุมัติ): เดิมแสดงเวลา UTC
                     )
+                    # 7 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ contact_ack ค่าเริ่ม off = ข้อความเดิม): รหัส C ให้ผู้ที่ติดต่อกลับแล้วตอบปิดงาน
+                    _ct_code = None
+                    try:
+                        _ct_fn = app.config.get("HD_CONTACT_ACK_FN")
+                        if _ct_fn is not None:
+                            _ct_p = hn_registry.get_by_owner(user_hash) if user_hash else None
+                            _ct_hn = (getattr(_ct_p, "clinic_hn", "") or getattr(_ct_p, "hospital_hn", "") or "") if _ct_p else ""
+                            _ct_res = _ct_fn("open", _ct_hn)
+                            if _ct_res and _ct_res.get("id"):
+                                _ct_code = _ct_res["id"]
+                                _notif_text += _ct_res.get("suffix") or ""
+                    except Exception as _ct_err:
+                        logger.info(f"contact ack open: {type(_ct_err).__name__}")
                     _n_sent = 0
                     for _sid in _staff_ids:
                         try:
@@ -9303,6 +9316,11 @@ def handle_search_command(
                             pass
                     if _n_sent:
                         logger.info(f"ติดต่อเจ้าหน้าที่: แจ้งเจ้าหน้าที่แล้ว {_n_sent}/{len(_staff_ids)} คน")
+                        if _ct_code:
+                            try:
+                                app.config["HD_CONTACT_ACK_FN"]("sent", _ct_code)
+                            except Exception:
+                                pass
                     else:
                         logger.warning(f"ติดต่อเจ้าหน้าที่: ส่งไม่ถึงเจ้าหน้าที่ (ผู้รับ {len(_staff_ids)} คน) — ตรวจ alert_recipients")
                 except Exception as _notif_err:
@@ -9492,7 +9510,7 @@ def handle_search_command(
                     lines.append(
                         f"{i}. {urgency_icon} [{esc['category']}] "
                         f"ผู้ป่วย: {esc['owner_hash'][:8]}…\n"
-                        f"   🕐 {esc['created_at'][:16]}"
+                        f"   🕐 {_esc_time_th(esc['created_at'])}"
                     )
                 return "\n".join(lines)
 
@@ -12260,6 +12278,17 @@ def _patient_name_for_hn(clinic_hn: str) -> str:
         return (_m.patient_name if _m else "") or ""
     except Exception:
         return ""
+
+
+def _esc_time_th(iso: str) -> str:
+    """เวลาคำร้อง "ติดต่อเจ้าหน้าที่" (บันทึกตามนาฬิกาเครื่อง = UTC) → เวลาไทย 'DD/MM HH:MM น.' · อ่านไม่ได้ = ค่าเดิม · 7 ธ.ค. 2569"""
+    try:
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        _t = _dt.fromisoformat(str(iso))
+        _t = _t.astimezone(_tz.utc) if _t.tzinfo else _t.astimezone().astimezone(_tz.utc)
+        return (_t + _td(hours=7)).strftime("%d/%m %H:%M น.")
+    except Exception:
+        return str(iso or "")[:16]
 
 
 def _contact_staff_patient_label(user_hash: str) -> str:

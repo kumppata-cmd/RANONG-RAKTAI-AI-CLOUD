@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS hd_order_acks (
 )
 """
 KIND_TH = {"alert": "คำสั่งจากแจ้งเตือน", "esa": "ESA/เหล็ก", "lab_ap": "คำสั่งจากผลแล็บ", "dw": "น้ำหนักแห้ง",
-           "checkin": "🚨 อาการจากเช็คอิน", "attend": "🙋 แจ้งไม่มา/เลื่อน/สาย"}
+           "checkin": "🚨 อาการจากเช็คอิน", "attend": "🙋 แจ้งไม่มา/เลื่อน/สาย",
+           "contact": "📢 ผู้ป่วยขอติดต่อ"}
+# 7 ธ.ค. 2569 (แพทย์อนุมัติ): ผู้ป่วยกด "ติดต่อเจ้าหน้าที่" ใช้รหัส C ปิดงาน — ⚙️ contact_ack (ค่าเริ่ม off) · เตือนซ้ำแยกใน contact_ack.py
+CONTACT_KIND = "contact"
 # 4 ธ.ค. 2569 (แพทย์อนุมัติ): คำตอบเช็คอินก่อนฟอก (อาการเตือน · แจ้งไม่มา) ใช้รหัส C ให้พยาบาลรับทราบ — ⚙️ checkin_ack (ค่าเริ่ม off)
 CHECKIN_KINDS = ("checkin", "attend")
 QUIET_FROM, QUIET_TO = 22, 6          # 22:00–06:00 ไม่เตือนซ้ำในกลุ่ม (รายการค้างขึ้นสรุปเช้า)
@@ -168,6 +171,8 @@ def ack(conn, oid, who):
         bed, summ, by, at, kind, ref_id = r
         if at:
             conn.rollback()
+            if kind == CONTACT_KIND:
+                return f"ℹ️ C{oid} มีผู้ติดต่อกลับแล้ว ({by or '-'} {_hhmm(at)} น.)"
             if kind in CHECKIN_KINDS:
                 return f"ℹ️ C{oid} มีผู้รับทราบแล้ว ({by or '-'} {_hhmm(at)} น.)"
             return f"ℹ️ คำสั่ง C{oid} มีผู้รับแล้ว ({by or '-'} {_hhmm(at)} น.)"
@@ -175,6 +180,8 @@ def ack(conn, oid, who):
         if kind == "attend" and ref_id:
             _close_attendance(cur, ref_id, who)
     conn.commit()
+    if kind == CONTACT_KIND:
+        return f"✅ C{oid} บันทึกว่าติดต่อกลับผู้ป่วยแล้ว · {(who or '-')[:40]} {_hhmm(datetime.now(timezone.utc))} น."
     if kind in CHECKIN_KINDS:
         return f"✅ C{oid} รับทราบแล้ว · {(who or '-')[:40]} {_hhmm(datetime.now(timezone.utc))} น."
     s = (summ or "").replace("\n", " ")
@@ -289,7 +296,7 @@ def run_reminders(conn, push_group, push_physician=None, now=None):
                        WHERE relayed AND ack_at IS NULL AND sent_at >= %s AND reminders < %s
                          AND sent_at <= %s - make_interval(mins => %s * (reminders + 1))
                          AND kind <> ALL(%s)
-                       ORDER BY id""", (since, MAX_REMINDERS, now, REMIND_MIN, list(CHECKIN_KINDS)))
+                       ORDER BY id""", (since, MAX_REMINDERS, now, REMIND_MIN, list(CHECKIN_KINDS) + [CONTACT_KIND]))
         due = cur.fetchall()
     conn.commit()
     for oid, kind, bed, summ, sent_at, n in due:
