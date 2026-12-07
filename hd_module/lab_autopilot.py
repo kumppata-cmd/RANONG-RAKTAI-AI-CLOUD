@@ -38,6 +38,8 @@ DEFAULTS = {
     "lab_ap_min_interval_days": 28.0, "lab_ap_lookback_days": 45.0,
     # 7 ธ.ค. 2569: เกณฑ์ชั้นกลางของตารางเหล็ก (ใช้เมื่อเปิด ⚙️ lab_ap_iron_tiers เท่านั้น)
     "lab_ap_ferritin_mid": 500.0, "lab_ap_tsat_mid": 30.0, "lab_ap_iron_hb": 10.0,
+    # 7 ธ.ค. 2569: เกณฑ์ของตาราง CKD-MBD (ใช้เมื่อเปิด ⚙️ lab_ap_mbd_table เท่านั้น)
+    "lab_ap_ca_target_high": 9.5, "lab_ap_p_very_high": 7.0, "lab_ap_p_vitd_hold": 6.0,
 }
 TEXT_DEFAULTS = {
     "lab_ap_iron_regimen": "Iron sucrose 100 mg IV หลังฟอก × 5 ครั้งติดต่อกัน แล้วตรวจ TSAT/Ferritin ซ้ำใน 4–8 สัปดาห์",
@@ -50,6 +52,106 @@ TEXT_DEFAULTS = {
     "lab_ap_iron_tiers": "off",
     "lab_ap_iron_regimen2": "Iron sucrose 100 mg IV หลังฟอก ทุก 2–4 สัปดาห์ (100–200 mg/เดือน) แล้วตรวจ Ferritin/TSAT ซ้ำ",
 }
+MBD_TEXT_DEFAULTS = {
+    # 7 ธ.ค. 2569 (แพทย์กำหนด "ทำแบบเดียวกัน" — ตารางควบคุม Ca/P: แนวทางสมาคมโรคไตฯ CKD-MBD 2565 + KDOQI 2003):
+    # ⚙️ lab_ap_mbd_table (ค่าเริ่ม off = กฎเดิมทุกอย่าง) → การ์ด MBD ใบเดียว ดู Ca (ปรับ albumin) + P + PTH ร่วมกัน
+    "lab_ap_mbd_table": "off",
+    "lab_ap_binder_nonca_regimen": "Sevelamer 800 mg กินพร้อมอาหาร วันละ 3 ครั้ง",
+    "lab_ap_binder_advice": ("คำแนะนำ: กินพร้อมมื้ออาหารเท่านั้น มื้อไหนไม่กินอาหารไม่ต้องกินยา · เลี่ยงอาหารแปรรูป น้ำอัดลมสีดำ เครื่องในสัตว์"
+                             " · ตรวจ Ca, P ซ้ำ 4 สัปดาห์ · ถ้า P ยังสูงให้เพิ่ม non-calcium binder ไม่เพิ่ม CaCO3"),
+}
+TEXT_DEFAULTS.update(MBD_TEXT_DEFAULTS)
+MBD_CAUTION = "⚠️ ระบบไม่ทราบ vascular calcification และยาที่ใช้อยู่จริง — ตรวจรายการยา/calcium load ก่อนอนุมัติ"
+
+
+def mbd_table_on(p):
+    return str((p or {}).get("lab_ap_mbd_table", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+
+
+def mbd_by_table(phos, ca_c, pth, p, trig):
+    """กฎ CKD-MBD ตามตารางที่แพทย์กำหนด (7 ธ.ค. 2569) → ข้อเสนอ "ใบเดียว" หรือ None · ca_c = Ca ปรับตาม albumin แล้ว
+    ลำดับ: P สูง (เลือกชนิด binder จาก Ca/PTH) → Ca สูง → Ca 9.5–10.2 → Ca ต่ำ → PTH สูง → PTH ต่ำ → P ต่ำ"""
+    p_hi, p_lo, p_vhi, p_hold = p["lab_ap_p_high"], p["lab_ap_p_low"], p["lab_ap_p_very_high"], p["lab_ap_p_vitd_hold"]
+    ca_hi, ca_lo, ca_tg = p["lab_ap_ca_high"], p["lab_ap_ca_low"], p["lab_ap_ca_target_high"]
+    pth_hi, pth_lo = p["lab_ap_pth_high"], p["lab_ap_pth_low"]
+    P_hi = phos is not None and phos > p_hi
+    P_lo = phos is not None and phos < p_lo
+    Ca_hi = ca_c is not None and ca_c > ca_hi
+    Ca_up = ca_c is not None and ca_tg < ca_c <= ca_hi          # 9.5–10.2
+    Ca_lo = ca_c is not None and ca_c < ca_lo
+    PTH_hi = pth is not None and pth > pth_hi
+    PTH_lo = pth is not None and pth < pth_lo
+    if not (P_hi or P_lo or Ca_hi or Ca_up or Ca_lo or PTH_hi or PTH_lo):
+        return None
+    nonca, cabin, advice = p["lab_ap_binder_nonca_regimen"], p["lab_ap_binder_regimen"], p["lab_ap_binder_advice"]
+    why, extra = [], []
+
+    def card(action, first):
+        lines = [first] + extra
+        return {"domain": "mbd", "action": action, "proposed": "\n".join(x for x in lines if x),
+                "rationale": f"{trig} — " + " · ".join(why) + f"\n{MBD_CAUTION}", "priority": "routine", "trigger_text": trig}
+
+    if P_hi:
+        avoid_ca = Ca_hi or Ca_up or PTH_lo
+        why.append(f"ฟอสเฟตสูง (> {p_hi:g})")
+        if phos > p_vhi:
+            why.append(f"P > {p_vhi:g}")
+            extra.append(f"P > {p_vhi:g}: ทบทวน adequacy / เวลา-ความถี่การฟอก และการกินยาพร้อมมื้ออาหาร")
+        if avoid_ca:
+            why.append("Ca สูง" if Ca_hi else (f"Ca > {ca_tg:g}" if Ca_up else f"PTH ต่ำ (< {pth_lo:g})"))
+            extra.append("ลด/หยุด calcium-based binder" + (" · hold/ลด active vitamin D" if Ca_hi else "")
+                         + (" · ลด/งด active vitamin D และ cinacalcet (PTH ต่ำ)" if PTH_lo else ""))
+        if PTH_hi:
+            why.append(f"PTH สูง (> {pth_hi:g})")
+            extra.append((f"PTH สูงร่วม: hold active vitamin D จนกว่า P ≤ {p_hold:g} แล้วประเมินซ้ำ" if phos > p_hold
+                          else "PTH สูงร่วม: แก้ฟอสเฟตก่อน แล้วประเมิน PTH ซ้ำ")
+                         + (" · ถ้าต้องรักษา PTH ใช้ cinacalcet (Ca สูง)" if (Ca_hi or Ca_up) else ""))
+        if Ca_lo:
+            why.append(f"Ca ต่ำ (< {ca_lo:g})")
+            extra.append("Ca ต่ำร่วม: ประเมินอาการ, albumin/ionized Ca, Mg, 25(OH)D")
+        extra.append(advice)
+        return card("binder_up", nonca if avoid_ca else cabin)
+    if Ca_hi or Ca_up:
+        why.append(f"แคลเซียมสูง (> {ca_hi:g})" if Ca_hi else f"Ca {ca_tg:g}–{ca_hi:g}")
+        if PTH_hi:
+            why.append(f"PTH สูง (> {pth_hi:g})")
+            extra.append("ลด/หยุด calcium-based binder · งด active vitamin D" if Ca_hi else "ลด calcium-based binder · เลี่ยง active vitamin D")
+            return card("pth_treat", "Cinacalcet 25 mg กินวันละครั้ง (Ca สูง — งด active vitamin D)")
+        if PTH_lo:
+            why.append(f"PTH ต่ำ (< {pth_lo:g})")
+            extra.append("ลด/งด active vitamin D และ cinacalcet (ระวัง adynamic bone)")
+        if P_lo:
+            extra.append("P ต่ำร่วม: ลด/งด phosphate binder + ประเมินภาวะทุพโภชนาการ")
+        if Ca_hi:
+            extra.append("ถ้ายังสูงหลังปรับยา: พิจารณา dialysate Ca 1.5–2.0 mEq/L ชั่วคราว (ประเมินความเสี่ยงรายบุคคล)")
+            return card("ca_review", "ลด/หยุด calcium-based binder และ hold/ลด active vitamin D")
+        return card("ca_review", "ลด calcium-based binder / เปลี่ยนเป็น non-calcium binder · ประเมิน PTH และ active vitamin D")
+    if Ca_lo:
+        why.append(f"แคลเซียมต่ำ (< {ca_lo:g})")
+        if PTH_hi:
+            why.append(f"PTH สูง (> {pth_hi:g})")
+            extra.append("PTH สูงร่วม: แก้ Ca ต่ำ/วิตามินดีต่ำก่อน · " + p["lab_ap_pth_regimen"])
+        if PTH_lo:
+            extra.append("PTH ต่ำร่วม: ลด/งด cinacalcet")
+        if P_lo:
+            extra.append("P ต่ำร่วม: ลด/งด phosphate binder + ประเมินภาวะทุพโภชนาการ")
+        return card("ca_review", "ประเมินอาการ, albumin/ionized Ca, Mg, P, 25(OH)D, PTH ก่อนแก้ · รักษาเมื่อมีอาการหรือ PTH สูงกว่าเป้า"
+                                 " · ไม่ใช้ calcium binder เพื่อแก้ Ca อย่างเดียว")
+    if PTH_hi:
+        why.append(f"PTH สูง (> {pth_hi:g}) · Ca และ P อยู่ในเกณฑ์")
+        if P_lo:
+            extra.append("P ต่ำร่วม: ลด/งด phosphate binder")
+        return card("pth_treat", p["lab_ap_pth_regimen"])
+    if PTH_lo:
+        why.append(f"PTH ต่ำ (< {pth_lo:g})")
+        extra.append("เลี่ยง calcium-based binder (PTH ต่ำ)")
+        if P_lo:
+            extra.append("P ต่ำร่วม: ลด/งด phosphate binder + ประเมินภาวะทุพโภชนาการ")
+        return card("vitd_active_hold", "ลด/งด active vitamin D และ cinacalcet (ระวัง adynamic bone)")
+    why.append(f"ฟอสเฟตต่ำ (< {p_lo:g})")
+    return card("binder_hold", "ลด/งด phosphate binder + ประเมินภาวะทุพโภชนาการ")
+
+
 IRON_CAUTION = "⚠️ ก่อนให้: ไม่มีการติดเชื้อรุนแรง/สงสัย CRBSI · ไม่มีประวัติแพ้เหล็ก · ไม่ให้เกิน 2 รอบฟอกติดกัน"
 
 
@@ -220,6 +322,12 @@ def evaluate(labs: dict, p: dict | None = None, context: dict | None = None) -> 
     mbd_bits = [x for x in (f"P {phos:g}" if phos is not None else "", f"Ca {ca:g}" + (f" (corr {ca_c:g})" if ca_c != ca else "") if ca is not None else "",
                             f"PTH {pth:g}" if pth is not None else "") if x]
     trig_m = " / ".join(mbd_bits)
+    _mbd_tbl = mbd_table_on(p)
+    if _mbd_tbl:                                           # 7 ธ.ค. 2569: ตาราง CKD-MBD ที่แพทย์กำหนด (⚙️ lab_ap_mbd_table) — การ์ดใบเดียว
+        _mt = mbd_by_table(phos, ca_c, pth, p, trig_m)
+        if _mt:
+            out.append(_mt)
+        phos = ca_c = pth = None                           # ข้ามกฎเดิมด้านล่าง (ค่าเหล่านี้ไม่ถูกใช้หลังบล็อก MBD)
     if phos is not None and phos > p["lab_ap_p_high"]:
         out.append({"domain": "mbd", "action": "binder_up", "proposed": p["lab_ap_binder_regimen"],
                     "rationale": f"{trig_m} — ฟอสเฟตสูง (> {p['lab_ap_p_high']:g})", "priority": "routine", "trigger_text": trig_m})
