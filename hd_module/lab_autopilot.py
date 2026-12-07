@@ -44,6 +44,8 @@ DEFAULTS = {
     "lab_ap_vitd_high": 100.0,
     # 7 ธ.ค. 2569: จำนวนเข็มต่อ 1 series ของวัคซีน HBV ขนาด dialysis (ใช้เมื่อเปิด ⚙️ lab_ap_hbv_table เท่านั้น)
     "lab_ap_hbv_series_doses": 4.0,
+    # 7 ธ.ค. 2569: จุดแบ่งระดับ PTH สำหรับข้อความ active vitamin D (ใช้เมื่อเปิด ⚙️ lab_ap_pth_tiers เท่านั้น)
+    "lab_ap_pth_tier2": 1000.0,
 }
 TEXT_DEFAULTS = {
     "lab_ap_iron_regimen": "Iron sucrose 100 mg IV หลังฟอก × 5 ครั้งติดต่อกัน แล้วตรวจ TSAT/Ferritin ซ้ำใน 4–8 สัปดาห์",
@@ -142,6 +144,43 @@ def hbv_context(cur, patient_id):
     return out
 
 
+# 7 ธ.ค. 2569 (แพทย์สั่ง "เอาแบบละเอียดไปเลย"): ข้อความ active vitamin D แยกตามระดับ PTH + แสดงแนวโน้ม PTH ในการ์ด
+# ⚙️ lab_ap_pth_tiers (ค่าเริ่ม off = ข้อความ "PTH สูง" ข้อความเดียวทุกระดับ) · ทำงานเมื่อเปิด CKD-MBD ตามตารางด้วย
+TEXT_DEFAULTS["lab_ap_pth_tiers"] = "off"
+TEXT_DEFAULTS["lab_ap_pth_regimen_mid"] = "Calcitriol 1–4 mcg กินหลังฟอกทุกครั้ง (PTH 600–1,000 · เลือกขนาดตาม Ca, P)"
+TEXT_DEFAULTS["lab_ap_pth_regimen_high"] = "Calcitriol 3–4 mcg กินหลังฟอกทุกครั้ง (PTH > 1,000 · ต้องมี Ca < 10 · เลือกขนาดตาม Ca, P)"
+
+
+def pth_tiers_on(p):
+    return str((p or {}).get("lab_ap_pth_tiers", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+
+
+def pth_regimen_for(pth, p):
+    """ข้อความ active vitamin D ตามระดับ PTH · สวิตช์ปิด/ไม่มีค่า = ข้อความ "PTH สูง" เดิม"""
+    if not pth_tiers_on(p) or pth is None:
+        return p["lab_ap_pth_regimen"]
+    if pth > p["lab_ap_pth_tier2"]:
+        return p["lab_ap_pth_regimen_high"]
+    if pth > 600:
+        return p["lab_ap_pth_regimen_mid"]
+    return p["lab_ap_pth_regimen"]                         # PTH ≤ 600 (เมื่อแพทย์ตั้งเกณฑ์ PTH สูงต่ำกว่า 600)
+
+
+def pth_trend_text(pth, prev):
+    """prev = (ค่า, วันที่) ของ PTH ครั้งก่อน → บรรทัดแนวโน้ม หรือ "" """
+    try:
+        v, d = prev
+        v = float(v)
+        if pth is None or v <= 0:
+            return ""
+        pct = (pth - v) / v * 100.0
+        arrow = "เพิ่มขึ้น" if pct >= 10 else ("ลดลง" if pct <= -10 else "ใกล้เคียงเดิม")
+        when = d.strftime("%d/%m/") + str(d.year + 543) if hasattr(d, "strftime") else str(d)
+        return f"แนวโน้ม PTH: ครั้งก่อน {v:g} ({when}) → ครั้งนี้ {pth:g} · {arrow} {abs(pct):.0f}%"
+    except Exception:
+        return ""
+
+
 def vitd_table_on(p):
     return str((p or {}).get("lab_ap_vitd_table", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
 
@@ -237,7 +276,7 @@ def mbd_by_table(phos, ca_c, pth, p, trig):
         why.append(f"แคลเซียมต่ำ (< {ca_lo:g})")
         if PTH_hi:
             why.append(f"PTH สูง (> {pth_hi:g})")
-            extra.append("PTH สูงร่วม: แก้ Ca ต่ำ/วิตามินดีต่ำก่อน · " + p["lab_ap_pth_regimen"])
+            extra.append("PTH สูงร่วม: แก้ Ca ต่ำ/วิตามินดีต่ำก่อน · " + pth_regimen_for(pth, p))
         if PTH_lo:
             extra.append("PTH ต่ำร่วม: ลด/งด cinacalcet")
         if P_lo:
@@ -248,7 +287,7 @@ def mbd_by_table(phos, ca_c, pth, p, trig):
         why.append(f"PTH สูง (> {pth_hi:g}) · Ca และ P อยู่ในเกณฑ์")
         if P_lo:
             extra.append("P ต่ำร่วม: ลด/งด phosphate binder")
-        return card("pth_treat", p["lab_ap_pth_regimen"])
+        return card("pth_treat", pth_regimen_for(pth, p))
     if PTH_lo:
         why.append(f"PTH ต่ำ (< {pth_lo:g})")
         extra.append("เลี่ยง calcium-based binder (PTH ต่ำ)")
@@ -434,9 +473,13 @@ def evaluate(labs: dict, p: dict | None = None, context: dict | None = None) -> 
     if _mbd_tbl:                                           # 7 ธ.ค. 2569: ตาราง CKD-MBD ที่แพทย์กำหนด (⚙️ lab_ap_mbd_table) — การ์ดใบเดียว
         _mt = mbd_by_table(phos, ca_c, pth, p, trig_m)
         if _mt:
-            if vitd_table_on(p) and _mt["action"] == "pth_treat" and _mt["proposed"].split("\n")[0] == p["lab_ap_pth_regimen"]:
+            if vitd_table_on(p) and _mt["action"] == "pth_treat" and _mt["proposed"].split("\n")[0] == pth_regimen_for(pth, p):
                 _mt["proposed"] += f"\n{PTH_FOLLOWUP}"       # เริ่ม/เพิ่ม active vitamin D → ข้อความติดตามผล + ช่วงขนาดอ้างอิง
                 _mt["rationale"] += f"\n{PTH_KDOQI_REF}"
+            if pth_tiers_on(p) and pth is not None and ctx.get("pth_prev"):
+                _tr = pth_trend_text(pth, ctx.get("pth_prev"))
+                if _tr:
+                    _mt["rationale"] += f"\n{_tr}"
             out.append(_mt)
         _ca_c_keep = ca_c
         phos = ca_c = pth = None                           # ข้ามกฎเดิมด้านล่าง (ค่าเหล่านี้ไม่ถูกใช้หลังบล็อก MBD)
@@ -549,6 +592,18 @@ def generate(conn, proto: dict | None = None) -> list[dict]:
                 ctx["prev_hbsag_pos"] = _prev_positive(cur, pid, "hbsag", dates.get("hbsag"))
             if labs.get("antihcv") is not None and hb_date:
                 ctx["prev_antihcv_pos"] = _prev_positive(cur, pid, "antihcv", dates.get("antihcv"))
+            if pth_tiers_on(p) and mbd_table_on(p) and labs.get("pth") is not None and dates.get("pth"):   # แนวโน้ม PTH (ข้อมูลประกอบ)
+                try:
+                    cur.execute("SAVEPOINT sp_pth_prev")
+                    cur.execute("""SELECT pth, lab_date FROM hd_labs WHERE patient_id = %s AND pth IS NOT NULL AND lab_date < %s
+                                   AND COALESCE(verified_status,'manual') <> 'rejected' ORDER BY lab_date DESC LIMIT 1""", (pid, dates["pth"]))
+                    _pp = cur.fetchone()
+                    cur.execute("RELEASE SAVEPOINT sp_pth_prev")
+                    if _pp:
+                        ctx["pth_prev"] = (_pp[0], _pp[1])
+                except Exception as e:  # noqa: BLE001
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_pth_prev")
+                    logger.info("lab autopilot: pth trend unavailable: %s", type(e).__name__)
             if hbv_table_on(p) and labs.get("antihbs") is not None:      # ข้อมูลประกอบกฎ HBV — อ่านไม่ได้ = ถือว่าไม่ทราบ (กฎยังทำงาน)
                 try:
                     cur.execute("SAVEPOINT sp_hbv_ctx")

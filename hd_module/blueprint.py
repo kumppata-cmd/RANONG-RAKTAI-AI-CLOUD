@@ -14783,6 +14783,7 @@ def update_settings():
         "lab_ap_tsat_high", "lab_ap_p_high", "lab_ap_p_low", "lab_ap_ca_high", "lab_ap_ca_low",
         "lab_ap_pth_high", "lab_ap_pth_low", "lab_ap_vitd_low", "lab_ap_antihbs_low",
         "lab_ap_min_interval_days", "lab_ap_lookback_days",
+        "lab_ap_pth_tiers", "lab_ap_pth_regimen_mid", "lab_ap_pth_regimen_high",   # 7 ธ.ค. 2569: active vitamin D ตามระดับ PTH (ค่าเริ่ม off)
         "lab_ap_hbv_table", "lab_ap_hbv_series_regimen",     # 7 ธ.ค. 2569: anti-HBs ต่ำ ตามเอกสาร (ค่าเริ่ม off)
         "lab_ap_vitd_table", "lab_ap_vitd_high",              # 7 ธ.ค. 2569: Vitamin D ตามเอกสาร (ค่าเริ่ม off)
         "lab_ap_mbd_table", "lab_ap_binder_nonca_regimen", "lab_ap_binder_advice",   # 7 ธ.ค. 2569: CKD-MBD ตามตาราง (ค่าเริ่ม off)

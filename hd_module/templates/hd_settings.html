@@ -679,8 +679,15 @@
     <div class="setting-desc">ประวัติวัคซีนอ่านจาก 🗂 ทะเบียนวัคซีน (ไวรัสตับอักเสบบี) — ยังไม่กรอกประวัติ = ระบบถือว่าไม่มีประวัติและเสนอ primary series พร้อมบรรทัดให้ยืนยันประวัติ · "เคยขึ้น" = เคยมีผล anti-HBs ≥ 10 ในระบบ · ไม่มีผล HBsAg = ออกการ์ดให้ตรวจ HBsAg + anti-HBc · ข้อความ booster ใช้ช่อง "anti-HBs ต่ำ" · ข้อความ series ใช้ช่องด้านล่าง · มีผลกับข้อเสนอใหม่เท่านั้น</div>
   </div>
   <div class="form-group">
+    <label>🧬 PTH สูง — ข้อความ active vitamin D แยกตามระดับ PTH + แนวโน้ม (7 ธ.ค. 2569)</label>
+    <div style="display:flex;gap:4px"><select class="form-control" id="setting_lab_ap_pth_tiers"><option value="off">ปิด — ข้อความ "PTH สูง" ข้อความเดียวทุกระดับ (ค่าเริ่มต้น)</option><option value="on">เปิด — PTH 600–1,000 และ &gt; 1,000 ใช้ข้อความของแต่ละระดับ · การ์ดแสดงค่า PTH ครั้งก่อนและแนวโน้ม</option></select>
+    <button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('lab_ap_pth_tiers')">💾</button></div>
+    <div class="setting-status" id="status_lab_ap_pth_tiers"></div>
+    <div class="setting-desc">ทำงานเมื่อเปิด "CKD-MBD ตามตาราง" · เงื่อนไขเดิมยังใช้ทั้งหมด (Ca &gt; 9.5 = cinacalcet · P &gt; 6 = hold active vitamin D · Ca ต่ำ = แก้ก่อน) · แนวโน้มเป็นข้อมูลประกอบ ไม่เปลี่ยนการตัดสินของระบบ · PTH ≤ 600 (เมื่อตั้งเกณฑ์ต่ำกว่า 600) ใช้ข้อความ "PTH สูง"</div>
+  </div>
+  <div class="form-group">
     <label>ข้อความคำสั่งที่จะเสนอ (regimen ของคลินิก — แก้ให้ตรงกับที่ใช้จริง)</label>
-    {% for key, label in [('lab_ap_iron_regimen','เหล็ก IV'), ('lab_ap_iron_regimen2','เหล็ก IV (ferritin 201–500 · ใช้เมื่อเปิดเกณฑ์ตามตาราง)'), ('lab_ap_binder_regimen','ฟอสเฟตสูง'), ('lab_ap_binder_nonca_regimen','ฟอสเฟตสูง — binder ชนิดไม่มีแคลเซียม (ใช้เมื่อเปิด CKD-MBD ตามตาราง)'), ('lab_ap_binder_advice','คำแนะนำต่อท้ายคำสั่ง binder (ใช้เมื่อเปิด CKD-MBD ตามตาราง)'), ('lab_ap_pth_regimen','PTH สูง'), ('lab_ap_vitd_regimen','วิตามินดีต่ำ'), ('lab_ap_hbv_regimen','anti-HBs ต่ำ'), ('lab_ap_hbv_series_regimen','anti-HBs ต่ำ — วัคซีนชุดเต็ม / series (ใช้เมื่อเปิด anti-HBs ตามเอกสาร)')] %}
+    {% for key, label in [('lab_ap_iron_regimen','เหล็ก IV'), ('lab_ap_iron_regimen2','เหล็ก IV (ferritin 201–500 · ใช้เมื่อเปิดเกณฑ์ตามตาราง)'), ('lab_ap_binder_regimen','ฟอสเฟตสูง'), ('lab_ap_binder_nonca_regimen','ฟอสเฟตสูง — binder ชนิดไม่มีแคลเซียม (ใช้เมื่อเปิด CKD-MBD ตามตาราง)'), ('lab_ap_binder_advice','คำแนะนำต่อท้ายคำสั่ง binder (ใช้เมื่อเปิด CKD-MBD ตามตาราง)'), ('lab_ap_pth_regimen','PTH สูง'), ('lab_ap_pth_regimen_mid','PTH 600–1,000 (ใช้เมื่อเปิดแยกตามระดับ PTH)'), ('lab_ap_pth_regimen_high','PTH > 1,000 (ใช้เมื่อเปิดแยกตามระดับ PTH)'), ('lab_ap_vitd_regimen','วิตามินดีต่ำ'), ('lab_ap_hbv_regimen','anti-HBs ต่ำ'), ('lab_ap_hbv_series_regimen','anti-HBs ต่ำ — วัคซีนชุดเต็ม / series (ใช้เมื่อเปิด anti-HBs ตามเอกสาร)')] %}
     <div style="margin-top:6px"><div style="font-size:.74rem;color:var(--fg-muted)">{{ label }}</div>
       <div style="display:flex;gap:4px"><input type="text" class="form-control" id="setting_{{ key }}" placeholder="ว่าง = ค่าเริ่มต้น">
       <button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('{{ key }}')">💾</button></div>
