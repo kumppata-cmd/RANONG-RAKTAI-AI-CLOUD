@@ -38,6 +38,65 @@ CHECKIN_KINDS = ("checkin", "attend")
 QUIET_FROM, QUIET_TO = 22, 6          # 22:00–06:00 ไม่เตือนซ้ำในกลุ่ม (รายการค้างขึ้นสรุปเช้า)
 REMIND_MIN = 30
 MAX_REMINDERS = 2
+# 7 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ order_remind_work_hours ค่าเริ่ม off = เตือนเหมือนเดิม):
+# คำสั่งไม่ด่วน (ESA/เหล็ก · Lab→Order · น้ำหนักแห้ง) งดเตือนซ้ำนอกเวลาทำการ (ก่อน 06:00 · หลัง 19:00 · วันอาทิตย์)
+# คำสั่งที่ส่งนอกเวลา → เตือนรวมข้อความเดียว 1 ครั้งในเช้าวันทำการถัดไป (06:30 น.) ไม่แจ้งแพทย์ซ้ำ
+# คำสั่งจากแจ้งเตือนระหว่างฟอก (kind 'alert') เตือนเหมือนเดิมทุกอย่าง
+WORK_SWITCH = "order_remind_work_hours"
+NONURGENT_KINDS = ("esa", "lab_ap", "dw")
+WORK_FROM, WORK_TO = 6, 19
+LOOKBACK_H = 40                       # เสาร์เย็น → จันทร์เช้า
+
+
+def work_hours_enabled(get_setting):
+    try:
+        return str(get_setting(WORK_SWITCH, "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+    except Exception:
+        return False
+
+
+def in_work_hours(dt):
+    """dt (UTC/aware/naive-UTC) อยู่ในเวลาทำการไทยหรือไม่ (จ.–ส. 06:00–19:00)"""
+    dt = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    th = dt.astimezone(timezone.utc) + timedelta(hours=7)
+    return th.weekday() != 6 and WORK_FROM <= th.hour < WORK_TO
+
+
+def _work_start_utc(now):
+    th = now.astimezone(timezone.utc) + timedelta(hours=7)
+    return th.replace(hour=WORK_FROM, minute=0, second=0, microsecond=0) - timedelta(hours=7)
+
+
+def _morning_digest(conn, push_group, now, out):
+    """คำสั่งไม่ด่วนที่ค้างมาจากก่อนเปิดทำการวันนี้และยังไม่เคยเตือน → ข้อความเดียว 1 ครั้ง หลังเปิดทำการ 30 นาที"""
+    if not in_work_hours(now) or now < _work_start_utc(now) + timedelta(minutes=REMIND_MIN):
+        return
+    with conn.cursor() as cur:
+        cur.execute("""SELECT id, kind, summary, sent_at FROM hd_order_acks
+                       WHERE relayed AND ack_at IS NULL AND reminders = 0 AND kind = ANY(%s)
+                         AND sent_at >= %s AND sent_at < %s ORDER BY id""",
+                    (list(NONURGENT_KINDS), now - timedelta(hours=LOOKBACK_H), _work_start_utc(now)))
+        rows = cur.fetchall()        # รวมคำสั่งที่ส่งปลายเวลาทำการแล้วยังไม่ทันได้เตือน (reminders = 0)
+    conn.commit()
+    if not rows:
+        return
+    L = [f"⏰ คำสั่งแพทย์ที่ส่งก่อนเปิดทำการ ยังไม่มีผู้รับ {len(rows)} รายการ"]
+    for oid, kind, summ, _sent in rows[:10]:
+        L.append(f"• C{oid} {KIND_TH.get(kind, kind)}" + (f" — {(summ or '').replace(chr(10), ' ')[:60]}" if summ else ""))
+    if len(rows) > 10:
+        L.append(f"…และอีก {len(rows) - 10} รายการ (ดูทั้งหมดที่หน้า 🔗 สุขภาพการเชื่อมต่อ)")
+    L.append("↩️ ตอบ \"รับคำสั่ง " + " ".join(f"C{r[0]}" for r in rows[:10]) + "\"")
+    try:
+        r = push_group("\n".join(L)) or {}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("order morning digest push: %s", type(e).__name__)
+        r = {}
+    if not r.get("sent"):
+        return                                             # ส่งไม่ถึง → รอบถัดไปลองใหม่
+    with conn.cursor() as cur:
+        cur.execute("UPDATE hd_order_acks SET reminders = %s, reminded_at = NOW() WHERE id = ANY(%s)", (MAX_REMINDERS, [x[0] for x in rows]))
+    conn.commit()
+    out["digest"] = len(rows)
 _READY = {"ok": False}
 
 
@@ -275,8 +334,9 @@ def run_checkin_reminders(conn, push_group, push_physician=None, now=None):
     return out
 
 
-def run_reminders(conn, push_group, push_physician=None, now=None):
-    """เรียกทุก 5 นาที → {"closed", "reminded", "escalated"} · ไม่รวมรายการเช็คอิน (run_checkin_reminders)"""
+def run_reminders(conn, push_group, push_physician=None, now=None, work_hours_only=False):
+    """เรียกทุก 5 นาที → {"closed", "reminded", "escalated"} · ไม่รวมรายการเช็คอิน (run_checkin_reminders)
+    work_hours_only (⚙️ order_remind_work_hours): คำสั่งไม่ด่วน งดเตือนนอกเวลาทำการ + เตือนรวมตอนเช้า · False = เดิมทุกอย่าง"""
     now = now or datetime.now(timezone.utc)
     since = _thai_day_start_utc(now)
     out = {"closed": 0, "reminded": 0, "escalated": 0}
@@ -299,6 +359,18 @@ def run_reminders(conn, push_group, push_physician=None, now=None):
                        ORDER BY id""", (since, MAX_REMINDERS, now, REMIND_MIN, list(CHECKIN_KINDS) + [CONTACT_KIND]))
         due = cur.fetchall()
     conn.commit()
+    if work_hours_only:
+        try:
+            _now_ok = in_work_hours(now)
+            # ไม่ด่วน: นอกเวลา = ยังไม่เตือน · ที่ส่งนอกเวลา = ไปข้อความรวมตอนเช้า (ไม่เตือนรายตัว)
+            due = [d for d in due if d[1] not in NONURGENT_KINDS or (_now_ok and in_work_hours(d[4]))]
+            _morning_digest(conn, push_group, now, out)
+        except Exception as e:  # noqa: BLE001
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.warning("order work-hours filter: %s", type(e).__name__)
     for oid, kind, bed, summ, sent_at, n in due:
         mins = int((now - (sent_at if sent_at.tzinfo else sent_at.replace(tzinfo=timezone.utc))).total_seconds() // 60)
         s = (summ or "").replace("\n", " ")[:100]

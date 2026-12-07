@@ -147,6 +147,59 @@ def store_alerts(cur, session_id, patient_id, alerts):
     return inserted
 
 
+# ── 7 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ idh_line_once ค่าเริ่ม off = ส่งเหมือนเดิมทุกครั้ง) ──
+# 🟡 ความดันตก (IDH) ของรอบเดียวกัน: ส่ง LINE ครั้งแรก 1 ครั้ง + อีก 1 ครั้งเมื่อ SBP ลงต่ำกว่าเกณฑ์ (ค่าเริ่ม 110) เป็นครั้งแรก
+# 🔴 วิกฤตและชนิดอื่นส่งเหมือนเดิม · หน้าเว็บแสดงครบทุกรายการเหมือนเดิม (กรองเฉพาะการส่ง LINE)
+IDH_LINE_SWITCH = "idh_line_once"
+IDH_LINE_SBP_KEY = "idh_line_sbp"
+IDH_LINE_SBP_DEFAULT = 110
+_SBP_NOW_RE = __import__("re").compile(r"→\s*(\d{2,3})\s*\)")
+
+
+def idh_line_enabled(get_setting):
+    try:
+        return str(get_setting(IDH_LINE_SWITCH, "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+    except Exception:
+        return False
+
+
+def idh_line_sbp(get_setting):
+    try:
+        v = _i(get_setting(IDH_LINE_SBP_KEY, "") or "")
+    except Exception:
+        v = None
+    return v if v is not None and 80 <= v <= 160 else IDH_LINE_SBP_DEFAULT
+
+
+def _sbp_now(message):
+    m = _SBP_NOW_RE.search(message or "")
+    return int(m.group(1)) if m else None
+
+
+def line_filter(cur, session_id, alerts, enabled=False, sbp_floor=IDH_LINE_SBP_DEFAULT):
+    """→ รายการที่ควรส่ง LINE · สวิตช์ปิด/ผิดพลาด = ส่งทั้งหมดเหมือนเดิม (ผู้เรียกครอบ SAVEPOINT)"""
+    if not enabled or not alerts:
+        return alerts
+    out = []
+    for a in alerts:
+        if a.get("alert_type") != "idh" or a.get("severity") != "warning" or not a.get("id"):
+            out.append(a)
+            continue
+        cur.execute("""SELECT message FROM hd_clinical_alerts
+                       WHERE session_id = %s AND alert_type = 'idh' AND id <> %s""", (session_id, a["id"]))
+        prior = [r[0] for r in cur.fetchall()]
+        if not prior:
+            out.append(a)                                  # ครั้งแรกของรอบ → ส่ง
+            continue
+        now_sbp = _sbp_now(a.get("message"))
+        if now_sbp is None:
+            out.append(a)                                  # อ่านค่าไม่ได้ → ส่ง (ไม่เงียบ)
+            continue
+        if now_sbp < sbp_floor and not any((_sbp_now(m) or 999) < sbp_floor for m in prior):
+            out.append(a)                                  # ลงต่ำกว่าเกณฑ์ครั้งแรก → ส่งอีก 1 ครั้ง
+    return out
+
+
 def _thai_now_str():
     return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%d/%m %H:%M")
 

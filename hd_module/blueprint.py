@@ -4353,7 +4353,10 @@ def run_order_reminders():
             push_fn(pid, msg)
     conn = _hd_conn()
     try:
-        out = oa.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys) if _ord_on else {"off": True}
+        # 7 ธ.ค. 2569 (⚙️ order_remind_work_hours · ค่าเริ่ม off): คำสั่งไม่ด่วน งดเตือนซ้ำนอกเวลาทำการ → เตือนรวมครั้งเดียวตอนเช้า
+        _wh = oa.work_hours_enabled(get_setting_value)
+        out = (oa.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys, work_hours_only=True) if _wh
+               else oa.run_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys)) if _ord_on else {"off": True}
         if _ck_on:   # 4 ธ.ค. 2569: อาการ/แจ้งไม่มา จากเช็คอิน — เตือนรวมข้อความเดียว · งดเตือน 22:00–06:00
             try:
                 out = dict(out, checkin=oa.run_checkin_reminders(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _phys))
@@ -8752,12 +8755,28 @@ def _process_vital_alerts(cur, session_id, sbp=None, dbp=None, hr=None, spo2=Non
         logger.warning("vital alert evaluation failed (vital still saved): %s", e)
         return created
     if created:
+        to_line = created
+        # 7 ธ.ค. 2569 (⚙️ idh_line_once · ค่าเริ่ม off): 🟡 ความดันตก ส่ง LINE ครั้งเดียวต่อรอบ (+1 เมื่อ SBP ต่ำกว่าเกณฑ์) — พัง = ส่งทั้งหมด
+        try:
+            from . import vital_alerts as _va
+            if _va.idh_line_enabled(get_setting_value):
+                cur.execute("SAVEPOINT sp_idh_line")
+                try:
+                    to_line = _va.line_filter(cur, session_id, created, True, _va.idh_line_sbp(get_setting_value))
+                    cur.execute("RELEASE SAVEPOINT sp_idh_line")
+                except Exception as _fe:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_idh_line")
+                    to_line = created
+                    logger.warning("idh line filter: %s", type(_fe).__name__)
+        except Exception as _fe2:
+            to_line = created
+            logger.warning("idh line filter outer: %s", type(_fe2).__name__)
         try:
             push_fn = current_app.config.get("LINE_PUSH_FN")
             ids = get_setting_value("alert_recipients", "") or get_setting_value("physician_line_id", "")
             recipients = [r.strip() for r in ids.split(",") if r.strip()]
             base = (request.host_url or "https://ranong-raktai-ai-cloud.onrender.com").rstrip("/")
-            n = notify_physician(push_fn, recipients, ctx, created, base)
+            n = notify_physician(push_fn, recipients, ctx, to_line, base)
             logger.info("vital alerts: session=%s created=%d line_sent=%d", session_id, len(created), n)
         except Exception as e:
             logger.warning("vital alert LINE push failed: %s", e)
@@ -14772,6 +14791,7 @@ def update_settings():
         "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
+        "idh_line_once", "idh_line_sbp", "order_remind_work_hours",   # 7 ธ.ค. 2569: ลดข้อความ LINE (ค่าเริ่ม off)
         "contact_ack",               # 7 ธ.ค. 2569: 📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → รหัส C ปิดงาน (ค่าเริ่ม off)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)

@@ -376,6 +376,27 @@
   </div>
 </div>
 
+<!-- 7 ธ.ค. 2569 (แพทย์อนุมัติ): ลดข้อความ LINE ที่ซ้ำ/ไม่มีคนรับ -->
+<div class="card setting-card">
+  <div class="card-header"><span>🔕 🟡 ความดันตก (IDH) — ส่ง LINE ครั้งเดียวต่อรอบ</span><button class="btn btn-primary save-btn" onclick="saveSetting('idh_line_once');saveSetting('idh_line_sbp');">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_idh_line_once"><option value="off">ปิด — ส่ง LINE ทุกครั้งที่มีแจ้งเตือนใหม่ (ค่าเริ่มต้น)</option><option value="on">เปิด — รอบฟอกเดียวกันส่งครั้งแรก 1 ครั้ง และอีก 1 ครั้งเมื่อ SBP ต่ำกว่าเกณฑ์ด้านล่าง</option></select>
+    <div class="setting-status" id="status_idh_line_once"></div>
+    <label class="form-label" style="margin-top:8px">ส่งอีกครั้งเมื่อ SBP ต่ำกว่า (mmHg) — ค่าเริ่มต้น 110</label>
+    <input type="number" class="form-control" id="setting_idh_line_sbp" placeholder="110" inputmode="numeric">
+    <div class="setting-status" id="status_idh_line_sbp"></div>
+    <div class="setting-desc">มีผลเฉพาะข้อความ LINE ของ 🟡 ความดันตก · 🔴 วิกฤต (SBP ต่ำกว่าเกณฑ์วิกฤต) และแจ้งเตือนชนิดอื่นส่งเหมือนเดิม · หน้า Dashboard / รอบฟอก แสดงครบทุกรายการเหมือนเดิม</div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🔕 คำสั่งแพทย์ไม่ด่วน — งดเตือนซ้ำนอกเวลาทำการ</span><button class="btn btn-primary save-btn" onclick="saveSetting('order_remind_work_hours')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_order_remind_work_hours"><option value="off">ปิด — เตือนซ้ำที่ 30 และ 60 นาทีทุกเวลา (ค่าเริ่มต้น)</option><option value="on">เปิด — ESA/เหล็ก · Lab→Order · น้ำหนักแห้ง เตือนซ้ำเฉพาะ จ.–ส. 06:00–19:00</option></select>
+    <div class="setting-desc">คำสั่งที่ส่งนอกเวลาทำการและยังไม่มีผู้รับ → เตือนรวมข้อความเดียว 1 ครั้ง เวลา 06:30 น. ของวันทำการถัดไป (ไม่แจ้งแพทย์ซ้ำ) · คำสั่งจากแจ้งเตือนระหว่างฟอกเตือนซ้ำเหมือนเดิม · ข้อความคำสั่งตัวจริงยังส่งทันทีเหมือนเดิม</div>
+    <div class="setting-status" id="status_order_remind_work_hours"></div>
+  </div>
+</div>
+
 <!-- 7 ธ.ค. 2569 (แพทย์อนุมัติ): ผู้ป่วยกด "ติดต่อเจ้าหน้าที่" ใน LINE → รหัส C ปิดงาน -->
 <div class="card setting-card">
   <div class="card-header"><span>📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → ปิดงานด้วยรหัส C</span><button class="btn btn-primary save-btn" onclick="saveSetting('contact_ack')">💾 บันทึก</button></div>
