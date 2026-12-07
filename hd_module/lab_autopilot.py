@@ -42,6 +42,8 @@ DEFAULTS = {
     "lab_ap_ca_target_high": 9.5, "lab_ap_p_very_high": 7.0, "lab_ap_p_vitd_hold": 6.0,
     # 7 ธ.ค. 2569: เกณฑ์บนของ 25(OH)D ตามช่วงอ้างอิงที่แพทย์กำหนด 30–100 (ใช้เมื่อเปิด ⚙️ lab_ap_vitd_table เท่านั้น)
     "lab_ap_vitd_high": 100.0,
+    # 7 ธ.ค. 2569: จำนวนเข็มต่อ 1 series ของวัคซีน HBV ขนาด dialysis (ใช้เมื่อเปิด ⚙️ lab_ap_hbv_table เท่านั้น)
+    "lab_ap_hbv_series_doses": 4.0,
 }
 TEXT_DEFAULTS = {
     "lab_ap_iron_regimen": "Iron sucrose 100 mg IV หลังฟอก × 5 ครั้งติดต่อกัน แล้วตรวจ TSAT/Ferritin ซ้ำใน 4–8 สัปดาห์",
@@ -70,6 +72,74 @@ VITD_NOTE = "ทบทวน Ca/P/PTH ร่วมด้วย · ค่า 25(O
 PTH_FOLLOWUP = "ติดตาม: Ca และ P ทุก 2 สัปดาห์ในเดือนแรก แล้วอย่างน้อยทุกเดือน · PTH ทุกเดือน 3 เดือน (ถึงเป้าแล้วทุก 3 เดือน)"
 PTH_KDOQI_REF = ("อ้างอิง KDOQI 2003 (calcitriol กิน ต่อครั้งฟอก · ต้องมี Ca < 9.5, P < 5.5, Ca×P < 55): "
                  "PTH 300–600 → 0.5–1.5 mcg · 600–1,000 → 1–4 mcg · > 1,000 → 3–7 mcg (Ca < 10)")
+
+
+# 7 ธ.ค. 2569 (แพทย์กำหนด — เอกสาร anti-HBs < 10 ในผู้ป่วยฟอกเลือด: แนวทางสมาคมโรคไตฯ HD 2565/2557 + ตารางวัคซีน CDC):
+# ⚙️ lab_ap_hbv_table (ค่าเริ่ม off = กฎเดิม: HBsAg ลบ + anti-HBs ต่ำ = booster ทุกราย)
+TEXT_DEFAULTS["lab_ap_hbv_table"] = "off"
+TEXT_DEFAULTS["lab_ap_hbv_series_regimen"] = "Engerix-B 40 mcg IM deltoid (20 mcg × 2 เข็ม ต่อครั้ง) เดือนที่ 0, 1, 2, 6"
+HBV_RECHECK = "ตรวจ anti-HBs 1–2 เดือนหลังเข็มสุดท้าย (≥ 10 = ตอบสนอง)"
+HBV_NO_ISOLATE = "ไม่ต้องแยกเครื่องเพราะ anti-HBs ต่ำอย่างเดียว (HBsAg ลบ) — ใช้ standard precautions อย่างเคร่งครัด"
+
+
+def hbv_table_on(p):
+    return str((p or {}).get("lab_ap_hbv_table", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+
+
+def hbv_by_table(hbsag, antihbs, ctx, p):
+    """กฎ anti-HBs ต่ำตามเอกสารที่แพทย์กำหนด (7 ธ.ค. 2569) → ข้อเสนอ 1 รายการ หรือ None (ผู้เรียกจัดการ HBsAg บวกเอง)
+    ctx: antihbc_pos (True/False/None) · hbv_doses (จำนวนเข็มในทะเบียนวัคซีน หรือ None = อ่านไม่ได้) · prev_antihbs_ok (เคย ≥ เกณฑ์)"""
+    lo = p["lab_ap_antihbs_low"]
+    if antihbs is None or antihbs >= lo or hbsag is True:
+        return None
+    trig = f"anti-HBs {antihbs:g}"
+
+    def card(action, lines, why):
+        return {"domain": "hbv", "action": action, "proposed": "\n".join(x for x in lines if x),
+                "rationale": f"anti-HBs {antihbs:g} < {lo:g} mIU/mL — {why}", "priority": "routine", "trigger_text": trig}
+    if hbsag is None:
+        return card("hbv_review", ["ตรวจ HBsAg และ anti-HBc ก่อนสรุปและก่อนฉีดวัคซีน"], "ยังไม่มีผล HBsAg ในช่วงที่ตรวจ")
+    hbc = ctx.get("antihbc_pos")
+    if hbc is True:
+        return card("hbv_review", ["ตรวจ HBV DNA (สงสัย prior/occult HBV infection) — ยังไม่ฉีดวัคซีนจนกว่าทราบผล",
+                                   "DNA บวก: ประเมินและจัดการเป็นการติดเชื้อ HBV · DNA ลบ: พิจารณาฉีดวัคซีนและวัด response"],
+                    "HBsAg ลบ แต่ anti-HBc บวก")
+    tail = [HBV_RECHECK, "ตรวจ anti-HBc หากยังไม่เคยตรวจ" if hbc is None else ""]
+    why_tail = f" · {HBV_NO_ISOLATE}"
+    series = max(1, int(p["lab_ap_hbv_series_doses"]))
+    doses = ctx.get("hbv_doses")
+    if ctx.get("prev_antihbs_ok"):
+        return card("hbv_booster", [p["lab_ap_hbv_regimen"]] + tail[1:], "เคยมี anti-HBs ถึงเกณฑ์แล้วลดลง (HBsAg ลบ)" + why_tail)
+    if not doses:
+        return card("hbv_vaccine", [p["lab_ap_hbv_series_regimen"], "Primary series ขนาดสำหรับ dialysis"] + tail
+                    + ["ทะเบียนวัคซีนไม่มีประวัติ HBV — ยืนยันประวัติก่อนสั่ง: เคยฉีดครบแล้ว = second series · เคยมี anti-HBs ≥ 10 = booster 1 เข็ม"],
+                    "ยังไม่มีภูมิ · ไม่มีประวัติวัคซีนในทะเบียน (HBsAg ลบ)" + why_tail)
+    if doses < series:
+        return card("hbv_vaccine", [p["lab_ap_hbv_series_regimen"], f"ฉีดต่อให้ครบ series (ทะเบียนบันทึกแล้ว {doses}/{series} เข็ม)"] + tail,
+                    "ยังไม่มีภูมิ · ประวัติวัคซีนไม่ครบ (HBsAg ลบ)" + why_tail)
+    if doses < 2 * series:
+        return card("hbv_vaccine", [p["lab_ap_hbv_series_regimen"], f"Second series (ฉีดครบ 1 series แล้ว {doses} เข็ม แต่ anti-HBs ยังต่ำ)"] + tail,
+                    "primary non-response (HBsAg ลบ)" + why_tail)
+    return card("hbv_review", [f"Vaccine non-responder (anti-HBs < {lo:g} หลัง 2 series · {doses} เข็ม): ไม่สั่งวัคซีนต่อโดยอัตโนมัติ",
+                               "บันทึกใน HD record · เฝ้าระวังเหมือนผู้ไม่มีภูมิ · ทบทวน HBsAg/anti-HBc และพิจารณา HBV DNA ตามข้อบ่งชี้",
+                               "สัมผัสเลือด/สารคัดหลั่งจากผู้ที่ HBsAg บวก: ใช้ post-exposure protocol"],
+                "ไม่ตอบสนองหลัง 2 series (HBsAg ลบ)" + why_tail)
+
+
+def hbv_context(cur, patient_id):
+    """อ่านข้อมูลประกอบของกฎ HBV (เรียกเมื่อสวิตช์เปิดเท่านั้น · ผู้เรียกครอบ SAVEPOINT) → dict"""
+    out = {"antihbc_pos": None, "hbv_doses": None, "prev_antihbs_ok": False}
+    cur.execute("SELECT antihbc FROM hd_labs WHERE patient_id = %s AND antihbc IS NOT NULL ORDER BY lab_date DESC LIMIT 1", (patient_id,))
+    r = cur.fetchone()
+    if r:
+        out["antihbc_pos"] = _positive(r[0])
+    cur.execute("SELECT antihbs FROM hd_labs WHERE patient_id = %s AND antihbs IS NOT NULL", (patient_id,))
+    out["prev_antihbs_ok"] = any((_f(x[0]) or 0) >= 10 for x in cur.fetchall())
+    cur.execute("SELECT to_regclass('hd_vaccinations')")
+    if cur.fetchone()[0]:
+        cur.execute("SELECT COUNT(*) FROM hd_vaccinations WHERE patient_id = %s AND vaccine = 'hbv' AND hidden = FALSE", (patient_id,))
+        out["hbv_doses"] = int(cur.fetchone()[0])
+    return out
 
 
 def vitd_table_on(p):
@@ -259,7 +329,8 @@ DOMAIN_TH = {"iron": "เหล็ก", "mbd": "Ca/P/PTH", "vitd": "วิตา
 ACTION_TH = {
     "iron_iv": "ให้เหล็ก IV", "iron_hold": "งดเหล็ก", "binder_up": "เพิ่ม/เริ่ม binder", "binder_hold": "ลด/งด binder",
     "ca_review": "ทบทวน Ca", "pth_treat": "รักษา PTH สูง", "vitd_active_hold": "ลด/งด active vit D",
-    "vitd_supp": "เสริมวิตามินดี", "vitd_review": "ทบทวนวิตามินดี", "hbv_booster": "ฉีด HBV booster", "hbsag_pos": "HBsAg บวก — ทบทวน", "hcv_pos": "anti-HCV บวก — ส่งต่อ",
+    "vitd_supp": "เสริมวิตามินดี", "vitd_review": "ทบทวนวิตามินดี", "hbv_booster": "ฉีด HBV booster",
+    "hbv_vaccine": "ฉีดวัคซีน HBV (series)", "hbv_review": "ทบทวน HBV / anti-HBs ต่ำ", "hbsag_pos": "HBsAg บวก — ทบทวน", "hcv_pos": "anti-HCV บวก — ส่งต่อ",
 }
 
 
@@ -404,6 +475,10 @@ def evaluate(labs: dict, p: dict | None = None, context: dict | None = None) -> 
     if hbsag is True and not ctx.get("prev_hbsag_pos"):
         out.append({"domain": "hbv", "action": "hbsag_pos", "proposed": "ยืนยัน HBsAg ซ้ำ + HBV DNA · จัดเครื่อง/โซนแยก · แจ้งทีมควบคุมการติดเชื้อ",
                     "rationale": "HBsAg บวก (ครั้งแรกในระบบ)", "priority": "urgent", "trigger_text": "HBsAg Positive"})
+    elif hbv_table_on(p):                                  # 7 ธ.ค. 2569: เอกสาร anti-HBs < 10 ที่แพทย์กำหนด (⚙️ lab_ap_hbv_table)
+        _hv = hbv_by_table(hbsag, antihbs, ctx, p)
+        if _hv:
+            out.append(_hv)
     elif hbsag is False and antihbs is not None and antihbs < p["lab_ap_antihbs_low"]:
         out.append({"domain": "hbv", "action": "hbv_booster", "proposed": p["lab_ap_hbv_regimen"],
                     "rationale": f"anti-HBs {antihbs:g} < {p['lab_ap_antihbs_low']:g} mIU/mL (HBsAg ลบ) — ภูมิไม่พอ",
@@ -474,6 +549,14 @@ def generate(conn, proto: dict | None = None) -> list[dict]:
                 ctx["prev_hbsag_pos"] = _prev_positive(cur, pid, "hbsag", dates.get("hbsag"))
             if labs.get("antihcv") is not None and hb_date:
                 ctx["prev_antihcv_pos"] = _prev_positive(cur, pid, "antihcv", dates.get("antihcv"))
+            if hbv_table_on(p) and labs.get("antihbs") is not None:      # ข้อมูลประกอบกฎ HBV — อ่านไม่ได้ = ถือว่าไม่ทราบ (กฎยังทำงาน)
+                try:
+                    cur.execute("SAVEPOINT sp_hbv_ctx")
+                    ctx.update(hbv_context(cur, pid))
+                    cur.execute("RELEASE SAVEPOINT sp_hbv_ctx")
+                except Exception as e:  # noqa: BLE001
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_hbv_ctx")
+                    logger.info("lab autopilot: hbv context unavailable: %s", type(e).__name__)
             for prop in evaluate(labs, p, ctx):
                 dom = prop["domain"]
                 lab_date = max((dates[k] for k in dates if k in _DOMAIN_KEYS[dom]), default=hb_date)

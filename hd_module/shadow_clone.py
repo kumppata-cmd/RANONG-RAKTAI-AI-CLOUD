@@ -93,7 +93,8 @@ DECISION_TH = {"increase": "เพิ่ม ESA", "decrease": "ลด ESA", "hol
                "review": "ทบทวน ESA", "iron": "ให้เหล็กก่อน (ESA เดิม)", "keep": "คงเดิม / ไม่รับข้อเสนอ",
                "up": "เพิ่ม DW", "down": "ลด DW", "iron_iv": "ให้เหล็ก IV", "iron_hold": "งดเหล็ก", "binder_up": "เพิ่ม/เริ่ม binder",
                "binder_hold": "ลด/งด binder", "ca_review": "ทบทวน Ca", "pth_treat": "รักษา PTH สูง", "vitd_active_hold": "ลด/งด active vit D",
-               "vitd_supp": "เสริมวิตามินดี", "vitd_review": "ทบทวนวิตามินดี", "hbv_booster": "ฉีด HBV booster", "hbsag_pos": "ทบทวน HBsAg บวก", "hcv_pos": "ส่งต่อ anti-HCV บวก",
+               "vitd_supp": "เสริมวิตามินดี", "vitd_review": "ทบทวนวิตามินดี", "hbv_booster": "ฉีด HBV booster", "hbv_vaccine": "ฉีดวัคซีน HBV (series)",
+               "hbv_review": "ทบทวน HBV / anti-HBs ต่ำ", "hbsag_pos": "ทบทวน HBsAg บวก", "hcv_pos": "ส่งต่อ anti-HCV บวก",
                "ack": "รับทราบ", "dismiss": "ปิดประเด็น"}
 
 # per-domain feature → scale (one "unit" of clinical difference).  Only features present
