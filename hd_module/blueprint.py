@@ -3207,6 +3207,26 @@ def lab_ap_run_now():
         return jsonify({"error": str(e)}), 500
 
 
+@hd_bp.route("/lab-ap/preview", methods=["GET"])
+@require_role("physician", "admin")
+def lab_ap_preview_now():
+    """8 ธ.ค. 2569: ซ้อมกฎ Lab→Order กับผลแล็บที่มีอยู่ — อ่านอย่างเดียว ไม่บันทึก ไม่ส่ง LINE (แพทย์อนุมัติ 7 ธ.ค.)"""
+    import os
+    import psycopg2
+    from . import lab_ap_preview as _lpv
+    db_url = os.environ.get("HD_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+    try:
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        try:
+            out = _lpv.preview(conn, _lab_ap_protocol())
+        finally:
+            conn.close()
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.error("lab ap preview: %s", type(e).__name__)
+        return jsonify({"error": "ซ้อมกฎไม่สำเร็จ"}), 500
+
+
 @hd_bp.route("/esa/plan", methods=["GET"])
 @require_role("physician", "nurse", "admin", "auditor")
 def esa_plan_json():

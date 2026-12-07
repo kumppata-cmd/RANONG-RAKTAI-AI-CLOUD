@@ -117,6 +117,16 @@
     </div>
   </div>
 </div>
+<div class="esa-note" id="lpvBox" style="display:none">🧪 <b>ซ้อมกฎกับผลแล็บที่มีอยู่</b> (8 ธ.ค. 2569) — ดูว่ากฎและค่าตั้งปัจจุบันจะออกการ์ดอะไรจากผลแล็บล่าสุดของทุกคน · <b>อ่านอย่างเดียว</b> ไม่บันทึก ไม่ส่ง LINE ไม่แก้ข้อเสนอที่ค้าง
+  <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <button type="button" class="btn btn-secondary" id="lpvBtn" style="padding:4px 10px;font-size:.8rem;min-height:0" onclick="lpvRun()">🧪 ซ้อมกฎตอนนี้</button>
+    <select id="lpvDom" class="form-control" style="width:auto;max-width:100%;display:none" onchange="lpvRender()"></select>
+    <select id="lpvSt" class="form-control" style="width:auto;max-width:100%;display:none" onchange="lpvRender()"></select>
+    <button type="button" class="btn btn-secondary" id="lpvHide" style="padding:4px 10px;font-size:.8rem;min-height:0;display:none" onclick="lpvClose()">ซ่อนผลซ้อม</button>
+  </div>
+  <div id="lpvSum" style="margin-top:6px;font-weight:700"></div>
+  <div id="lpvList"></div>
+</div>
 <div class="esa-list" id="list"><div class="esa-empty">กำลังโหลด…</div></div>
 <div class="esa-note" id="dwNote" style="display:none">🎯 <b>Dry Weight Autopilot</b> ทบทวนทุกเช้า 07:00 จาก 10 รอบล่าสุด: น้ำหนักหลังฟอกเทียบ DW, IDH/ตะคริว, BP หลังฟอก, บวม, UF ไม่ถึงเป้า → <b>เสนอ</b> ปรับ ±0.5 kg พร้อมเหตุผล · DW ในระบบเปลี่ยนเมื่อแพทย์กด ✓ เท่านั้น (แก้ตัวเลขก่อนกดได้) แล้วแจ้งกลุ่มพยาบาล · เว้นอย่างน้อย 21 วันหลังตัดสินใจครั้งล่าสุด</div>
 <div class="esa-note" id="labNote" style="display:none">🧪 <b>Lab-to-Order Autopilot</b> (27 พ.ย. 2569) เมื่อมีผลแล็บใหม่ที่ยืนยันแล้ว ระบบ <b>เสนอ</b> คำสั่งตามโปรโตคอลที่แพทย์ตั้งใน ⚙️: เหล็ก IV (TSAT/Ferritin), Ca/P/PTH (binder, active vit D, cinacalcet), วิตามินดี, HBV booster (anti-HBs ต่ำ), HBsAg/anti-HCV บวกใหม่ → แพทย์แก้ข้อความ/กด ✓ แล้วระบบส่งคำสั่งเข้ากลุ่มพยาบาลทันที · ไม่มีอะไรถูกสั่งเอง · เว้น min interval ต่อหมวดหลังตัดสิน</div>
@@ -147,6 +157,7 @@ document.addEventListener('DOMContentLoaded', ()=>{ const pd=document.getElement
 function setTab(t){ tab = t; document.querySelectorAll('.esa-tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===t));
   const isDw = t.startsWith('dw'), isLab = t.startsWith('lab'); document.getElementById('dwNote').style.display = isDw ? '' : 'none';
   document.getElementById('labNote').style.display = isLab ? '' : 'none';
+  try{ document.getElementById('lpvBox').style.display = (isLab && (ROLE==='physician'||ROLE==='admin')) ? '' : 'none'; }catch(e){}
   document.getElementById('btnRun').textContent = isDw ? '🔄 ทบทวน Dry Weight ตอนนี้' : (isLab ? '🔄 ตรวจแล็บใหม่ตอนนี้' : '🔄 รัน ESA Autopilot ตอนนี้');
   isDw ? loadDw() : (isLab ? loadLab() : load()); }
 
@@ -192,6 +203,49 @@ async function loadLab(){
       </div>`;
     }).join('');
   }catch(e){ list.innerHTML = `<div class="esa-empty">โหลดไม่สำเร็จ: ${esc(e.message||e)}</div>`; }
+}
+/* 🧪 8 ธ.ค. 2569: ซ้อมกฎ Lab→Order กับผลแล็บที่มีอยู่ — อ่านอย่างเดียว (GET /lab-ap/preview) */
+let LPV = null;
+const LPV_ST_ICON = {new:'🆕', pending:'⏳', interval:'⏱', same_lab:'✔️'};
+async function lpvRun(){
+  const b = document.getElementById('lpvBtn'), sum = document.getElementById('lpvSum');
+  b.disabled = true; sum.textContent = 'กำลังซ้อมกฎกับผลแล็บล่าสุดของทุกคน…';
+  try{
+    const r = await hdFetch('/hd/api/v1/lab-ap/preview');
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error||r.status);
+    LPV = d;
+    const s = d.summary||{}, doms = Object.keys(s.by_domain||{}), sts = Object.keys(s.by_status||{});
+    const dn = {}; (d.items||[]).forEach(it=>{ dn[it.domain] = it.domain_th; });
+    const sd = document.getElementById('lpvDom'), ss = document.getElementById('lpvSt');
+    sd.innerHTML = '<option value="">ทุกหมวด</option>' + doms.map(k=>`<option value="${esc(k)}">${esc(dn[k]||k)} (${s.by_domain[k]})</option>`).join('');
+    ss.innerHTML = '<option value="">ทุกสถานะ</option>' + sts.map(k=>`<option value="${esc(k)}">${LPV_ST_ICON[k]||''} ${esc((d.status_th||{})[k]||k)} (${s.by_status[k]})</option>`).join('') +
+      (s.pending_text_differs ? `<option value="differs">⚠️ ข้อความค้างเดิมต่างจากกฎปัจจุบัน (${s.pending_text_differs})</option>` : '');
+    sd.style.display = ss.style.display = document.getElementById('lpvHide').style.display = '';
+    lpvRender();
+  }catch(e){ sum.textContent = '❌ ' + (e.message||e); }
+  b.disabled = false;
+}
+function lpvClose(){ LPV = null; ['lpvDom','lpvSt','lpvHide'].forEach(i=>{ document.getElementById(i).style.display = 'none'; });
+  document.getElementById('lpvSum').textContent = ''; document.getElementById('lpvList').innerHTML = ''; }
+function lpvRender(){
+  if(!LPV) return;
+  const s = LPV.summary||{}, fd = document.getElementById('lpvDom').value, fs = document.getElementById('lpvSt').value;
+  const items = (LPV.items||[]).filter(it=>(!fd || it.domain===fd) && (!fs || (fs==='differs' ? (it.existing && !it.existing.same) : it.status===fs)));
+  document.getElementById('lpvSum').textContent = `ตรวจ ${s.patients||0} คน · มีผลแล็บในช่วง ${s.with_labs||0} คน · กฎออกการ์ด ${s.cards||0} ใบ — แสดง ${items.length} ใบ (ผลซ้อม ไม่ได้บันทึก)`;
+  document.getElementById('lpvList').innerHTML = items.length ? items.map(it=>`<div class="esa-item ${it.priority==='urgent'?'hold':'review'}" style="margin-top:8px">
+    <div>
+      <div class="esa-who">${esc(it.name||'')}<small>HN ${esc(it.hn||'')}</small>
+        <span class="esa-badge b-${it.status==='new'?'approved':'pending'}">${LPV_ST_ICON[it.status]||''} ${esc(it.status_th||it.status)}</span>
+        ${it.priority==='urgent'?'<span class="esa-badge b-rejected">🚨 ด่วน</span>':''}</div>
+      <div style="display:flex;gap:16px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <div class="esa-hb" style="font-size:1rem">${esc(it.trigger_text||'')}<small>${esc(it.domain_th)} · ${fmtDate(it.lab_date)}</small></div>
+        <div class="esa-dose"><b>${esc(it.action_th)}</b><span class="arrow">→</span><span class="new" style="white-space:pre-wrap">${esc(it.proposed||'')}</span></div>
+      </div>
+      <div class="esa-why" style="white-space:pre-wrap">${esc(it.rationale||'')}</div>
+      ${it.existing ? (it.existing.same ? '<div class="esa-why">⏳ ข้อเสนอที่ค้างอยู่มีข้อความตรงกับกฎปัจจุบัน</div>'
+        : `<div class="esa-why" style="white-space:pre-wrap;color:#b45309">⚠️ ข้อเสนอที่ค้างอยู่ (#${it.existing.id}) ใช้ข้อความเดิม: <b>${esc(it.existing.action_th||'')}</b> → ${esc(it.existing.proposed||'')}</div>`) : ''}
+    </div></div>`).join('') : '<div class="esa-empty">ไม่มีการ์ดตามตัวกรองนี้</div>';
 }
 /* 💊 7 ธ.ค. 2569 (ชุด 2 · ⚙️ ap_med_form): อนุมัติคำสั่งที่เป็นยา → เปิดฟอร์ม "ลงรายการยา" ให้แพทย์ยืนยันทุกช่องก่อน · สวิตช์ปิด = ทางเดิม */
 let LAB_FORM = false, LAB_FORM_ACTIONS = [], LAB_ITEMS = {}, MF = null;
