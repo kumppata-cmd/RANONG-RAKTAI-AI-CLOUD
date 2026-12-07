@@ -40,6 +40,8 @@ DEFAULTS = {
     "lab_ap_ferritin_mid": 500.0, "lab_ap_tsat_mid": 30.0, "lab_ap_iron_hb": 10.0,
     # 7 ธ.ค. 2569: เกณฑ์ของตาราง CKD-MBD (ใช้เมื่อเปิด ⚙️ lab_ap_mbd_table เท่านั้น)
     "lab_ap_ca_target_high": 9.5, "lab_ap_p_very_high": 7.0, "lab_ap_p_vitd_hold": 6.0,
+    # 7 ธ.ค. 2569: เกณฑ์บนของ 25(OH)D ตามช่วงอ้างอิงที่แพทย์กำหนด 30–100 (ใช้เมื่อเปิด ⚙️ lab_ap_vitd_table เท่านั้น)
+    "lab_ap_vitd_high": 100.0,
 }
 TEXT_DEFAULTS = {
     "lab_ap_iron_regimen": "Iron sucrose 100 mg IV หลังฟอก × 5 ครั้งติดต่อกัน แล้วตรวจ TSAT/Ferritin ซ้ำใน 4–8 สัปดาห์",
@@ -61,6 +63,41 @@ MBD_TEXT_DEFAULTS = {
                              " · ตรวจ Ca, P ซ้ำ 4 สัปดาห์ · ถ้า P ยังสูงให้เพิ่ม non-calcium binder ไม่เพิ่ม CaCO3"),
 }
 TEXT_DEFAULTS.update(MBD_TEXT_DEFAULTS)
+# 7 ธ.ค. 2569 (แพทย์กำหนด — เอกสาร Vitamin D ในผู้ป่วยฟอกเลือด: แนวทางสมาคมโรคไตฯ CKD-MBD 2565 + KDOQI):
+# ⚙️ lab_ap_vitd_table (ค่าเริ่ม off = กฎเดิมทุกอย่าง)
+TEXT_DEFAULTS["lab_ap_vitd_table"] = "off"
+VITD_NOTE = "ทบทวน Ca/P/PTH ร่วมด้วย · ค่า 25(OH)D ต่ำอย่างเดียวไม่ใช่ข้อบ่งชี้ calcitriol/active vitamin D"
+PTH_FOLLOWUP = "ติดตาม: Ca และ P ทุก 2 สัปดาห์ในเดือนแรก แล้วอย่างน้อยทุกเดือน · PTH ทุกเดือน 3 เดือน (ถึงเป้าแล้วทุก 3 เดือน)"
+PTH_KDOQI_REF = ("อ้างอิง KDOQI 2003 (calcitriol กิน ต่อครั้งฟอก · ต้องมี Ca < 9.5, P < 5.5, Ca×P < 55): "
+                 "PTH 300–600 → 0.5–1.5 mcg · 600–1,000 → 1–4 mcg · > 1,000 → 3–7 mcg (Ca < 10)")
+
+
+def vitd_table_on(p):
+    return str((p or {}).get("lab_ap_vitd_table", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+
+
+def vitd_by_table(vitd, ca_c, p):
+    """กฎ 25(OH)D ตามเอกสารที่แพทย์กำหนด (7 ธ.ค. 2569) → ข้อเสนอ 1 รายการ หรือ None
+    ต่ำ (< ต่ำ) + Ca ไม่สูง → natural vitamin D (ข้อความ "วิตามินดีต่ำ") · ต่ำ + Ca > Ca สูง → ชะลอ (ไม่เสนอยา)
+    สูง (> สูง) → หยุดเพิ่ม natural vitamin D + ทบทวน · ร่วมกับ Ca สูง → ลด/หยุด active vitamin D"""
+    if vitd is None:
+        return None
+    lo, hi, ca_hi = p["lab_ap_vitd_low"], p["lab_ap_vitd_high"], p["lab_ap_ca_high"]
+    Ca_hi = ca_c is not None and ca_c > ca_hi
+    trig = f"VitD {vitd:g}" + (f" / Ca {ca_c:g}" if Ca_hi else "")
+    if vitd < lo:
+        if Ca_hi:
+            return {"domain": "vitd", "action": "vitd_review", "proposed": "ชะลอ natural vitamin D (D2/D3) จนกว่า Ca จะกลับสู่เกณฑ์ แล้วประเมินใหม่",
+                    "rationale": f"25-OH vitamin D {vitd:g} ng/mL — ต่ำ (< {lo:g}) แต่ Ca {ca_c:g} สูง (> {ca_hi:g})", "priority": "routine", "trigger_text": trig}
+        return {"domain": "vitd", "action": "vitd_supp", "proposed": p["lab_ap_vitd_regimen"],
+                "rationale": f"25-OH vitamin D {vitd:g} ng/mL — ต่ำ (< {lo:g}) · เป้าหมาย > {lo:g}\n{VITD_NOTE}", "priority": "routine", "trigger_text": trig}
+    if vitd > hi:
+        return {"domain": "vitd", "action": "vitd_review",
+                "proposed": "หยุดเพิ่ม natural vitamin D (D2/D3) · ทบทวนวิตามิน/อาหารเสริม/ยาฉีดที่มีวิตามินดีทั้งหมด · ตรวจ Ca, P, 25(OH)D ซ้ำ"
+                            + ("\nCa สูงร่วม: ลด/หยุด active vitamin D · ทบทวน calcium supplement/binder และ dialysate calcium" if Ca_hi else ""),
+                "rationale": f"25-OH vitamin D {vitd:g} ng/mL — สูงกว่าช่วงอ้างอิง (> {hi:g})" + (f" ร่วมกับ Ca {ca_c:g} สูง" if Ca_hi else "")
+                             + "\n\"วิตามินดีสูง\" ไม่ได้แปลว่า PTH ต่ำ — ดูแนวโน้ม PTH แยกต่างหาก", "priority": "routine", "trigger_text": trig}
+    return None
 MBD_CAUTION = "⚠️ ระบบไม่ทราบ vascular calcification และยาที่ใช้อยู่จริง — ตรวจรายการยา/calcium load ก่อนอนุมัติ"
 
 
@@ -222,7 +259,7 @@ DOMAIN_TH = {"iron": "เหล็ก", "mbd": "Ca/P/PTH", "vitd": "วิตา
 ACTION_TH = {
     "iron_iv": "ให้เหล็ก IV", "iron_hold": "งดเหล็ก", "binder_up": "เพิ่ม/เริ่ม binder", "binder_hold": "ลด/งด binder",
     "ca_review": "ทบทวน Ca", "pth_treat": "รักษา PTH สูง", "vitd_active_hold": "ลด/งด active vit D",
-    "vitd_supp": "เสริมวิตามินดี", "hbv_booster": "ฉีด HBV booster", "hbsag_pos": "HBsAg บวก — ทบทวน", "hcv_pos": "anti-HCV บวก — ส่งต่อ",
+    "vitd_supp": "เสริมวิตามินดี", "vitd_review": "ทบทวนวิตามินดี", "hbv_booster": "ฉีด HBV booster", "hbsag_pos": "HBsAg บวก — ทบทวน", "hcv_pos": "anti-HCV บวก — ส่งต่อ",
 }
 
 
@@ -326,7 +363,11 @@ def evaluate(labs: dict, p: dict | None = None, context: dict | None = None) -> 
     if _mbd_tbl:                                           # 7 ธ.ค. 2569: ตาราง CKD-MBD ที่แพทย์กำหนด (⚙️ lab_ap_mbd_table) — การ์ดใบเดียว
         _mt = mbd_by_table(phos, ca_c, pth, p, trig_m)
         if _mt:
+            if vitd_table_on(p) and _mt["action"] == "pth_treat" and _mt["proposed"].split("\n")[0] == p["lab_ap_pth_regimen"]:
+                _mt["proposed"] += f"\n{PTH_FOLLOWUP}"       # เริ่ม/เพิ่ม active vitamin D → ข้อความติดตามผล + ช่วงขนาดอ้างอิง
+                _mt["rationale"] += f"\n{PTH_KDOQI_REF}"
             out.append(_mt)
+        _ca_c_keep = ca_c
         phos = ca_c = pth = None                           # ข้ามกฎเดิมด้านล่าง (ค่าเหล่านี้ไม่ถูกใช้หลังบล็อก MBD)
     if phos is not None and phos > p["lab_ap_p_high"]:
         out.append({"domain": "mbd", "action": "binder_up", "proposed": p["lab_ap_binder_regimen"],
@@ -350,7 +391,11 @@ def evaluate(labs: dict, p: dict | None = None, context: dict | None = None) -> 
                     "rationale": f"{trig_m} — PTH ต่ำ (< {p['lab_ap_pth_low']:g})", "priority": "routine", "trigger_text": trig_m})
 
     # ── vit D ──
-    if vitd is not None and vitd < p["lab_ap_vitd_low"]:
+    if vitd_table_on(p):                                   # 7 ธ.ค. 2569: เอกสาร Vitamin D ที่แพทย์กำหนด (⚙️ lab_ap_vitd_table)
+        _vt = vitd_by_table(vitd, _ca_c_keep if _mbd_tbl else ca_c, p)
+        if _vt:
+            out.append(_vt)
+    elif vitd is not None and vitd < p["lab_ap_vitd_low"]:
         out.append({"domain": "vitd", "action": "vitd_supp", "proposed": p["lab_ap_vitd_regimen"],
                     "rationale": f"25-OH vitamin D {vitd:g} ng/mL — ต่ำ (< {p['lab_ap_vitd_low']:g})", "priority": "routine",
                     "trigger_text": f"VitD {vitd:g}"})

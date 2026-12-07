@@ -661,6 +661,17 @@
     <div class="setting-desc">เปิดแล้ว: P สูง → binder (Ca &gt; 9.5 หรือ PTH ต่ำ = ชนิดไม่มีแคลเซียม · นอกนั้น = ข้อความ "ฟอสเฟตสูง") + คำแนะนำต่อท้าย · P &gt; 7 เพิ่มทบทวนการฟอก · PTH สูงร่วมกับ P &gt; 6 = hold active vitamin D · Ca &gt; "Ca สูง" → ลด/หยุด binder ชนิดแคลเซียม + active vitamin D · Ca 9.5 ถึง "Ca สูง" → ลด binder ชนิดแคลเซียม · Ca ต่ำ → ประเมินก่อนแก้ · ระบบไม่ทราบ vascular calcification · มีผลกับข้อเสนอใหม่เท่านั้น</div>
   </div>
   <div class="form-group">
+    <label>☀️ Vitamin D ตามเอกสาร 25(OH)D ต่ำ/สูง (7 ธ.ค. 2569)</label>
+    <div style="display:flex;gap:4px"><select class="form-control" id="setting_lab_ap_vitd_table"><option value="off">ปิด — กฎเดิม: 25(OH)D ต่ำ = เสนอวิตามินดีทุกราย (ค่าเริ่มต้น)</option><option value="on">เปิด — ต่ำ + Ca ไม่สูง = natural vitamin D · ต่ำ + Ca สูง = ชะลอ · สูงกว่าเกณฑ์บน = หยุดเพิ่ม + ทบทวน</option></select>
+    <button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('lab_ap_vitd_table')">💾</button></div>
+    <div class="setting-status" id="status_lab_ap_vitd_table"></div>
+    <div style="font-size:.74rem;color:var(--fg-muted);margin-top:6px">25(OH)D สูง (ng/mL) — เกณฑ์บนของช่วงอ้างอิง</div>
+    <div style="display:flex;gap:4px"><input type="number" step="any" class="form-control" id="setting_lab_ap_vitd_high" placeholder="100">
+    <button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('lab_ap_vitd_high')">💾</button></div>
+    <div class="setting-status" id="status_lab_ap_vitd_high"></div>
+    <div class="setting-desc">เกณฑ์ต่ำใช้ช่อง "VitD ต่ำ" ด้านบน · เปิดแล้วการ์ด "รักษา PTH สูง" ที่เสนอ active vitamin D (เมื่อเปิด CKD-MBD ตามตาราง) จะมีบรรทัดติดตามผลและช่วงขนาดอ้างอิง KDOQI · ค่า 25(OH)D ต่ำอย่างเดียวไม่ทำให้ระบบเสนอ calcitriol · มีผลกับข้อเสนอใหม่เท่านั้น</div>
+  </div>
+  <div class="form-group">
     <label>ข้อความคำสั่งที่จะเสนอ (regimen ของคลินิก — แก้ให้ตรงกับที่ใช้จริง)</label>
     {% for key, label in [('lab_ap_iron_regimen','เหล็ก IV'), ('lab_ap_iron_regimen2','เหล็ก IV (ferritin 201–500 · ใช้เมื่อเปิดเกณฑ์ตามตาราง)'), ('lab_ap_binder_regimen','ฟอสเฟตสูง'), ('lab_ap_binder_nonca_regimen','ฟอสเฟตสูง — binder ชนิดไม่มีแคลเซียม (ใช้เมื่อเปิด CKD-MBD ตามตาราง)'), ('lab_ap_binder_advice','คำแนะนำต่อท้ายคำสั่ง binder (ใช้เมื่อเปิด CKD-MBD ตามตาราง)'), ('lab_ap_pth_regimen','PTH สูง'), ('lab_ap_vitd_regimen','วิตามินดีต่ำ'), ('lab_ap_hbv_regimen','anti-HBs ต่ำ')] %}
     <div style="margin-top:6px"><div style="font-size:.74rem;color:var(--fg-muted)">{{ label }}</div>
