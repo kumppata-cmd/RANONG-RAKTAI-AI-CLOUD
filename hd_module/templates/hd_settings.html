@@ -647,8 +647,15 @@
     </div>
   </div>
   <div class="form-group">
+    <label>🩸 เกณฑ์ให้เหล็กตามตาราง Ferritin + TSAT + Hb (7 ธ.ค. 2569)</label>
+    <div style="display:flex;gap:4px"><select class="form-control" id="setting_lab_ap_iron_tiers"><option value="off">ปิด — กฎเดิม: เสนอเหล็กเมื่อ ferritin ต่ำ หรือ TSAT ต่ำ (ค่าเริ่มต้น)</option><option value="on">เปิด — ตามตาราง: ≤200 ชุดเต็ม · 201–500 ดู Hb&lt;10 + TSAT≤30 · 501–800 ไม่เสนออัตโนมัติ · เกินเกณฑ์สูง = งด</option></select>
+    <button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('lab_ap_iron_tiers')">💾</button></div>
+    <div class="setting-status" id="status_lab_ap_iron_tiers"></div>
+    <div class="setting-desc">เปิดแล้ว: Ferritin ≤ "Ferritin ต่ำ" → ข้อความ "เหล็ก IV" · Ferritin ถึง 500 และ (Hb &lt; 10 + TSAT ≤ 30 หรือ TSAT ≤ "TSAT ต่ำ") → ข้อความ "เหล็ก IV (ferritin 201–500)" · 501 ถึง "Ferritin สูง" ไม่เสนอ (พิจารณารายคน) · เกิน "Ferritin สูง" หรือ "TSAT สูง" → งดเหล็ก · Hb ใช้ค่าที่วัดจริงจากผลแล็บ · มีผลกับข้อเสนอใหม่เท่านั้น ข้อเสนอที่ค้างอยู่ไม่เปลี่ยน</div>
+  </div>
+  <div class="form-group">
     <label>ข้อความคำสั่งที่จะเสนอ (regimen ของคลินิก — แก้ให้ตรงกับที่ใช้จริง)</label>
-    {% for key, label in [('lab_ap_iron_regimen','เหล็ก IV'), ('lab_ap_binder_regimen','ฟอสเฟตสูง'), ('lab_ap_pth_regimen','PTH สูง'), ('lab_ap_vitd_regimen','วิตามินดีต่ำ'), ('lab_ap_hbv_regimen','anti-HBs ต่ำ')] %}
+    {% for key, label in [('lab_ap_iron_regimen','เหล็ก IV'), ('lab_ap_iron_regimen2','เหล็ก IV (ferritin 201–500 · ใช้เมื่อเปิดเกณฑ์ตามตาราง)'), ('lab_ap_binder_regimen','ฟอสเฟตสูง'), ('lab_ap_pth_regimen','PTH สูง'), ('lab_ap_vitd_regimen','วิตามินดีต่ำ'), ('lab_ap_hbv_regimen','anti-HBs ต่ำ')] %}
     <div style="margin-top:6px"><div style="font-size:.74rem;color:var(--fg-muted)">{{ label }}</div>
       <div style="display:flex;gap:4px"><input type="text" class="form-control" id="setting_{{ key }}" placeholder="ว่าง = ค่าเริ่มต้น">
       <button class="btn btn-primary" style="padding:4px 8px" onclick="saveSetting('{{ key }}')">💾</button></div>

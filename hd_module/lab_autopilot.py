@@ -36,6 +36,8 @@ DEFAULTS = {
     "lab_ap_antihbs_low": 10.0,
     # cadence
     "lab_ap_min_interval_days": 28.0, "lab_ap_lookback_days": 45.0,
+    # 7 ธ.ค. 2569: เกณฑ์ชั้นกลางของตารางเหล็ก (ใช้เมื่อเปิด ⚙️ lab_ap_iron_tiers เท่านั้น)
+    "lab_ap_ferritin_mid": 500.0, "lab_ap_tsat_mid": 30.0, "lab_ap_iron_hb": 10.0,
 }
 TEXT_DEFAULTS = {
     "lab_ap_iron_regimen": "Iron sucrose 100 mg IV หลังฟอก × 5 ครั้งติดต่อกัน แล้วตรวจ TSAT/Ferritin ซ้ำใน 4–8 สัปดาห์",
@@ -43,7 +45,53 @@ TEXT_DEFAULTS = {
     "lab_ap_pth_regimen": "เริ่ม/เพิ่ม calcitriol 0.25–0.5 mcg หลังฟอก หรือ cinacalcet 25 mg/วัน (ถ้า Ca ไม่ต่ำ)",
     "lab_ap_vitd_regimen": "Vitamin D2 20,000 IU สัปดาห์ละครั้ง × 8 สัปดาห์ แล้วตรวจซ้ำ",
     "lab_ap_hbv_regimen": "HBV vaccine booster 40 mcg IM 1 เข็ม แล้วตรวจ anti-HBs ซ้ำใน 1–2 เดือน",
+    # 7 ธ.ค. 2569 (แพทย์กำหนด "ให้เหล็กตามนี้" — ตารางสรุปแนวทางสมาคมโรคไตฯ พ.ศ. 2564):
+    # ⚙️ lab_ap_iron_tiers (ค่าเริ่ม off = กฎเดิมทุกอย่าง) · regimen2 = ชั้น ferritin 201–500
+    "lab_ap_iron_tiers": "off",
+    "lab_ap_iron_regimen2": "Iron sucrose 100 mg IV หลังฟอก ทุก 2–4 สัปดาห์ (100–200 mg/เดือน) แล้วตรวจ Ferritin/TSAT ซ้ำ",
 }
+IRON_CAUTION = "⚠️ ก่อนให้: ไม่มีการติดเชื้อรุนแรง/สงสัย CRBSI · ไม่มีประวัติแพ้เหล็ก · ไม่ให้เกิน 2 รอบฟอกติดกัน"
+
+
+def iron_tiers_on(p):
+    return str((p or {}).get("lab_ap_iron_tiers", "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+
+
+def iron_by_table(fer, tsat, hb, p):
+    """กฎเหล็กตามตารางที่แพทย์กำหนด (7 ธ.ค. 2569) → ข้อเสนอ 1 รายการ หรือ None
+    หยุด     : ferritin > สูง (800) หรือ TSAT > สูง (40)
+    ≤ 200    : เหล็ก IV ชุดเต็ม (regimen) — รวมกรณี TSAT 21–40% (แพทย์สั่ง "ใช้แบบเดิม")
+    201–500  : Hb < 10 และ TSAT ≤ 30 → regimen2 · TSAT ≤ 20 (Hb ≥ 10/ไม่ทราบ) → regimen2 (แบบเดิม: TSAT ต่ำ = เสนอ)
+    501–800  : ไม่เสนออัตโนมัติ (พิจารณารายคน)
+    ไม่มี ferritin : TSAT ≤ 20 → ชุดเต็ม (แบบเดิม)"""
+    if fer is None and tsat is None:
+        return None
+    trig = " / ".join(x for x in (f"Ferritin {fer:g}" if fer is not None else "", f"TSAT {tsat:g}%" if tsat is not None else "",
+                                  f"Hb {hb:g}" if hb is not None else "") if x)
+    hi_f, hi_t, lo_f, lo_t = p["anemia_ferritin_high"], p["lab_ap_tsat_high"], p["anemia_ferritin_low"], p["anemia_tsat_low"]
+    mid_f, mid_t, hb_thr = p["lab_ap_ferritin_mid"], p["lab_ap_tsat_mid"], p["lab_ap_iron_hb"]
+
+    def give(regimen, why):
+        return {"domain": "iron", "action": "iron_iv", "proposed": regimen, "rationale": f"{trig} — {why}\n{IRON_CAUTION}",
+                "priority": "routine", "trigger_text": trig}
+    if (fer is not None and fer > hi_f) or (tsat is not None and tsat > hi_t):
+        return {"domain": "iron", "action": "iron_hold", "proposed": "งดเหล็ก IV จนกว่าจะตรวจซ้ำ",
+                "rationale": f"{trig} — เกินเกณฑ์ (ferritin > {hi_f:g} หรือ TSAT > {hi_t:g}%) ทบทวนเหล็กเกิน/การติดเชื้อ/การอักเสบ",
+                "priority": "routine", "trigger_text": trig}
+    if fer is None:
+        return give(p["lab_ap_iron_regimen"], f"TSAT ≤ {lo_t:g}% (ไม่มีค่า ferritin)") if tsat <= lo_t else None
+    if fer <= lo_f:
+        if tsat is not None and tsat <= lo_t:
+            return give(p["lab_ap_iron_regimen"], f"ขาดเหล็กแท้ (ferritin ≤ {lo_f:g} และ TSAT ≤ {lo_t:g}%) — ให้เหล็ก IV ก่อนเริ่ม/เพิ่ม ESA")
+        return give(p["lab_ap_iron_regimen"], f"ferritin ≤ {lo_f:g}" + (f" (TSAT {tsat:g}%)" if tsat is not None else " (ไม่มีค่า TSAT)"))
+    if fer <= mid_f:
+        if tsat is not None and tsat <= mid_t and hb is not None and hb < hb_thr:
+            return give(p["lab_ap_iron_regimen2"], f"ferritin {lo_f:g}–{mid_f:g} + Hb < {hb_thr:g} + TSAT ≤ {mid_t:g}% (functional iron deficiency)")
+        if tsat is not None and tsat <= lo_t:
+            return give(p["lab_ap_iron_regimen2"], f"ferritin {lo_f:g}–{mid_f:g} + TSAT ≤ {lo_t:g}%"
+                        + (f" (Hb {hb:g} ≥ {hb_thr:g})" if hb is not None else " (ไม่มีค่า Hb ที่วัดจริง)"))
+        return None
+    return None                                            # 501–800: ไม่เสนออัตโนมัติ
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS hd_lab_proposals (
@@ -150,7 +198,11 @@ def evaluate(labs: dict, p: dict | None = None, context: dict | None = None) -> 
     hbsag, antihbs, antihcv = _positive(labs.get("hbsag")), _f(labs.get("antihbs")), _positive(labs.get("antihcv"))
 
     # ── iron ──
-    if fer is not None or tsat is not None:
+    if iron_tiers_on(p):                                   # 7 ธ.ค. 2569: ตารางที่แพทย์กำหนด (⚙️ lab_ap_iron_tiers)
+        _it = iron_by_table(fer, tsat, _f(labs.get("hb")), p)
+        if _it:
+            out.append(_it)
+    elif fer is not None or tsat is not None:
         trig = " / ".join(x for x in (f"Ferritin {fer:g}" if fer is not None else "", f"TSAT {tsat:g}%" if tsat is not None else "") if x)
         if (fer is not None and fer > p["anemia_ferritin_high"]) or (tsat is not None and tsat > p["lab_ap_tsat_high"]):
             out.append({"domain": "iron", "action": "iron_hold", "proposed": "งดเหล็ก IV จนกว่าจะตรวจซ้ำ",
@@ -244,9 +296,19 @@ def generate(conn, proto: dict | None = None) -> list[dict]:
         cur.execute(CREATE_SQL)
         cur.execute("SELECT id, hn, patient_name FROM hd_patient_mapping WHERE is_active = TRUE ORDER BY id")
         patients = cur.fetchall()
+        hb_by_pid = {}
+        if iron_tiers_on(p):                               # Hb ที่วัดจริง (แหล่งเดียวกับ Anemia Center) — อ่านไม่ได้ = ไม่มี Hb (กฎยังทำงาน)
+            try:
+                from . import hb_source as _hs
+                _pts, _ = _hs.measured(cur, [x[0] for x in patients], since=since, savepoint=True)
+                hb_by_pid = {k: v[-1]["hb"] for k, v in _pts.items() if v}
+            except Exception as e:  # noqa: BLE001
+                logger.info("lab autopilot: hb unavailable: %s", type(e).__name__)
         for pid, hn, name in patients:
             try:
                 labs, dates = _latest_labs(cur, pid, since)
+                if labs and pid in hb_by_pid:
+                    labs["hb"] = hb_by_pid[pid]
             except Exception as e:  # noqa: BLE001 — hd_labs อาจยังไม่มีคอลัมน์บางตัวในบางสภาพแวดล้อม
                 conn.rollback()
                 logger.info("lab autopilot: labs unavailable for %s: %s", hn, e)
