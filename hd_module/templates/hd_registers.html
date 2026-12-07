@@ -89,24 +89,31 @@ function rgVaccines(d){
   rgVacEditId = null;
   h += '<div class="rg-card"><div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><div class="rg-h">รายชื่อ</div>' +
     '<select id="vFilter" class="form-control" style="width:auto" onchange="rgVacRows()"><option value="due">เลยกำหนด / ใกล้ครบ</option><option value="all">ทุกคน</option><option value="none">ยังไม่มีประวัติ</option></select></div>' +
-    '<div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>ผู้ป่วย</th>' + Object.keys(V).filter(k => k !== 'other').map(k => '<th>' + rgEsc(V[k]) + '</th>').join('') + '<th>รายการ</th></tr></thead><tbody id="vRows"></tbody></table></div></div>';
-  setTimeout(rgVacRows, 0);
+    '<div style="overflow-x:auto"><table class="rg-table"><thead><tr><th>ผู้ป่วย</th>' + Object.keys(V).filter(k => k !== 'other').map(k => '<th>' + rgEsc(V[k]) + '</th>').join('') + '</tr></thead><tbody id="vRows"></tbody></table></div></div>';
+  setTimeout(() => { const el = document.getElementById('vFilter'); if(el) el.value = rgVacFilter; rgVacRows(); }, 0);   /* จำตัวกรองเดิมหลังบันทึก/แก้ไข */
   return h;
 }
 function rgVacRows(){
-  const d = rgData, V = d.vaccines, f = rgVal('vFilter') || 'due', cols = Object.keys(V).filter(k => k !== 'other');
+  const d = rgData, V = d.vaccines, f = (rgVacFilter = rgVal('vFilter') || rgVacFilter), cols = Object.keys(V).filter(k => k !== 'other');
   const rows = d.rows.filter(r => f === 'all' || (f === 'due' && (r.worst === 'overdue' || r.worst === 'soon')) || (f === 'none' && r.worst === 'none'));
-  document.getElementById('vRows').innerHTML = rows.map(r => '<tr><td><b>' + rgEsc(r.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(r.hn) + '</div></td>' +
+  document.getElementById('vRows').innerHTML = rows.map(r => '<tr><td><b>' + rgEsc(r.name || '-') + '</b><div class="rg-sub">HN ' + rgEsc(r.hn) + '</div>' + rgVacList(r, V) + '</td>' +
     cols.map(k => { const s = r.status[k]; return '<td>' + (s ? rgD(s.last) + ' <span class="rg-sub">(' + s.doses + ' เข็ม)</span>' + (s.due ? '<div class="rg-sub">ครบ ' + rgD(s.due) + ' ' + rgPill(s.state) + '</div>' : '') : '-') + '</td>'; }).join('') +
-    '<td>' + (r.records.length ? '<details><summary class="rg-sub">' + r.records.length + ' รายการ</summary>' + r.records.map(x => '<div class="rg-sub">' + rgD(x.given_date) + ' ' + rgEsc(V[x.vaccine] || x.vaccine) + (x.dose_no ? ' เข็ม ' + x.dose_no : '') + (x.place ? ' · ' + rgEsc(x.place) : '') + (x.notes ? ' · ' + rgEsc(x.notes) : '') + rgVacBtns(r.hn, x) + '</div>').join('') + '</details>' : '-') + '</td></tr>').join('') ||
-    '<tr><td colspan="' + (cols.length + 2) + '" class="rg-sub">ไม่มีรายการตามตัวกรอง</td></tr>';
+    '</tr>').join('') ||
+    '<tr><td colspan="' + (cols.length + 1) + '" class="rg-sub">ไม่มีรายการตามตัวกรอง</td></tr>';
 }
 /* 7 ธ.ค. 2569 (แพทย์อนุมัติ): แก้ไข / เอาออก รายการวัคซีนที่ลงผิด — แพทย์/แอดมิน · ไม่ลบจริง (รายการเดิมถูกซ่อน) */
-let rgVacEditId = null;
+let rgVacEditId = null, rgVacFilter = 'due';
 function rgVacBtns(hn, x){
   if(!rgCanHide()) return '';
-  return ' <a href="#" onclick="rgVacEdit(\'' + rgEsc(hn) + '\',' + x.id + ');return false" class="rg-sub">✏️ แก้ไข</a>' +
-         ' <a href="#" onclick="rgHide(\'vaccines\',' + x.id + ');return false" class="rg-sub">🗑 เอาออก</a>';
+  return '<div style="margin:3px 0 6px"><button type="button" class="btn btn-secondary btn-sm" onclick="rgVacEdit(\'' + rgEsc(hn) + '\',' + x.id + ')">✏️ แก้ไข</button> ' +
+         '<button type="button" class="btn btn-secondary btn-sm" onclick="rgHide(\'vaccines\',' + x.id + ')">🗑 เอาออก</button></div>';
+}
+/* 7 ธ.ค. 2569: รายการรายเข็มอยู่ใต้ชื่อผู้ป่วย (เดิมอยู่คอลัมน์ท้ายตาราง ต้องเลื่อนขวา หาไม่เจอบนมือถือ) */
+function rgVacList(r, V){
+  if(!r.records.length) return '';
+  return '<details style="margin-top:4px"><summary class="rg-sub" style="cursor:pointer">📋 ' + r.records.length + ' รายการ' + (rgCanHide() ? ' · แก้ไข / เอาออก' : '') + '</summary>' +
+    r.records.map(x => '<div class="rg-sub" style="margin-top:4px">' + rgD(x.given_date) + ' ' + rgEsc(V[x.vaccine] || x.vaccine) + (x.dose_no ? ' เข็ม ' + x.dose_no : '') +
+      (x.next_due ? ' · ครบ ' + rgD(x.next_due) : '') + (x.place ? ' · ' + rgEsc(x.place) : '') + (x.notes ? ' · ' + rgEsc(x.notes) : '') + rgVacBtns(r.hn, x) + '</div>').join('') + '</details>';
 }
 function rgVacEdit(hn, id){
   let rec = null; (rgData.rows || []).forEach(r => (r.records || []).forEach(x => { if(x.id === id) rec = x; }));
