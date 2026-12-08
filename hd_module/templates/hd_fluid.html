@@ -43,6 +43,21 @@ input.hnedit{width:72px;font-size:.78rem;padding:2px 4px;border:1px solid var(--
   <div class="scroll"><table class="fl-table" id="impTable"></table></div>
 </div>
 
+<!-- 8 ธ.ค. 2569 (แพทย์อนุมัติ): 🔎 วิเคราะห์สาเหตุน้ำ/DW รายคน + ตัวชี้วัด 4 ตัว — อ่านอย่างเดียว -->
+<div class="fl-box" id="faBox">
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <b>🔎 วิเคราะห์สาเหตุน้ำ / Dry weight รายคน</b>
+    <select id="faDays" class="form-control" style="width:auto;max-width:100%"><option value="21">3 สัปดาห์ล่าสุด</option><option value="30">30 วัน</option><option value="60">60 วัน</option><option value="90">90 วัน</option></select>
+    <button class="btn btn-primary" id="faBtn" onclick="faRun()">วิเคราะห์</button>
+    <button class="btn btn-secondary" onclick="lgPreview()">💬 เตือนช่วงเว้น 2 วัน: วันนี้ส่งถึงกี่คน</button>
+  </div>
+  <div style="font-size:.74rem;color:var(--fg-muted);margin-top:4px">อ่านอย่างเดียว ไม่บันทึก ไม่ส่ง LINE ไม่แก้ DW/เป้า UF · เป็นข้อสังเกตจากข้อมูลรอบฟอก แพทย์เป็นผู้ตัดสิน · เฉพาะแพทย์/ผู้ดูแล</div>
+  <div id="lgOut" style="font-size:.8rem;margin-top:6px;white-space:pre-wrap"></div>
+  <div id="faKpi" style="margin-top:8px"></div>
+  <div class="fl-stats" id="faGroups" style="margin-top:8px"></div>
+  <div class="scroll" id="faWrap" style="display:none"><table class="fl-table" id="faTbl"></table></div>
+</div>
+
 <div class="fl-stats" id="stats"></div>
 <div id="lim" style="font-size:.74rem;color:var(--fg-muted);margin-bottom:8px"></div>
 <div class="fl-box" style="padding:0"><div class="scroll"><table class="fl-table" id="tbl"><tr><td style="padding:20px;text-align:center;color:var(--fg-muted)">กำลังโหลด…</td></tr></table></div></div>
@@ -130,6 +145,53 @@ async function flCommit(){
   }catch(e){ alert('ผิดพลาด: '+(e.message||e)); btn.disabled=false; btn.textContent='✅ ยืนยันบันทึก'; }
 }
 function impClose(){ document.getElementById('impBox').style.display='none'; IMP=null; const b=document.getElementById('impCommitBtn'); b.style.display=''; b.disabled=false; b.textContent='✅ ยืนยันบันทึก'; }
+/* 🔎 8 ธ.ค. 2569: วิเคราะห์สาเหตุน้ำ/DW (GET /fluid/audit — อ่านอย่างเดียว) */
+let FA = null, FAF = '';
+const FA_ICON = {gain:'🥤', dw_low:'⬆️', dw_high:'⬇️', time:'⏱', carry:'🧱', ok:'✅', nodata:'⚪'};
+function pc(v){ return v==null?'—':v+'%'; }
+async function faRun(){
+  const b = document.getElementById('faBtn'); b.disabled = true; document.getElementById('faKpi').textContent = 'กำลังวิเคราะห์…';
+  try{
+    const r = await hdFetch('/hd/api/v1/fluid/audit?days=' + document.getElementById('faDays').value); const d = await r.json();
+    if(r.status===403) throw new Error('เฉพาะแพทย์/ผู้ดูแล');
+    if(!r.ok) throw new Error(d.error||r.status);
+    FA = d; FAF = ''; faRender();
+  }catch(e){ document.getElementById('faKpi').textContent = '❌ ' + (e.message||e); }
+  b.disabled = false;
+}
+function faRender(){
+  if(!FA) return;
+  const k = FA.kpi.total, mx = FA.limits.uf_rate_max;
+  const wk = (FA.kpi.weeks||[]).map(w=>`<tr><td>${dTH(w.week_start)}</td><td>${w.sessions}</td><td>${pc(w.over_ceiling_pct)}</td><td>${pc(w.idwg_pct_mean)}</td><td>${pc(w.idh_pct)}</td><td>${pc(w.reached_dw_pct)}</td></tr>`).join('');
+  document.getElementById('faKpi').innerHTML = `<div style="font-size:.8rem;margin-bottom:4px">${dTH(FA.since)} – ${dTH(FA.until)} · ${k.sessions} รอบ · ${FA.patients.length} คน${FA.multi_cause?` · มีมากกว่า 1 สาเหตุ ${FA.multi_cause} คน`:''}</div>
+    <table class="fl-table" style="max-width:640px"><tr><th>สัปดาห์เริ่ม</th><th>รอบ</th><th>เป้า UF เกิน ${mx} mL/kg/ชม.</th><th>น้ำหนักขึ้นเฉลี่ย (% DW)</th><th>ความดันตก</th><th>หลังฟอกถึง DW</th></tr>${wk}
+    <tr style="font-weight:700"><td>รวม</td><td>${k.sessions}</td><td>${pc(k.over_ceiling_pct)}</td><td>${pc(k.idwg_pct_mean)}</td><td>${pc(k.idh_pct)}</td><td>${pc(k.reached_dw_pct)}</td></tr></table>`;
+  document.getElementById('faGroups').innerHTML = [['', `ทั้งหมด <b>${FA.patients.length}</b>`]].concat(Object.keys(FA.groups).filter(g=>FA.groups[g]).map(g=>[g, `${FA_ICON[g]||''} ${esc(FA.groups_th[g])} <b>${FA.groups[g]}</b>`]))
+    .map(([g,t])=>`<span class="fl-stat ${FAF===g?'on':''}" onclick="FAF='${g}';faRender()">${t}</span>`).join('');
+  const rows = FA.patients.filter(c=>!FAF || c.groups.includes(FAF));
+  document.getElementById('faWrap').style.display = '';
+  document.getElementById('faTbl').innerHTML = '<tr><th>ผู้ป่วย</th><th>กลุ่ม</th><th>รอบ</th><th>น้ำหนักขึ้น</th><th>อัตราตามแผน</th><th>หลังฟอก − DW</th><th>ความดันตก</th><th>ข้อสังเกต</th></tr>' +
+    (rows.length ? rows.map((c,i)=>`<tr class="${c.primary==='ok'||c.primary==='nodata'?'p0':(c.primary==='gain'||c.primary==='dw_low'?'p3':'p2')}">
+      <td><b>${esc(c.name||'')}</b><br><span style="color:var(--fg-muted)">HN ${esc(c.hn||'')} · DW ${f1(c.dw)} · ${c.hours} ชม.</span></td>
+      <td>${c.groups.map((g,j)=>`<span class="tag">${FA_ICON[g]||''} ${esc(c.groups_th[j])}</span>`).join('')}</td>
+      <td>${c.n}</td>
+      <td>${c.idwg_kg==null?'—':`${f1(c.idwg_kg)} กก.<br><span class="${c.idwg_pct>FA.limits.audit_idwg_pct?'lo':''}">${c.idwg_pct}%</span>`}</td>
+      <td>${c.plan_rate==null?'—':`<span class="${c.plan_rate>mx?'lo':''}">${c.plan_rate}</span><br><span style="color:var(--fg-muted)">เกิน ${c.over_ceiling}/${c.n_rate}</span>`}</td>
+      <td>${c.post_minus_dw==null?'—':`${c.post_minus_dw>0?'+':''}${c.post_minus_dw} กก.<br><span style="color:var(--fg-muted)">ถึง ${c.reached_dw}/${c.n_post}</span>`}</td>
+      <td>${c.idh==null?'—':c.idh+'/'+c.n}</td>
+      <td style="min-width:220px">${(c.suggestions||[]).map(t=>'• '+esc(t)).join('<br>')}${c.note?`<br><a href="#" onclick="faNote(${FA.patients.indexOf(c)});return false">📄 ข้อความสรุปสำหรับผู้ป่วย/ญาติ</a><pre id="faNote${FA.patients.indexOf(c)}" style="display:none;white-space:pre-wrap;font:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;margin:4px 0"></pre>`:''}</td></tr>`).join('')
+      : '<tr><td colspan="8" style="padding:14px;text-align:center;color:var(--fg-muted)">ไม่มีรายการ</td></tr>');
+}
+function faNote(i){ const el = document.getElementById('faNote'+i); if(!el) return; el.textContent = FA.patients[i].note; el.style.display = el.style.display==='none' ? '' : 'none'; }
+async function lgPreview(){
+  const o = document.getElementById('lgOut'); o.textContent = 'กำลังตรวจ…';
+  try{
+    const r = await hdFetch('/hd/api/v1/aftercare/long-gap/preview'); const d = await r.json();
+    if(r.status===403) throw new Error('เฉพาะแพทย์/ผู้ดูแล');
+    if(!r.ok) throw new Error(d.error||r.status);
+    o.textContent = `สวิตช์ ⚙️ เตือนช่วงเว้น 2 วัน: ${d.switch_on?'เปิด':'ปิด'} · วันนี้เข้าเงื่อนไข ${d.due} คน (ฟอกเสร็จวันนี้ + แพทย์เห็นชอบงบน้ำแล้ว + รอบถัดไปห่าง ≥ 3 วัน) → ส่งได้ ${d.sent} · ไม่ได้ผูก LINE ${d.no_line} · ไม่ยินยอม ${d.blocked} · ส่งไปแล้ว ${d.already}\nตัวอย่างข้อความ:\n${d.sample_text}`;
+  }catch(e){ o.textContent = '❌ ' + (e.message||e); }
+}
 async function flPush(){ if(!confirm('ส่งสรุปสารน้ำเข้ากลุ่มพยาบาล?')) return; const r = await hdFetch('/hd/api/v1/fluid/push',{method:'POST'}); const d = await r.json(); alert(d.sent?'ส่งแล้ว':'ส่งไม่สำเร็จ: '+(d.error||'')); }
 document.addEventListener('DOMContentLoaded', load);
 </script>

@@ -5899,6 +5899,61 @@ def fluid_overview():
     return jsonify(ov)
 
 
+@hd_bp.route("/fluid/audit", methods=["GET"])
+@require_role("physician", "admin")
+def fluid_audit_now():
+    """8 ธ.ค. 2569: วิเคราะห์สาเหตุน้ำ/DW รายคน + ตัวชี้วัด 4 ตัว — อ่านอย่างเดียว ไม่บันทึก ไม่ส่ง LINE (แพทย์อนุมัติ 8 ธ.ค.)"""
+    from . import fluid_audit as _fa
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        lim = {}
+        try:
+            lim["uf_rate_max"] = float(_dw_limits().get("uf_rate_max") or 13.0)
+        except Exception:  # noqa: BLE001
+            lim = {}
+        out = _fa.audit(conn, request.args.get("days", 21, type=int), lim)
+        for c in out["patients"]:
+            c["note"] = _fa.patient_note(c)
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.error("fluid audit: %s", type(e).__name__)
+        return jsonify({"error": "วิเคราะห์ไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+
+
+def run_long_gap_cycle(dry_run=False):
+    """8 ธ.ค. 2569: เตือนผู้ป่วยก่อนช่วงเว้นฟอก 2 วัน (scheduler เมื่อ ⚙️ long_gap_reminder เปิด) — คืนสถิติ"""
+    from . import long_gap as _lg
+    push_fn = current_app.config.get("LINE_PUSH_FN")
+    if not push_fn and not dry_run:
+        return {"error": "LINE push ยังไม่พร้อม"}
+    conn = _hd_conn()
+    try:
+        return _lg.run(conn, push_fn, _resolve_patient_line_id, consent_fn=_ah_consent_ok, dry_run=dry_run)
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/aftercare/long-gap/preview", methods=["GET"])
+@require_role("physician", "admin")
+def long_gap_preview():
+    """ดูว่าวันนี้ข้อความเตือนช่วงเว้น 2 วันจะส่งถึงกี่คน — อ่านอย่างเดียว ไม่ส่ง ไม่บันทึก"""
+    from . import long_gap as _lg
+    try:
+        res = run_long_gap_cycle(dry_run=True)
+    except Exception as e:  # noqa: BLE001
+        logger.error("long gap preview: %s", type(e).__name__)
+        return jsonify({"error": "ดูตัวอย่างไม่สำเร็จ"}), 500
+    res["switch_on"] = _lg.enabled(get_setting_value)
+    from datetime import date as _d_lg, timedelta as _td_lg
+    _nx = _d_lg.today() + _td_lg(days=3)
+    res["sample_text"] = _lg.message(_nx, 3, 2.0)
+    return jsonify(res)
+
+
 @hd_bp.route("/fluid/push", methods=["POST"])
 @require_role("physician", "admin")
 def fluid_push():
@@ -14838,6 +14893,7 @@ def update_settings():
         "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
+        "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)
         "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)

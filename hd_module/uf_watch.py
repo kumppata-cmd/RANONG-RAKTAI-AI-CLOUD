@@ -230,11 +230,26 @@ def for_session(cur, session_id, limits=None, now=None):
                     current_rate=(r[5] if len(r) > 5 else None), pre_weight=(r[4] if len(r) > 4 else None))
 
 
-def handover_lines(items):
-    """items: [{"bed", "name", "uf": evaluate()}] → Thai lines for the shift handover (worst first)."""
+def handover_lines(items, worst_first=False):
+    """items: [{"bed", "name", "uf": evaluate()}] → Thai lines for the shift handover (worst first).
+    8 ธ.ค. 2569 (⚙️ uf_watch_worst_first, ค่าเริ่ม off = แบบเดิมทุกตัวอักษร): ในธงระดับเดียวกัน เรียงตามอัตราที่ต้องใช้
+    (mL/kg/ชม.) มาก→น้อย แสดง 5 เตียงที่หนักสุด + บอกจำนวนที่เหลือและกี่เตียงเกินเพดาน — เดิมเรียงตามเลขเตียง"""
     bad = [i for i in items if i.get("uf") and PRIORITY.get(i["uf"]["flag"], 0) >= 1]
     if not bad:
         return ["💧 UF: ทุกเตียงตามแผน"] if items else []
+    if worst_first:
+        try:
+            bad.sort(key=lambda i: (-PRIORITY.get(i["uf"]["flag"], 0), -(i["uf"].get("need_rate_kg") or 0)))
+            n_high = sum(1 for i in bad if i["uf"]["flag"] == "high_rate")
+            L = [f"💧 UF ต้องดู {len(bad)} เตียง" + (f" (เกินเพดาน {n_high} เตียง)" if n_high else "") + " — 5 เตียงที่หนักสุด:"]
+            for i in bad[:5]:
+                u = i["uf"]
+                L.append(f"  เตียง {i['bed']}: {FLAG_TH.get(u['flag'], u['flag'])} — {u['text']}")
+            if len(bad) > 5:
+                L.append(f"  … และอีก {len(bad) - 5} เตียง: " + ", ".join(str(i["bed"]) for i in bad[5:]) + " (ดูรายละเอียดบนแดชบอร์ด)")
+            return L
+        except Exception:  # noqa: BLE001 — ล้ม = ใช้แบบเดิม
+            pass
     bad.sort(key=lambda i: -PRIORITY.get(i["uf"]["flag"], 0))
     L = [f"💧 UF ต้องดู {len(bad)} เตียง:"]
     for i in bad[:6]:

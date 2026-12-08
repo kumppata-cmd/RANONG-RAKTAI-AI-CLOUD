@@ -482,6 +482,24 @@
   </div>
 </div>
 
+<!-- 8 ธ.ค. 2569 (แพทย์อนุมัติ): 💧 ชุดน้ำ/DW — สวิตช์ 2 ตัว ค่าเริ่ม off -->
+<div class="card setting-card">
+  <div class="card-header"><span>💧 สรุป UF ในข้อความส่งต่อเวร: เรียงเตียงที่หนักสุดก่อน</span><button class="btn btn-primary save-btn" onclick="saveSetting('uf_watch_worst_first')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_uf_watch_worst_first"><option value="off">ปิด (ค่าเริ่มต้น) — แบบเดิม: 6 เตียงแรกตามเลขเตียง</option><option value="on">เปิด — 5 เตียงที่ต้องใช้อัตราสูงสุด + บอกจำนวนที่เกินเพดานและเลขเตียงที่เหลือ</option></select>
+    <div class="setting-desc">มีผลเฉพาะส่วน "💧 UF ต้องดู" ของข้อความสรุปส่งต่อเวรในกลุ่มพยาบาล · ไม่เปลี่ยนเกณฑ์ ไม่เปลี่ยนการ์ดเตียง</div>
+    <div class="setting-status" id="status_uf_watch_worst_first"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>💬 เตือนผู้ป่วยก่อนช่วงเว้นฟอก 2 วัน (LINE)</span><button class="btn btn-primary save-btn" onclick="saveSetting('long_gap_reminder')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_long_gap_reminder"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — วันที่ฟอกเสร็จก่อนช่วงเว้น 2 วัน ส่ง LINE 1 ข้อความ ช่วง 17:00–20:00 น.</option></select>
+    <div class="setting-desc">ส่งเฉพาะผู้ป่วยที่แพทย์ "เห็นชอบ" งบน้ำแล้ว (หน้า 🌿 ดูแลหลังฟอก → แท็บงบน้ำ) และผูก LINE · ไม่ส่งถ้าถอนความยินยอม · ข้อความไม่มีผลเลือดหรือชื่อยา · ใช้โควตา LINE คนละ 1 ข้อความต่อสัปดาห์ · ดูก่อนเปิดได้ที่หน้า 💧 Fluid Status ปุ่ม "เตือนช่วงเว้น 2 วัน"</div>
+    <div class="setting-status" id="status_long_gap_reminder"></div>
+  </div>
+</div>
+
 <!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด — หน้า /hd/registers -->
 <div class="card setting-card">
   <div class="card-header"><span>💉 ทะเบียนวัคซีน</span><button class="btn btn-primary save-btn" onclick="saveSetting('vaccine_register')">💾 บันทึก</button></div>

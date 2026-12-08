@@ -1198,6 +1198,19 @@ def _start_daily_reminder_scheduler(app):
                             logger.info("Fluid budget refresh: %s", ops.run_guarded("fluid_budget_refresh", run_fluid_budget_refresh, timeout=240))
                 except Exception as _ah_e:  # noqa: BLE001
                     logger.warning("after-HD care tick: %s", _ah_e)
+                # 💧 8 ธ.ค. 2569 (แพทย์อนุมัติ): เตือนผู้ป่วยก่อนช่วงเว้นฟอก 2 วัน — เมื่อ ⚙️ long_gap_reminder เปิด (ค่าเริ่ม off = ไม่ทำอะไร)
+                # เฉพาะ 17:00–19:59 น. · กันส่งซ้ำด้วยแถว UNIQUE(patient_id, gap_date) · เฉพาะผู้ป่วยที่แพทย์เห็นชอบงบน้ำแล้ว
+                try:
+                    with app.app_context():
+                        from . import long_gap as _lg
+                        from .blueprint import get_setting_value as _gsv_lg
+                        if _lg.enabled(_gsv_lg) and _lg.in_window(now):
+                            from .blueprint import run_long_gap_cycle
+                            _r_lg = ops.run_guarded("long_gap_reminder", run_long_gap_cycle, timeout=120)
+                            if _r_lg and (_r_lg.get("sent") or _r_lg.get("failed")):
+                                logger.info("Long-gap reminder: %s", _r_lg)
+                except Exception as _lg_e:  # noqa: BLE001
+                    logger.warning("long gap tick: %s", _lg_e)
                 # 🌅 2 ธ.ค. 2569 (ระยะ 2 ข้อ 8): สรุปเช้าเข้ากลุ่มพยาบาล (⚙️ nurse_morning_brief · ชั่วโมง ⚙️ nurse_brief_hour ค่าเริ่ม 8)
                 try:
                     with app.app_context():

@@ -168,7 +168,20 @@ def generate_handover_summary(db_url: str, shift: str = "morning") -> dict:
 
         try:
             from .uf_watch import handover_lines
-            uf_lines = handover_lines(result["active_beds"])
+            _wf = False
+            try:        # 8 ธ.ค. 2569: ⚙️ uf_watch_worst_first (ค่าเริ่ม off) — อ่านไม่ได้ = แบบเดิม
+                import psycopg2 as _pg_wf
+                _c_wf = _pg_wf.connect(db_url, connect_timeout=5)
+                try:
+                    with _c_wf.cursor() as _cur_wf:
+                        _cur_wf.execute("SELECT value FROM hd_settings WHERE key = 'uf_watch_worst_first'")
+                        _r_wf = _cur_wf.fetchone()
+                        _wf = bool(_r_wf) and str(_r_wf[0] or "").strip().lower() == "on"
+                finally:
+                    _c_wf.close()
+            except Exception:  # noqa: BLE001
+                _wf = False
+            uf_lines = handover_lines(result["active_beds"], worst_first=_wf) if _wf else handover_lines(result["active_beds"])
             if uf_lines:
                 msg_lines.append("")
                 msg_lines.extend(uf_lines)
