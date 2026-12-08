@@ -510,6 +510,48 @@
   </div>
 </div>
 
+<!-- 8 ธ.ค. 2569 (แพทย์อนุมัติ 8 ธ.ค.): 🩺 หน้าทบทวนคุณภาพ /hd/review -->
+<div class="card setting-card">
+  <div class="card-header"><span>🩺 แพทย์ทบทวนรายเดือนแบบติ๊ก + ป้ายรอบมีเหตุ</span><button class="btn btn-primary save-btn" onclick="saveSetting('md_review')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_md_review"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — แท็บ "แพทย์ทบทวน" ในหน้า 🩺 ทบทวนคุณภาพ</option></select>
+    <div class="setting-desc">แพทย์ติ๊ก ปกติ/ผิดปกติ 6 หัวข้อ ต่อคนต่อเดือน · แสดงจำนวนรอบที่มีภาวะแทรกซ้อนจากข้อมูลที่พยาบาลบันทึกอยู่แล้ว · ไม่แก้ DW หรือใบสั่ง · ไม่ส่ง LINE · แก้ไข = เก็บของเดิมไว้ (ซ่อน)</div>
+    <div class="setting-status" id="status_md_review"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📊 ตารางตัวชี้วัดคุณภาพรายเดือน (12 เดือน)</span><button class="btn btn-primary save-btn" onclick="saveSetting('trt_kpi')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_trt_kpi"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — แท็บ "ตัวชี้วัด" ในหน้า 🩺 ทบทวนคุณภาพ</option></select>
+    <div class="setting-desc">อ่านอย่างเดียว ตัวเลขรวม ไม่มีรายชื่อผู้ป่วย · ช่องที่ไม่มีข้อมูลจะว่าง ไม่เดา · หน้า 📈 KPI และรายงานคุณภาพเดิมไม่เปลี่ยน</div>
+    <div class="setting-status" id="status_trt_kpi"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📊 เกณฑ์ตัดของตัวชี้วัด</span><button class="btn btn-primary save-btn" onclick="saveSetting('trt_kpi_cutoffs')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <input class="form-control" id="setting_trt_kpi_cutoffs" placeholder="เช่น hb_low=10, hb_high=13, phos_high=5.5">
+    <div class="setting-desc">ว่าง = ค่าตั้งต้นชั่วคราว (รอแพทย์ยืนยันตามเกณฑ์ ตรต.): hb_low=10, hb_high=13, ferritin_low=100, tsat_low=20, ca_high=10.2, phos_high=5.5, pth_high=600, albumin_low=3.5, urr_low=65, ktv_low=1.2, cath_days=90 · รอบตรวจ (เดือน): m_routine=3, m_adequacy=3, m_pth=6, m_iron=3, m_viral=6 · ใส่เฉพาะตัวที่ต้องการเปลี่ยน</div>
+    <div class="setting-status" id="status_trt_kpi_cutoffs"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📊 เป้าหมายของตัวชี้วัด (%)</span><button class="btn btn-primary save-btn" onclick="saveSetting('trt_kpi_targets')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <input class="form-control" id="setting_trt_kpi_targets" placeholder="เช่น q_ktv=10, p_routine=90">
+    <div class="setting-desc">ว่าง = ไม่แสดงเป้าหมาย (ระบบไม่ตั้งเป้าแทนแพทย์) · ใช้รหัสตัวชี้วัดที่แสดงในตาราง</div>
+    <div class="setting-status" id="status_trt_kpi_targets"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📋 ตรวจบันทึกรอบฟอกที่ยังไม่ครบ (ย้อนหลัง)</span><button class="btn btn-primary save-btn" onclick="saveSetting('record_completeness')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_record_completeness"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — แท็บ "บันทึกไม่ครบ" ในหน้า 🩺 ทบทวนคุณภาพ</option></select>
+    <div class="setting-desc">รวมรอบที่จบแล้วแต่ยังขาด น้ำหนัก / ความดัน / UF / Work Sheet / ช่องภาวะแทรกซ้อน / ESA · อ่านอย่างเดียว ไม่บังคับ ไม่ล็อก ไม่ส่ง LINE</div>
+    <div class="setting-status" id="status_record_completeness"></div>
+  </div>
+</div>
+
 <!-- 5 ธ.ค. 2569 (แพทย์อนุมัติ): 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด — หน้า /hd/registers -->
 <div class="card setting-card">
   <div class="card-header"><span>💉 ทะเบียนวัคซีน</span><button class="btn btn-primary save-btn" onclick="saveSetting('vaccine_register')">💾 บันทึก</button></div>

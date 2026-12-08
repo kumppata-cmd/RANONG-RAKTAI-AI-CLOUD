@@ -1,0 +1,236 @@
+{% extends "hd_base.html" %}
+{% block title %}ทบทวนคุณภาพ{% endblock %}
+{% block page_title %}🩺 ทบทวนคุณภาพ — แพทย์ทบทวน · ตัวชี้วัด · บันทึกไม่ครบ{% endblock %}
+
+{% block extra_css %}
+<style>
+.rv-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.rv-tab{border:1px solid var(--border);background:var(--bg-card);border-radius:10px;padding:8px 14px;font-size:.86rem;cursor:pointer;color:var(--fg-muted);font-weight:700}
+.rv-tab.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.rv-box{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.rv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.rv-chip{border:1px solid var(--border);background:var(--bg-card);border-radius:14px;padding:4px 10px;font-size:.78rem;cursor:pointer;color:var(--fg-muted)}
+.rv-chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.rv-table{width:100%;border-collapse:collapse;font-size:.8rem;font-variant-numeric:tabular-nums}
+.rv-table th{text-align:left;padding:6px;border-bottom:2px solid var(--border);font-size:.72rem;color:var(--fg-muted);white-space:nowrap;position:sticky;top:0;background:var(--bg-card)}
+.rv-table td{padding:6px;border-bottom:1px solid var(--border);vertical-align:top}
+.rv-table td.num,.rv-table th.num{text-align:right}
+.tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:.68rem;font-weight:700;background:rgba(127,140,141,.15);margin:1px 2px 1px 0;white-space:nowrap}
+.tag.bad{background:rgba(231,76,60,.15);color:var(--danger)}.tag.good{background:rgba(39,174,96,.15);color:var(--success)}.tag.warn{background:rgba(230,126,34,.15);color:#e67e22}
+.rv-note{font-size:.72rem;color:var(--fg-muted);margin-top:8px;line-height:1.5}
+.rv-scroll{max-height:72vh;overflow:auto}
+.rv-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px;margin:6px 0}
+.rv-item{display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;font-size:.78rem}
+.rv-item button{border:1px solid var(--border);background:var(--bg);border-radius:6px;padding:2px 8px;cursor:pointer;font-size:.76rem;color:inherit}
+.rv-item button.ok.on{background:var(--success);color:#fff;border-color:var(--success)}.rv-item button.x.on{background:var(--danger);color:#fff;border-color:var(--danger)}
+.rv-card{border-bottom:1px solid var(--border);padding:8px 2px}.rv-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}.rv-line{font-size:.8rem;margin-top:4px}
+.kpi-t td:first-child,.kpi-t th:first-child{position:sticky;left:0;background:var(--bg-card);min-width:170px;max-width:220px;z-index:1}.kpi-t th:first-child{z-index:2}.kpi-t td.num{white-space:nowrap}
+.rv-off{padding:24px;text-align:center;color:var(--fg-muted);font-size:.9rem}
+.grp td{background:rgba(127,140,141,.1);font-weight:700;font-size:.76rem}
+.muted{color:var(--fg-muted)}
+@media (max-width:700px){.rv-table{font-size:.72rem}.rv-table td,.rv-table th{padding:4px}}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rv-tabs">
+  <div class="rv-tab on" id="tab_md" onclick="rvTab('md')">🩺 แพทย์ทบทวนรายเดือน</div>
+  <div class="rv-tab" id="tab_kpi" onclick="rvTab('kpi')">📊 ตัวชี้วัดรายเดือน</div>
+  <div class="rv-tab" id="tab_rec" onclick="rvTab('rec')">📋 บันทึกไม่ครบ</div>
+</div>
+
+<div id="pane_md">
+  <div class="rv-bar">
+    <input type="month" id="mdMonth" class="form-control" style="width:auto" onchange="mdLoad()">
+    <button class="btn btn-secondary" onclick="mdLoad()">🔄 โหลดใหม่</button>
+    <button class="btn btn-secondary" id="mdAuditBtn" onclick="mdAudit()">💧 เทียบกับผลวิเคราะห์น้ำ/DW ของระบบ</button>
+  </div>
+  <div id="mdSummary" class="rv-bar"></div>
+  <div id="mdAgree"></div>
+  <div class="rv-box"><div class="rv-scroll" id="mdList"><div class="rv-off">กำลังโหลด…</div></div>
+    <div class="rv-note">"รอบมีเหตุ" = พยาบาลติ๊กภาวะแทรกซ้อนหรือปัญหาทางเทคนิคใน Work Sheet หรือ SBP ต่ำสุดระหว่างฟอกต่ำกว่า 90 · เป็นข้อสังเกตจากข้อมูล ไม่ใช่การวินิจฉัย · การบันทึกทบทวนไม่แก้ DW ไม่แก้ใบสั่ง และไม่ส่ง LINE</div>
+  </div>
+</div>
+
+<div id="pane_kpi" style="display:none">
+  <div class="rv-bar">
+    <select id="kpiYear" class="form-control" style="width:auto" onchange="kpiLoad()"></select>
+    <button class="btn btn-secondary" onclick="kpiLoad()">🔄 โหลดใหม่</button>
+  </div>
+  <div class="rv-box"><div class="rv-scroll" id="kpiBody"><div class="rv-off">กดแท็บเพื่อโหลด</div></div><div class="rv-note" id="kpiNotes"></div></div>
+</div>
+
+<div id="pane_rec" style="display:none">
+  <div class="rv-bar">
+    <select id="recDays" class="form-control" style="width:auto" onchange="recLoad()"><option value="3">3 วันล่าสุด</option><option value="7" selected>7 วันล่าสุด</option><option value="14">14 วันล่าสุด</option><option value="31">31 วันล่าสุด</option></select>
+    <button class="btn btn-secondary" onclick="recLoad()">🔄 โหลดใหม่</button>
+  </div>
+  <div id="recSummary" class="rv-bar"></div>
+  <div class="rv-box"><div class="rv-scroll" id="recBody"><div class="rv-off">กดแท็บเพื่อโหลด</div></div>
+    <div class="rv-note">แสดงเฉพาะรอบที่จบแล้ว (หรือปล่อยเตียงแล้ว) · อ่านอย่างเดียว ไม่บังคับ ไม่ล็อก · กดที่รอบเพื่อเปิดไปเติมข้อมูล</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let MD = null, MD_FILTER = 'all', MD_OPEN = null, MD_DRAFT = null, AUD = null, KPI_LOADED = false, REC = null, REC_FILTER = '';
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function dTH(iso){ if(!iso) return '—'; return new Date(iso+'T00:00:00').toLocaleDateString('th-TH',{day:'numeric',month:'short'}); }
+const OFF = (name, key) => `<div class="rv-off">ส่วนนี้ยังปิดอยู่<br><span style="font-size:.78rem">เปิดได้ที่ ⚙️ ตั้งค่าระบบ → "${name}" (${key})</span></div>`;
+async function api(url, opts){ const r = await hdFetch(url, opts); let j = {}; try{ j = await r.json(); }catch(e){} if(!r.ok) throw new Error(j.error || 'ผิดพลาด'); return j; }
+
+function rvTab(t){
+  ['md','kpi','rec'].forEach(k=>{ document.getElementById('pane_'+k).style.display = k===t?'':'none'; document.getElementById('tab_'+k).classList.toggle('on', k===t); });
+  if(t==='kpi' && !KPI_LOADED) kpiLoad();
+  if(t==='rec' && !REC) recLoad();
+}
+
+/* ── แท็บ 1: แพทย์ทบทวนรายเดือน + รอบมีเหตุ ── */
+async function mdLoad(){
+  const box = document.getElementById('mdList');
+  try{
+    MD = await api('/hd/api/v1/md-review?month=' + encodeURIComponent(document.getElementById('mdMonth').value || ''));
+  }catch(e){ box.innerHTML = `<div class="rv-off">${esc(e.message)}</div>`; return; }
+  if(!MD.enabled){ box.innerHTML = OFF('แพทย์ทบทวนรายเดือนแบบติ๊ก', 'md_review'); document.getElementById('mdSummary').innerHTML=''; document.getElementById('mdAuditBtn').style.display='none'; return; }
+  MD_OPEN = null; mdRender();
+}
+function mdRender(){
+  const s = MD.summary, f = MD_FILTER;
+  const chip = (k, t) => `<span class="rv-chip ${f===k?'on':''}" onclick="MD_FILTER='${k}';mdRender()">${t}</span>`;
+  document.getElementById('mdSummary').innerHTML =
+    chip('all', `ทั้งหมด ${s.patients}`) + chip('todo', `ยังไม่ทบทวน ${s.patients - s.reviewed}`) + chip('done', `ทบทวนแล้ว ${s.reviewed}`) +
+    chip('abn', `มีข้อผิดปกติ ${s.with_abnormal}`) + chip('ev', `มีรอบมีเหตุ ${s.with_events}`) +
+    `<span class="muted" style="font-size:.76rem">รอบฟอกเดือนนี้ ${s.sessions} · มีเหตุ ${s.eventful_sessions}</span>`;
+  const rows = MD.patients.filter(p => f==='all' || (f==='todo' && !p.review) || (f==='done' && p.review) || (f==='abn' && p.review && !p.review.all_ok) || (f==='ev' && p.events.eventful));
+  if(!rows.length){ document.getElementById('mdList').innerHTML = '<div class="rv-off">ไม่มีรายการ</div>'; mdAgree(); return; }
+  let h = '';
+  for(const p of rows){
+    const e = p.events, r = p.review;
+    let ev = e.sessions ? `รอบมีเหตุ <b class="${e.eventful?'':'muted'}">${e.eventful}</b> / ${e.sessions} รอบ` : '<span class="muted">เดือนนี้ไม่มีรอบฟอก</span>';
+    if(e.eventful){ ev += ' ' + Object.entries(e.counts).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="tag warn">${esc(k)} ${n}</span>`).join('');
+      ev += '<div style="margin-top:2px">' + e.list.map(x=>`<a href="/hd/session/${x.session_id}" title="${esc(x.what.join(', '))}" style="font-size:.72rem;margin-right:8px">${dTH(x.date)}</a>`).join('') + '</div>'; }
+    let rv = '<span class="muted">ยังไม่ทบทวน</span>';
+    if(r){
+      rv = r.all_ok ? '<span class="tag good">ปกติทั้งหมด</span>' : MD.items.filter(i=>r.items[i.key]==='x').map(i=>`<span class="tag bad">✗ ${esc(i.label)}</span>`).join('');
+      if(r.dw_dir) rv += `<span class="tag bad">${esc(MD.dw_dir[r.dw_dir])}</span>`;
+      rv += ` <span class="muted" style="font-size:.68rem">${esc(r.by||'')} · ${r.at?new Date(r.at+'Z').toLocaleDateString('th-TH',{day:'numeric',month:'short'}):''}</span>`;
+      if(r.note) rv += `<div style="font-size:.76rem;margin-top:2px">${esc(r.note)}</div>`;
+    }
+    let au = '';
+    if(AUD){ const a = AUD[p.hn]; au = '<div class="rv-line"><span class="muted">ระบบวิเคราะห์น้ำ/DW:</span> ' + (a ? `${esc(a.primary_th)}${a.levels && a.levels[a.primary] ? ` <span class="tag">${esc(AUD_LV[a.levels[a.primary]]||'')}</span>` : ''}` : '<span class="muted">—</span>') + '</div>'; }
+    h += `<div class="rv-card" data-hn="${esc(p.hn)}"><div class="rv-head"><div><b>${esc(p.name||'')}</b> <span class="muted" style="font-size:.72rem">HN ${esc(p.hn)}${p.dw!=null?' · DW '+p.dw:''}</span></div>
+      <div style="white-space:nowrap"><button class="btn btn-primary" style="padding:3px 8px;font-size:.74rem" onclick="mdAllOk('${esc(p.hn)}')">✓ ปกติทั้งหมด</button>
+      <button class="btn btn-secondary" style="padding:3px 8px;font-size:.74rem" onclick="mdOpen('${esc(p.hn)}')">ติ๊กรายข้อ</button></div></div>
+      <div class="rv-line">${ev}</div>${au}<div class="rv-line"><span class="muted">แพทย์:</span> ${rv}</div>${MD_OPEN === p.hn ? mdForm(p) : ''}</div>`;
+  }
+  document.getElementById('mdList').innerHTML = h;
+  mdAgree();
+}
+function mdOpen(hn){
+  if(MD_OPEN === hn){ MD_OPEN = null; mdRender(); return; }
+  const p = MD.patients.find(x=>x.hn===hn); MD_OPEN = hn;
+  MD_DRAFT = {items: Object.assign({}, p.review ? p.review.items : {}), dw_dir: p.review ? p.review.dw_dir : null, note: p.review ? (p.review.note||'') : ''};
+  mdRender();
+}
+function mdForm(p){
+  const d = MD_DRAFT;
+  let h = '<div class="rv-form">' + MD.items.map(i=>`<div class="rv-item"><span>${esc(i.label)}</span><span>
+    <button class="ok ${d.items[i.key]==='ok'?'on':''}" onclick="mdSet('${i.key}','ok')">ปกติ</button>
+    <button class="x ${d.items[i.key]==='x'?'on':''}" onclick="mdSet('${i.key}','x')">ผิดปกติ</button></span></div>`).join('') + '</div>';
+  if(d.items.dw === 'x') h += '<div class="rv-bar" style="margin:4px 0"><span style="font-size:.78rem">Dry weight:</span>' +
+    Object.entries(MD.dw_dir).map(([k,t])=>`<span class="rv-chip ${d.dw_dir===k?'on':''}" onclick="MD_DRAFT.dw_dir='${k}';mdRender()">${esc(t)}</span>`).join('') + '</div>';
+  h += `<div class="rv-bar" style="margin:4px 0"><input class="form-control" id="mdNote" maxlength="500" placeholder="หมายเหตุ (ไม่บังคับ)" value="${esc(d.note)}" oninput="MD_DRAFT.note=this.value" style="flex:1;min-width:180px">
+    <button class="btn btn-primary" onclick="mdSave('${esc(p.hn)}')">💾 บันทึก</button><button class="btn btn-secondary" onclick="MD_OPEN=null;mdRender()">ยกเลิก</button></div>`;
+  return h;
+}
+function mdSet(k, v){ MD_DRAFT.items[k] = v; if(k==='dw' && v==='ok') MD_DRAFT.dw_dir = null; mdRender(); }
+async function mdPost(hn, body){
+  try{
+    await api('/hd/api/v1/md-review', {method:'POST', body: JSON.stringify(Object.assign({hn, month: MD.month}, body))});
+    const keep = MD_FILTER; await mdLoad(); MD_FILTER = keep; mdRender();
+  }catch(e){ alert(e.message); }
+}
+function mdAllOk(hn){
+  const p = MD.patients.find(x=>x.hn===hn);
+  if(p.review && !confirm('ผู้ป่วยรายนี้ทบทวนไว้แล้ว ต้องการบันทึกใหม่เป็น "ปกติทั้งหมด" หรือไม่ (ของเดิมจะถูกเก็บไว้)')) return;
+  const items = {}; MD.items.forEach(i=>items[i.key]='ok'); mdPost(hn, {items});
+}
+function mdSave(hn){ mdPost(hn, {items: MD_DRAFT.items, dw_dir: MD_DRAFT.dw_dir, note: MD_DRAFT.note}); }
+let AUD_LV = {};
+async function mdAudit(){
+  const b = document.getElementById('mdAuditBtn'); b.disabled = true; b.textContent = 'กำลังวิเคราะห์…';
+  try{ const a = await api('/hd/api/v1/fluid/audit?days=21'); AUD = {}; AUD_LV = a.level_th || {}; a.patients.forEach(c=>AUD[c.hn]=c); b.textContent = '💧 เทียบแล้ว (21 วันล่าสุด)'; mdRender(); }
+  catch(e){ b.textContent = '💧 เทียบไม่สำเร็จ — ลองใหม่'; }
+  b.disabled = false;
+}
+function mdAgree(){
+  const box = document.getElementById('mdAgree');
+  if(!AUD || !MD || !MD.enabled){ box.innerHTML = ''; return; }
+  /* เทียบความเห็นแพทย์เรื่อง DW กับกลุ่มที่ระบบจัด — ใช้ปรับเกณฑ์ ไม่ใช่ตัดสินว่าใครถูก */
+  let n = 0, agree = 0; const miss = [];
+  for(const p of MD.patients){
+    const r = p.review, a = AUD[p.hn]; if(!r || !a || !r.items.dw) continue;
+    const md = r.dw_dir || 'ok', sys = a.primary==='dw_low' ? 'low' : a.primary==='dw_high' ? 'high' : (a.primary==='conflict'||a.primary==='nodata') ? null : 'ok';
+    if(sys === null) continue;
+    n++; if(md === sys) agree++; else miss.push(p.hn);
+  }
+  box.innerHTML = n ? `<div class="rv-box" style="font-size:.8rem">เทียบความเห็นแพทย์เรื่อง DW กับผลวิเคราะห์ของระบบ: ตรงกัน <b>${agree}</b> จาก <b>${n}</b> ราย (${Math.round(agree*100/n)}%)
+    <div class="rv-note">นับเฉพาะรายที่แพทย์ทบทวนแล้วและระบบจัดกลุ่มได้ · กลุ่ม "น้ำหนักขึ้นสูง / น้ำค้าง / เวลาสั้น / อยู่ในเกณฑ์" นับเป็น "ระบบไม่ได้บอกว่า DW ผิด" · ใช้ดูว่าเกณฑ์ของระบบควรปรับหรือไม่</div></div>` : '';
+}
+
+/* ── แท็บ 2: ตัวชี้วัดรายเดือน ── */
+async function kpiLoad(){
+  const box = document.getElementById('kpiBody'); box.innerHTML = '<div class="rv-off">กำลังคำนวณ…</div>';
+  let d; try{ d = await api('/hd/api/v1/kpi/trt?year=' + document.getElementById('kpiYear').value); }catch(e){ box.innerHTML = `<div class="rv-off">${esc(e.message)}</div>`; return; }
+  KPI_LOADED = true;
+  if(!d.enabled){ box.innerHTML = OFF('ตารางตัวชี้วัดคุณภาพรายเดือน', 'trt_kpi'); document.getElementById('kpiNotes').innerHTML = ''; return; }
+  const MN = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+  const GT = {process:'กระบวนการ — ตรวจครบตามรอบ (ยิ่งสูงยิ่งดี)', quality:'คุณภาพ — ค่าแล็บเทียบเกณฑ์', outcome:'ผลลัพธ์ — ภาวะแทรกซ้อน'};
+  let h = '<table class="rv-table kpi-t"><thead><tr><th>ตัวชี้วัด</th><th class="num">เป้า</th>' + MN.map(m=>`<th class="num">${m}</th>`).join('') + '</tr></thead><tbody>';
+  h += '<tr><td class="muted">ผู้ป่วยที่ฟอกในเดือน / รอบฟอก</td><td></td>' + d.counts.map(c=>`<td class="num muted">${c&&c.patients?c.patients+' / '+c.sessions:''}</td>`).join('') + '</tr>';
+  let g = '';
+  for(const i of d.indicators){
+    if(i.group !== g){ g = i.group; h += `<tr class="grp"><td>${GT[g]}</td><td colspan="13"></td></tr>`; }
+    const t = i.target;
+    h += `<tr><td>${esc(i.label)}<div class="muted" style="font-size:.64rem">${esc(i.key)}${i.nodata?' · '+esc(i.nodata):''}</div></td><td class="num">${t==null?'<span class="muted">—</span>':(i.lower_better?'≤':'≥')+t}</td>`;
+    h += i.cells.map(c=>{
+      if(!c) return '<td class="num muted"></td>';
+      let cls = ''; if(t != null) cls = (i.lower_better ? c.pct <= t : c.pct >= t) ? 'good' : 'bad';
+      return `<td class="num" title="${c.num} / ${c.den}">${cls?`<span class="tag ${cls}">${c.pct}</span>`:c.pct}<div class="muted" style="font-size:.62rem">${c.num}/${c.den}</div></td>`;
+    }).join('') + '</tr>';
+  }
+  box.innerHTML = h + '</tbody></table>';
+  if(String(d.year) === String(new Date(Date.now() + 7*3600*1000).getUTCFullYear())) box.scrollLeft = box.scrollWidth;   /* จอแคบ: เลื่อนไปเดือนล่าสุด */
+  document.getElementById('kpiNotes').innerHTML = d.notes.map(n=>'• '+esc(n)).join('<br>') + '<br>• ตัวเลขเป็น % · บรรทัดเล็กคือ จำนวน / ตัวหาร · เป้าหมายจะแสดงเมื่อแพทย์กรอกในหน้าตั้งค่า';
+}
+
+/* ── แท็บ 3: บันทึกไม่ครบ ── */
+async function recLoad(){
+  const box = document.getElementById('recBody'); box.innerHTML = '<div class="rv-off">กำลังตรวจ…</div>';
+  try{ REC = await api('/hd/api/v1/records/incomplete?days=' + document.getElementById('recDays').value); }catch(e){ box.innerHTML = `<div class="rv-off">${esc(e.message)}</div>`; return; }
+  if(!REC.enabled){ box.innerHTML = OFF('ตรวจบันทึกรอบฟอกที่ยังไม่ครบ', 'record_completeness'); document.getElementById('recSummary').innerHTML = ''; return; }
+  REC_FILTER = ''; recRender();
+}
+function recRender(){
+  const d = REC;
+  document.getElementById('recSummary').innerHTML =
+    `<span class="rv-chip ${REC_FILTER===''?'on':''}" onclick="REC_FILTER='';recRender()">ไม่ครบ ${d.incomplete} จาก ${d.sessions} รอบ${d.complete_pct!=null?' (ครบ '+d.complete_pct+'%)':''}</span>` +
+    d.counts.filter(c=>c.n).map(c=>`<span class="rv-chip ${REC_FILTER===c.key?'on':''}" onclick="REC_FILTER='${c.key}';recRender()">${esc(c.label)} ${c.n}</span>`).join('');
+  const rows = d.items.filter(x => !REC_FILTER || x.missing.includes(REC_FILTER));
+  if(!rows.length){ document.getElementById('recBody').innerHTML = `<div class="rv-off">${d.sessions ? '✅ บันทึกครบทุกรอบในช่วงนี้' : 'ไม่มีรอบฟอกในช่วงนี้'}</div>`; return; }
+  let h = '<table class="rv-table"><thead><tr><th>วันที่</th><th>เตียง</th><th>ผู้ป่วย</th><th>ยังขาด</th><th></th></tr></thead><tbody>';
+  for(const x of rows) h += `<tr><td>${dTH(x.date)}</td><td>${x.bed==null?'—':esc(x.bed)}</td><td><b>${esc(x.name||'')}</b><div class="muted" style="font-size:.7rem">HN ${esc(x.hn)}</div></td>
+    <td>${x.missing_th.map(t=>`<span class="tag warn">${esc(t)}</span>`).join('')}</td><td><a class="btn btn-secondary" style="padding:3px 8px;font-size:.74rem;text-decoration:none" href="/hd/session/${x.session_id}">เปิดรอบ</a></td></tr>`;
+  document.getElementById('recBody').innerHTML = h + '</tbody></table>';
+}
+
+document.addEventListener('DOMContentLoaded', ()=>{
+  const now = new Date(Date.now() + 7*3600*1000), y = now.getUTCFullYear();
+  document.getElementById('mdMonth').value = y + '-' + String(now.getUTCMonth()+1).padStart(2,'0');
+  document.getElementById('mdMonth').max = document.getElementById('mdMonth').value;
+  document.getElementById('kpiYear').innerHTML = [y, y-1, y-2].map(v=>`<option value="${v}">ปี ${v+543}</option>`).join('');
+  mdLoad();
+});
+</script>
+{% endblock %}

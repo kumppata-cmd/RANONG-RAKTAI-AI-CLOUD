@@ -774,6 +774,12 @@ def weekly_page():
     return render_template("hd_weekly.html")
 
 
+@hd_web.route("/review")
+def review_page():
+    """8 ธ.ค. 2569: 🩺 ทบทวนคุณภาพ — แพทย์ทบทวนรายเดือน · ตัวชี้วัดรายเดือน · บันทึกไม่ครบ (สวิตช์ปิด = หน้าบอกว่าปิด)"""
+    return render_template("hd_review.html")
+
+
 @hd_web.route("/fluid")
 def fluid_page():
     """Fluid Status Center — BCM quarterly assessments vs dry weight."""
@@ -5939,6 +5945,122 @@ def fluid_audit_now():
     except Exception as e:  # noqa: BLE001
         logger.error("fluid audit: %s", type(e).__name__)
         return jsonify({"error": "วิเคราะห์ไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+
+
+# ── 8 ธ.ค. 2569 (แพทย์อนุมัติ 8 ธ.ค. ข้อ 1, 2, 4, 6): หน้า 🩺 ทบทวนคุณภาพ /hd/review — 3 สวิตช์ ค่าเริ่ม off ทั้งหมด ──
+
+@hd_bp.route("/md-review", methods=["GET"])
+@require_role("physician", "admin")
+def md_review_board():
+    """บันทึกทบทวนรายเดือนของแพทย์ + รอบมีเหตุรายคน — อ่านอย่างเดียว (⚙️ md_review)"""
+    from . import md_review as _mr
+    if not _mr.enabled(get_setting_value):
+        return jsonify({"enabled": False})
+    try:
+        month = _mr.parse_month(request.args.get("month", ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        out = _mr.board(conn, month)
+        out["enabled"] = True
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.error("md review board: %s", type(e).__name__)
+        return jsonify({"error": "โหลดไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/md-review", methods=["POST"])
+@require_role("physician", "admin")
+def md_review_save():
+    """แพทย์บันทึกผลทบทวนของผู้ป่วย 1 คน 1 เดือน — แก้ = ซ่อนแถวเดิม + แถวใหม่ (ไม่ลบ) · ไม่แก้ DW/ใบสั่ง ไม่ส่ง LINE"""
+    from . import md_review as _mr
+    if not _mr.enabled(get_setting_value):
+        return jsonify({"error": "ฟีเจอร์นี้ยังปิดอยู่ (⚙️ md_review)"}), 403
+    body = request.get_json(silent=True) or {}
+    hn = str(body.get("hn") or "").strip()[:20]
+    if not hn:
+        return jsonify({"error": "ไม่มี HN"}), 400
+    try:
+        month = _mr.parse_month(body.get("month", ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    clean, err = _mr.validate(body)
+    if err:
+        return jsonify({"error": err}), 400
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        who = g.get("hd_username") or str(g.get("hd_user_id") or "")
+        rid = _mr.save(conn, hn, month, clean, who)
+        if not rid:
+            return jsonify({"error": "ไม่พบผู้ป่วย"}), 404
+        try:
+            log_action(user_id=g.get("hd_user_id"), action="md_review.save", resource_type="md_review", resource_id=rid,
+                       ip_address=request.remote_addr or "")
+        except Exception:  # noqa: BLE001
+            pass
+        return jsonify({"ok": True, "id": rid})
+    except Exception as e:  # noqa: BLE001
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        logger.error("md review save: %s", type(e).__name__)
+        return jsonify({"error": "บันทึกไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/kpi/trt", methods=["GET"])
+@require_role("physician", "admin", "auditor")
+def trt_kpi_table():
+    """ตารางตัวชี้วัดคุณภาพรายเดือน 12 เดือน — อ่านอย่างเดียว ตัวเลขรวมเท่านั้น (⚙️ trt_kpi)"""
+    from . import trt_kpi as _tk
+    if not _tk.enabled(get_setting_value):
+        return jsonify({"enabled": False})
+    ty = _thai_today().year
+    year = request.args.get("year", ty, type=int)
+    if year < ty - 3 or year > ty:
+        return jsonify({"error": "เลือกปีได้ย้อนหลังไม่เกิน 3 ปี"}), 400
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        out = _tk.report(conn, year, get_setting_value("trt_kpi_cutoffs", ""), get_setting_value("trt_kpi_targets", ""))
+        out["enabled"] = True
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.error("trt kpi: %s", type(e).__name__)
+        return jsonify({"error": "คำนวณไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+
+
+@hd_bp.route("/records/incomplete", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def records_incomplete():
+    """รอบที่จบแล้วแต่บันทึกยังไม่ครบ ย้อนหลัง N วัน — อ่านอย่างเดียว ไม่บังคับ ไม่ล็อก (⚙️ record_completeness)"""
+    from . import record_completeness as _rc
+    if not _rc.enabled(get_setting_value):
+        return jsonify({"enabled": False})
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        out = _rc.scan(conn, request.args.get("days", 7, type=int))
+        out["enabled"] = True
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.error("records incomplete: %s", type(e).__name__)
+        return jsonify({"error": "ตรวจไม่สำเร็จ"}), 500
     finally:
         conn.close()
 
@@ -14913,6 +15035,7 @@ def update_settings():
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
         "summary_remind_stages",     # 8 ธ.ค. 2569: 🕓 เวลาเตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" (ว่าง = 30,60 แบบเดิม)
+        "md_review", "trt_kpi", "trt_kpi_cutoffs", "trt_kpi_targets", "record_completeness",   # 8 ธ.ค. 2569: 🩺 หน้าทบทวนคุณภาพ /hd/review (ค่าเริ่ม off ทั้ง 3 สวิตช์)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)
         "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
