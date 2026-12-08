@@ -127,6 +127,8 @@ def month_cells(c, pats, esa, labs, start, nxt):
 
     def mean(pid, f):
         xs = [float(v[f]) for d, v in labs.get(pid, ()) if lo3 <= d < nxt and v.get(f) is not None]
+        if f == "hb":
+            xs = [x for x in xs if 3.0 <= x <= 20.0]      # กติกา Hb ชุดเดียว (hb_source): นอกช่วง 3–20 = น่าสงสัย ไม่นำมาคิด
         return sum(xs) / len(xs) if xs else None
 
     def q(key, f, test, group=None):

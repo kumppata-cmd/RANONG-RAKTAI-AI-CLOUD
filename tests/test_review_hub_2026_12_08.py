@@ -88,6 +88,8 @@ def test_month_cells_rolling_mean_and_windows():
     assert out["p_pth"] == {"num": 1, "den": 3, "pct": 33.3}    # แต่นับว่าตรวจภายใน 6 เดือน
     assert out["p_viral"]["num"] == 1 and out["p_routine"]["num"] == 0
     assert out["q_ktv"] is None
+    labs[3].append((date(2026, 12, 2), {"hb": 42.0}))             # ค่าน่าสงสัย (น่าจะเป็น Hct) ไม่นำมาคิด
+    assert tk.month_cells(c, {3}, {3}, labs, m, nxt)["q_hb_high"] == {"num": 1, "den": 1, "pct": 100.0}
 
 
 def test_access_kind():
