@@ -51,7 +51,7 @@ input.hnedit{width:72px;font-size:.78rem;padding:2px 4px;border:1px solid var(--
     <button class="btn btn-primary" id="faBtn" onclick="faRun()">วิเคราะห์</button>
     <button class="btn btn-secondary" onclick="lgPreview()">💬 เตือนช่วงเว้น 2 วัน: วันนี้ส่งถึงกี่คน</button>
   </div>
-  <div style="font-size:.74rem;color:var(--fg-muted);margin-top:4px">อ่านอย่างเดียว ไม่บันทึก ไม่ส่ง LINE ไม่แก้ DW/เป้า UF · เป็นข้อสังเกตจากข้อมูลรอบฟอก แพทย์เป็นผู้ตัดสิน · เฉพาะแพทย์/ผู้ดูแล</div>
+  <div style="font-size:.74rem;color:var(--fg-muted);margin-top:4px">อ่านอย่างเดียว ไม่บันทึก ไม่ส่ง LINE ไม่แก้ DW/เป้า UF · ประเมิน DW จากหลักฐาน 5 แหล่ง (ช่องติ๊ก Work Sheet · ค่าความดัน · น้ำหนัก · ผล UF · BCM): ≥ 2 แหล่ง = น่าจะใช่ · 1 แหล่ง = ควรสังเกต · เป็นข้อสังเกต แพทย์เป็นผู้ตัดสิน · เฉพาะแพทย์/ผู้ดูแล</div>
   <div id="lgOut" style="font-size:.8rem;margin-top:6px;white-space:pre-wrap"></div>
   <div id="faKpi" style="margin-top:8px"></div>
   <div class="fl-stats" id="faGroups" style="margin-top:8px"></div>
@@ -147,7 +147,7 @@ async function flCommit(){
 function impClose(){ document.getElementById('impBox').style.display='none'; IMP=null; const b=document.getElementById('impCommitBtn'); b.style.display=''; b.disabled=false; b.textContent='✅ ยืนยันบันทึก'; }
 /* 🔎 8 ธ.ค. 2569: วิเคราะห์สาเหตุน้ำ/DW (GET /fluid/audit — อ่านอย่างเดียว) */
 let FA = null, FAF = '';
-const FA_ICON = {gain:'🥤', dw_low:'⬆️', dw_high:'⬇️', time:'⏱', carry:'🧱', ok:'✅', nodata:'⚪'};
+const FA_ICON = {gain:'🥤', dw_low:'⬆️', dw_high:'⬇️', conflict:'⚖️', time:'⏱', carry:'🧱', ok:'✅', nodata:'⚪'};
 function pc(v){ return v==null?'—':v+'%'; }
 async function faRun(){
   const b = document.getElementById('faBtn'); b.disabled = true; document.getElementById('faKpi').textContent = 'กำลังวิเคราะห์…';
@@ -161,26 +161,30 @@ async function faRun(){
 }
 function faRender(){
   if(!FA) return;
-  const k = FA.kpi.total, mx = FA.limits.uf_rate_max;
-  const wk = (FA.kpi.weeks||[]).map(w=>`<tr><td>${dTH(w.week_start)}</td><td>${w.sessions}</td><td>${pc(w.over_ceiling_pct)}</td><td>${pc(w.idwg_pct_mean)}</td><td>${pc(w.idh_pct)}</td><td>${pc(w.reached_dw_pct)}</td></tr>`).join('');
-  document.getElementById('faKpi').innerHTML = `<div style="font-size:.8rem;margin-bottom:4px">${dTH(FA.since)} – ${dTH(FA.until)} · ${k.sessions} รอบ · ${FA.patients.length} คน${FA.multi_cause?` · มีมากกว่า 1 สาเหตุ ${FA.multi_cause} คน`:''}</div>
-    <table class="fl-table" style="max-width:640px"><tr><th>สัปดาห์เริ่ม</th><th>รอบ</th><th>เป้า UF เกิน ${mx} mL/kg/ชม.</th><th>น้ำหนักขึ้นเฉลี่ย (% DW)</th><th>ความดันตก</th><th>หลังฟอกถึง DW</th></tr>${wk}
-    <tr style="font-weight:700"><td>รวม</td><td>${k.sessions}</td><td>${pc(k.over_ceiling_pct)}</td><td>${pc(k.idwg_pct_mean)}</td><td>${pc(k.idh_pct)}</td><td>${pc(k.reached_dw_pct)}</td></tr></table>`;
-  document.getElementById('faGroups').innerHTML = [['', `ทั้งหมด <b>${FA.patients.length}</b>`]].concat(Object.keys(FA.groups).filter(g=>FA.groups[g]).map(g=>[g, `${FA_ICON[g]||''} ${esc(FA.groups_th[g])} <b>${FA.groups[g]}</b>`]))
+  const k = FA.kpi.total, mx = FA.limits.uf_rate_max, LT = FA.level_th||{};
+  const kr = w=>`<td>${w.sessions}</td><td>${pc(w.over_ceiling_pct)}</td><td>${pc(w.idwg_pct_mean)}</td><td>${pc(w.idh_nurse_pct)}</td><td>${pc(w.idh_sbp_pct)}</td><td>${pc(w.reached_dw_pct)}</td>`;
+  const wk = (FA.kpi.weeks||[]).map(w=>`<tr><td>${dTH(w.week_start)}</td>${kr(w)}</tr>`).join('');
+  document.getElementById('faKpi').innerHTML = `<div style="font-size:.8rem;margin-bottom:4px">${dTH(FA.since)} – ${dTH(FA.until)} · ${k.sessions} รอบ · ${FA.patients.length} คน${FA.multi_cause?` · มีมากกว่า 1 กลุ่ม ${FA.multi_cause} คน`:''}</div>
+    <table class="fl-table" style="max-width:760px"><tr><th>สัปดาห์เริ่ม</th><th>รอบ</th><th>เป้า UF เกิน ${mx} mL/kg/ชม.</th><th>น้ำหนักขึ้นเฉลี่ย (% DW)</th><th>ความดันตก: พยาบาลติ๊ก</th><th>ความดันตก: SBP &lt; ${FA.limits.audit_nadir_sbp}</th><th>หลังฟอกถึง DW</th></tr>${wk}
+    <tr style="font-weight:700"><td>รวม</td>${kr(k)}</tr></table>
+    <div style="font-size:.74rem;color:var(--fg-muted);margin-top:4px">ความดันตก 2 แหล่งไม่ตรงกัน (จาก ${k.n_both} รอบที่มีทั้ง Work Sheet และค่าความดัน): SBP ต่ำกว่าเกณฑ์แต่ไม่ได้ติ๊ก <b>${k.sbp_low_not_ticked}</b> รอบ · ติ๊กแต่ SBP ไม่ต่ำกว่าเกณฑ์ <b>${k.ticked_sbp_not_low}</b> รอบ · มี Work Sheet ${k.n_ws}/${k.sessions} รอบ</div>`;
+  const order = (FA.group_order||Object.keys(FA.groups)).filter(g=>FA.groups[g]);
+  const lvTxt = g=>{ const l = (FA.levels||{})[g]; return l ? ` <span style="font-weight:400">(${LT.likely||'likely'} ${l.likely} · ${LT.watch||'watch'} ${l.watch})</span>` : ''; };
+  document.getElementById('faGroups').innerHTML = [['', `ทั้งหมด <b>${FA.patients.length}</b>`]].concat(order.map(g=>[g, `${FA_ICON[g]||''} ${esc(FA.groups_th[g])} <b>${FA.groups[g]}</b>${lvTxt(g)}`]))
     .map(([g,t])=>`<span class="fl-stat ${FAF===g?'on':''}" onclick="FAF='${g}';faRender()">${t}</span>`).join('');
   const rows = FA.patients.filter(c=>!FAF || c.groups.includes(FAF));
+  const ev = (title, list, cls)=> list && list.length ? `<div style="margin-top:3px"><span class="${cls}">${title}</span> <span style="color:var(--fg-muted)">(${[...new Set(list.map(e=>FA.source_th[e.source]||e.source))].join(' · ')})</span>${list.map(e=>'<br>• '+esc(e.text)).join('')}</div>` : '';
   document.getElementById('faWrap').style.display = '';
-  document.getElementById('faTbl').innerHTML = '<tr><th>ผู้ป่วย</th><th>กลุ่ม</th><th>รอบ</th><th>น้ำหนักขึ้น</th><th>อัตราตามแผน</th><th>หลังฟอก − DW</th><th>ความดันตก</th><th>ข้อสังเกต</th></tr>' +
-    (rows.length ? rows.map((c,i)=>`<tr class="${c.primary==='ok'||c.primary==='nodata'?'p0':(c.primary==='gain'||c.primary==='dw_low'?'p3':'p2')}">
+  document.getElementById('faTbl').innerHTML = '<tr><th>ผู้ป่วย</th><th>กลุ่ม</th><th>รอบ</th><th>น้ำหนักขึ้น</th><th>อัตราตามแผน</th><th>หลังฟอก − DW</th><th>หลักฐานและข้อสังเกต</th></tr>' +
+    (rows.length ? rows.map(c=>{ const ix = FA.patients.indexOf(c); return `<tr class="${c.primary==='ok'||c.primary==='nodata'?'p0':(Object.values(c.levels||{}).includes('likely')||c.primary==='gain'?'p3':'p2')}">
       <td><b>${esc(c.name||'')}</b><br><span style="color:var(--fg-muted)">HN ${esc(c.hn||'')} · DW ${f1(c.dw)} · ${c.hours} ชม.</span></td>
-      <td>${c.groups.map((g,j)=>`<span class="tag">${FA_ICON[g]||''} ${esc(c.groups_th[j])}</span>`).join('')}</td>
+      <td>${c.groups.map((g,j)=>`<span class="tag">${FA_ICON[g]||''} ${esc(c.groups_th[j])}${(c.levels||{})[g]?': '+esc(LT[c.levels[g]]||c.levels[g]):''}</span>`).join('')}</td>
       <td>${c.n}</td>
       <td>${c.idwg_kg==null?'—':`${f1(c.idwg_kg)} กก.<br><span class="${c.idwg_pct>FA.limits.audit_idwg_pct?'lo':''}">${c.idwg_pct}%</span>`}</td>
       <td>${c.plan_rate==null?'—':`<span class="${c.plan_rate>mx?'lo':''}">${c.plan_rate}</span><br><span style="color:var(--fg-muted)">เกิน ${c.over_ceiling}/${c.n_rate}</span>`}</td>
       <td>${c.post_minus_dw==null?'—':`${c.post_minus_dw>0?'+':''}${c.post_minus_dw} กก.<br><span style="color:var(--fg-muted)">ถึง ${c.reached_dw}/${c.n_post}</span>`}</td>
-      <td>${c.idh==null?'—':c.idh+'/'+c.n}</td>
-      <td style="min-width:220px">${(c.suggestions||[]).map(t=>'• '+esc(t)).join('<br>')}${c.note?`<br><a href="#" onclick="faNote(${FA.patients.indexOf(c)});return false">📄 ข้อความสรุปสำหรับผู้ป่วย/ญาติ</a><pre id="faNote${FA.patients.indexOf(c)}" style="display:none;white-space:pre-wrap;font:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;margin:4px 0"></pre>`:''}</td></tr>`).join('')
-      : '<tr><td colspan="8" style="padding:14px;text-align:center;color:var(--fg-muted)">ไม่มีรายการ</td></tr>');
+      <td style="min-width:240px">${(c.suggestions||[]).map(t=>'• '+esc(t)).join('<br>')}${ev('⬆️ ชี้ว่า DW อาจต่ำไป', c.evidence_low, 'cold')}${ev('⬇️ ชี้ว่ายังมีน้ำเกิน', c.evidence_high, 'hi')}${c.note?`<br><a href="#" onclick="faNote(${ix});return false">📄 ข้อความสรุปสำหรับผู้ป่วย/ญาติ</a><pre id="faNote${ix}" style="display:none;white-space:pre-wrap;font:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;margin:4px 0"></pre>`:''}</td></tr>`; }).join('')
+      : '<tr><td colspan="7" style="padding:14px;text-align:center;color:var(--fg-muted)">ไม่มีรายการ</td></tr>');
 }
 function faNote(i){ const el = document.getElementById('faNote'+i); if(!el) return; el.textContent = FA.patients[i].note; el.style.display = el.style.display==='none' ? '' : 'none'; }
 async function lgPreview(){

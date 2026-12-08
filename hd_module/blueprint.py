@@ -5928,6 +5928,10 @@ def fluid_audit_now():
             lim["uf_rate_max"] = float(_dw_limits().get("uf_rate_max") or 13.0)
         except Exception:  # noqa: BLE001
             lim = {}
+        try:
+            lim["bcm_limits"] = _fluid_limits()          # เกณฑ์ BCM ชุดเดียวกับหน้า 💧 Fluid Status
+        except Exception:  # noqa: BLE001
+            pass
         out = _fa.audit(conn, request.args.get("days", 21, type=int), lim)
         for c in out["patients"]:
             c["note"] = _fa.patient_note(c)
