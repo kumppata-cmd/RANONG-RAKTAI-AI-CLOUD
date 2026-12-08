@@ -482,6 +482,16 @@
   </div>
 </div>
 
+<!-- 8 ธ.ค. 2569 (แพทย์อนุมัติ): 🕓 เวลาเตือนปล่อยเตียงแล้วยังไม่สรุป Post-HD -->
+<div class="card setting-card">
+  <div class="card-header"><span>🕓 เตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" ที่กี่นาที</span><button class="btn btn-primary save-btn" onclick="saveSetting('summary_remind_stages')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <input type="text" class="form-control" id="setting_summary_remind_stages" placeholder="30,60">
+    <div class="setting-desc">นาทีหลังปล่อยเตียงที่ระบบจะเตือนเข้ากลุ่มพยาบาล คั่นด้วยจุลภาค · เว้นว่าง = 30,60 (แบบเดิม เตือน 2 ครั้ง) · <b>60</b> = เตือนครั้งเดียวที่ 60 นาที · 60,120 = เตือน 2 ครั้ง · รับ 10–360 นาที ไม่เกิน 3 ครั้ง ค่าที่ไม่ถูกต้องจะใช้แบบเดิม · ระบบยังปิดรอบเองเมื่อครบ 8 ชม. เหมือนเดิม</div>
+    <div class="setting-status" id="status_summary_remind_stages"></div>
+  </div>
+</div>
+
 <!-- 8 ธ.ค. 2569 (แพทย์อนุมัติ): 💧 ชุดน้ำ/DW — สวิตช์ 2 ตัว ค่าเริ่ม off -->
 <div class="card setting-card">
   <div class="card-header"><span>💧 สรุป UF ในข้อความส่งต่อเวร: เรียงเตียงที่หนักสุดก่อน</span><button class="btn btn-primary save-btn" onclick="saveSetting('uf_watch_worst_first')">💾 บันทึก</button></div>

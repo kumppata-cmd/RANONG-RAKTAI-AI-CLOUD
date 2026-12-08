@@ -1453,6 +1453,20 @@ SUMMARY_REMIND_STAGES = (30, 60)          # นาทีหลังปล่อ
 _SUMMARY_REMIND_SENT = {}                 # (session_id, stage) → utc (กันซ้ำใน process; ข้าม restart ใช้ claim_fn)
 
 
+def summary_remind_stages(raw=None):
+    """8 ธ.ค. 2569 (แพทย์อนุมัติ): ⚙️ summary_remind_stages — นาทีหลังปล่อยเตียงที่จะเตือน คั่นด้วยจุลภาค (เช่น "60" หรือ "60,120")
+    ว่าง/อ่านไม่ได้/ค่าไม่ถูก = แบบเดิม (30, 60) · รับ 10–360 นาที ไม่เกิน 3 ครั้ง · raw=None → อ่านจากตั้งค่า"""
+    try:
+        if raw is None:
+            raw = get_setting_value("summary_remind_stages", "")
+        vals = sorted({int(float(x)) for x in str(raw or "").replace(" ", "").split(",") if x})
+        if vals and all(10 <= v <= 360 for v in vals) and len(vals) <= 3:
+            return tuple(vals)
+    except Exception:  # noqa: BLE001
+        pass
+    return SUMMARY_REMIND_STAGES
+
+
 def run_pending_summary_reminders(claim_fn=None, now_utc=None, push_fn=None, base_url=""):
     """รอบ in_progress ที่ bed_released_at ไว้แล้ว ≥30/≥60 นาทีและยังไม่ปิด → push กลุ่มพยาบาล 1 ข้อความต่อ stage.
     claim_fn(job, day) → True ถ้ายังไม่เคยส่ง (เช่น _claim_once ของ __init__) · ไม่มี → กันซ้ำในหน่วยความจำอย่างเดียว"""
@@ -1464,6 +1478,7 @@ def run_pending_summary_reminders(claim_fn=None, now_utc=None, push_fn=None, bas
     import psycopg2
     base_url = (base_url or os.environ.get("RENDER_EXTERNAL_URL", "https://ranong-raktai-ai-cloud.onrender.com")).rstrip("/")
     out = {"checked": 0, "sent": 0, "items": []}
+    stages = summary_remind_stages()          # ค่าเริ่มต้น = (30, 60) แบบเดิม
     try:
         conn = psycopg2.connect(db_url, connect_timeout=5)
         with conn.cursor() as cur:
@@ -1471,7 +1486,7 @@ def run_pending_summary_reminders(claim_fn=None, now_utc=None, push_fn=None, bas
                            FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id
                            WHERE s.status = 'in_progress' AND s.bed_released_at IS NOT NULL
                              AND s.bed_released_at <= %s
-                           ORDER BY s.bed_released_at""", (now - timedelta(minutes=SUMMARY_REMIND_STAGES[0]),))
+                           ORDER BY s.bed_released_at""", (now - timedelta(minutes=stages[0]),))
             rows = cur.fetchall()
         conn.close()
     except Exception as e:
@@ -1480,7 +1495,7 @@ def run_pending_summary_reminders(claim_fn=None, now_utc=None, push_fn=None, bas
     for sid, bed, name, rel, sday in rows:
         out["checked"] += 1
         waited = int((now - rel).total_seconds() // 60)
-        stage = max([s for s in SUMMARY_REMIND_STAGES if waited >= s] or [0])
+        stage = max([s for s in stages if waited >= s] or [0])
         if not stage:
             continue
         # เตือนเฉพาะ stage ปัจจุบัน (ข้าม stage ที่เลยมาแล้วตอน restart) และไม่เกิน 6 ชม. (หลังนั้นระบบปิดเองที่ 8 ชม.)
@@ -1498,7 +1513,7 @@ def run_pending_summary_reminders(claim_fn=None, now_utc=None, push_fn=None, bas
                 logger.warning("summary reminder claim: %s", e)
         first = (name or "").strip().split(" ")[0] if name else ""
         msg = (f"🕓 เตียง {bed}{(' (' + first + ')') if first else ''} ปล่อยเตียงแล้ว {waited} นาที ยังไม่สรุป Post-HD\n"
-               + ("⚠️ ถ้าไม่สรุป ระบบจะปิดรอบอัตโนมัติเมื่อครบ 8 ชม. โดยไม่มีข้อมูลหลังฟอก\n" if stage >= 60 else "")
+               + ("⚠️ ถ้าไม่สรุป ระบบจะปิดรอบอัตโนมัติเมื่อครบ 8 ชม. โดยไม่มีข้อมูลหลังฟอก\n" if (stage >= 60 or stage == stages[-1]) else "")
                + f"👉 {base_url}/hd/session/{sid} → แท็บ Post-HD → เสร็จสิ้น")
         try:
             res = push_nurse_group(msg) if push_fn is None else {"sent": push_fn(msg) is not False}
@@ -14893,6 +14908,7 @@ def update_settings():
         "fluid_budget",              # 6 ธ.ค. 2569: 🎯 งบน้ำส่วนตัว (ค่าเริ่ม off)
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
+        "summary_remind_stages",     # 8 ธ.ค. 2569: 🕓 เวลาเตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" (ว่าง = 30,60 แบบเดิม)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)
         "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
