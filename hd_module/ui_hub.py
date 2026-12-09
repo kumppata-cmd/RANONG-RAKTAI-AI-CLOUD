@@ -121,9 +121,10 @@ def fluid_overview(conn, rate_max=13.0, bcm_max_days=180, today=None):
             r = _one(cur, "fo_bud", """SELECT COUNT(*) FILTER (WHERE b.approved_kg IS NOT NULL), COUNT(*)
                                        FROM hd_fluid_budgets b JOIN hd_patient_mapping p ON p.id = b.patient_id AND p.is_active = TRUE""")
             t["budget_approved"], t["budget_computed"] = (r[0], r[1]) if r else (None, None)
+            # เป้า UF ในระบบเก็บเป็น มล. (ค่า < 20 = บันทึกเป็นลิตร — กติกาเดียวกับ fluid_audit._goal_ml) · แก้ 9 ธ.ค.: เดิมคูณ 1000 ทุกค่า → เกินเพดานทุกรอบ
             # รอบของวันนี้ที่เป้า UF ÷ เวลา ÷ น้ำหนักแห้ง เกินเพดาน (ใช้ 4 ชม. เมื่อไม่มีเวลาฟอกในรอบ — เหมือนหน้าตรวจย้อนหลัง)
             r = _one(cur, "fo_uf", """SELECT COUNT(*) FILTER (WHERE s.uf_goal IS NOT NULL AND p.dry_weight > 0
-                                                AND (s.uf_goal * 1000.0 / 4.0 / p.dry_weight) > %s),
+                                                AND ((CASE WHEN s.uf_goal < 20 THEN s.uf_goal * 1000.0 ELSE s.uf_goal END) / 4.0 / p.dry_weight) > %s),
                                              COUNT(*) FILTER (WHERE s.uf_goal IS NOT NULL AND p.dry_weight > 0)
                                       FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id
                                       WHERE s.session_date = %s AND s.status IN ('in_progress', 'completed')""", (float(rate_max), today))

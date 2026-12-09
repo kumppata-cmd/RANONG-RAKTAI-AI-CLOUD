@@ -12,7 +12,7 @@ os.environ["HD_DATABASE_URL"] = "local"
 from hd_module import ui_hub as uh  # noqa: E402
 
 TODAY = datetime.now(timezone(timedelta(hours=7))).date()
-HNS = ["90741", "90742"]
+HNS = ["90741", "90742", "90743"]
 conn = pgshim.connect()
 cur = conn.cursor()
 ok = True
@@ -50,6 +50,8 @@ for hn in HNS:
     p.append(cur.fetchone()[0])
 cur.execute("INSERT INTO hd_sessions (patient_id, bed_number, session_date, uf_goal, status) VALUES (%s,1,%s,4.0,'in_progress')", (p[0], TODAY))   # 20 มล./กก./ชม.
 cur.execute("INSERT INTO hd_sessions (patient_id, bed_number, session_date, uf_goal, status) VALUES (%s,2,%s,2.0,'in_progress')", (p[1], TODAY))   # 10
+cur.execute("INSERT INTO hd_sessions (patient_id, bed_number, session_date, uf_goal, status) VALUES (%s,3,%s,2000,'completed')", (p[2], TODAY))   # บันทึกเป็น มล. = 10 มล./กก./ชม. ไม่เกิน
+cur.execute("INSERT INTO hd_sessions (patient_id, bed_number, session_date, uf_goal, status) VALUES (%s,4,%s,3600,'completed')", (p[2], TODAY))   # 18 มล./กก./ชม. เกิน
 cur.execute("INSERT INTO hd_dw_proposals (patient_id, hn, current_dw, proposed_dw, direction, status) VALUES (%s,%s,50,50.5,'up','pending')", (p[0], HNS[0]))
 cur.execute("INSERT INTO hd_dw_orders (patient_id, hn, from_dw, to_dw, status) VALUES (%s,%s,50,50.5,'pending')", (p[1], HNS[1]))
 cur.execute("INSERT INTO hd_fluid_assessments (patient_id, hn, assessed_at) VALUES (%s,%s,%s)", (p[0], HNS[0], TODAY))
@@ -62,7 +64,7 @@ before = tuple(cur.fetchone())
 conn.commit()
 t = tiles()
 d = {k: t[k]["n"] - base[k]["n"] for k in t}
-check("เป้า UF เกินเพดาน: นับเฉพาะรอบที่เกิน 13 (1 จาก 2 รอบใหม่)", d["uf_over"] == 1 and t["uf_over"]["of"] - base["uf_over"]["of"] == 2, d)
+check("เป้า UF เกินเพดาน: รองรับทั้งลิตรและ มล. (เกิน 2 จาก 4 รอบใหม่: 4 ล. และ 3600 มล.)", d["uf_over"] == 2 and t["uf_over"]["of"] - base["uf_over"]["of"] == 4, d)
 check("ข้อเสนอ DW รอแพทย์ +1 · คำสั่ง DW รอพยาบาล +1", d["dw_proposals"] == 1 and d["dw_orders"] == 1, d)
 check("BCM: นับเฉพาะผลใน 180 วัน (+1 ไม่ใช่ +2)", d["bcm_recent"] == 1, d)
 check("งบน้ำ: นับเฉพาะที่แพทย์อนุมัติแล้ว (+1)", d["budget_approved"] == 1, d)
