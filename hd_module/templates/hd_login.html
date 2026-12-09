@@ -31,6 +31,8 @@ body { display: block !important; overflow-y: auto !important; }
 {% endblock %}
 
 {% block content %}
+{# 9 ธ.ค. 2569: หน้าเข้าสู่ระบบไม่แสดงปุ่มค้นหาผู้ป่วย/แถบเมนูล่าง (ยังไม่ได้ล็อกอิน ใช้ไม่ได้อยู่แล้ว) #}
+<style>.gs-btn,.gs-panel,.mbn{display:none !important}</style>
 <div class="login-box">
   <div class="login-logo">
     <div class="icon">🏥</div>

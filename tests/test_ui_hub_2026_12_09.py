@@ -187,3 +187,7 @@ def test_bottom_nav_does_not_cover_sticky_action_bars():
             continue
         for m in re.finditer(r"\.([a-z][a-z0-9-]*)\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0[^}]*\}", src):
             assert f"body.has-mbn .{m.group(1)}" in base, (os.path.basename(f), m.group(1))
+
+
+def test_login_page_hides_search_and_bottom_nav():
+    assert ".gs-btn,.gs-panel,.mbn{display:none !important}" in _read("hd_module", "templates", "hd_login.html")
