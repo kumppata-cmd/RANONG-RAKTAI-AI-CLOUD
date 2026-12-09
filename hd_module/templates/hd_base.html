@@ -301,14 +301,21 @@ function hdFetch(url, opts={}){
     </details>
     <details class="nav-group" data-group="reports">
       <summary>📈 รายงาน / ตาราง</summary>
+      {# 9 ธ.ค. 2569: ⚙️ nav_reports_hub เปิด → รายงาน 6 รายการเหลือรายการเดียว (หน้าเดิมอยู่ครบที่ /hd/reports) · ปิด = เมนูเดิม #}
+      {% if ui is defined and ui and ui.nav_reports_hub %}
+      <a href="/hd/reports"><span class="icon">📈</span> รายงาน (รวม 6 หน้า)</a>
+      {% else %}
       <a href="/hd/kpi" class="{% block nav_kpi %}{% endblock %}" data-roles="physician,admin,auditor"><span class="icon">📈</span> KPI</a>
       <a href="/hd/analytics" class="{% block nav_analytics %}{% endblock %}" data-roles="physician,admin,auditor"><span class="icon">📊</span> Analytics</a>
       <a href="/hd/quality" class="{% block nav_quality %}{% endblock %}"><span class="icon">🏥</span> ตัวชี้วัดคุณภาพ</a>
       <a href="/hd/srt-report" class="{% block nav_srt %}{% endblock %}"><span class="icon">📊</span> รายงาน ศ.ร.ต.</a>
       <a href="/hd/clinic-profile" class="{% block nav_clinic %}{% endblock %}" data-roles="physician,admin"><span class="icon">🏥</span> ประวัติคลินิก/ศรต.</a>
+      {% endif %}
       <a href="/hd/checkins" data-roles="physician,nurse,admin"><span class="icon">📋</span> เช็คอินก่อนฟอก (รวม)</a>
       <a href="/hd/registers" data-roles="physician,nurse,admin"><span class="icon">🗂</span> ทะเบียนวัคซีน / ติดเชื้อ / ปลูกถ่าย</a>
+      {% if not (ui is defined and ui and ui.nav_reports_hub) %}
       <a href="/hd/review" data-roles="physician,nurse,admin,auditor"><span class="icon">🩺</span> ทบทวนคุณภาพ (แพทย์ / ตัวชี้วัด / บันทึก)</a>
+      {% endif %}
       <a href="/hd/aftercare" data-roles="physician,nurse,admin"><span class="icon">🌿</span> ดูแลหลังฟอก (คำตอบ / งบน้ำ)</a>
       <a href="/hd/weekly" class="{% block nav_weekly %}{% endblock %}"><span class="icon">📅</span> ตารางฟอกรายสัปดาห์</a>
       <a href="/hd/scheduler" class="{% block nav_scheduler %}{% endblock %}"><span class="icon">🗓</span> จัดเตียงอัตโนมัติ</a>

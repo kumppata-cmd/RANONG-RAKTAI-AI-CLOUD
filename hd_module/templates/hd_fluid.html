@@ -24,6 +24,27 @@ input.hnedit{width:72px;font-size:.78rem;padding:2px 4px;border:1px solid var(--
 {% endblock %}
 
 {% block content %}
+{% if ui is defined and ui and ui.fluid_hub %}
+<!-- 9 ธ.ค. 2569 (แพทย์อนุมัติ): ⚙️ fluid_hub — ภาพรวมน้ำและ DW ตัวเลขรวม + ลิงก์ไปหน้าที่ทำงานจริง · อ่านอย่างเดียว -->
+<div id="foBox" style="background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:12px">
+  <div style="font-weight:800;font-size:.9rem;margin-bottom:8px">💧 ภาพรวมน้ำและ DW ของหน่วย</div>
+  <div id="foTiles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;font-size:.8rem;color:var(--fg-muted)">กำลังโหลด…</div>
+  <div style="font-size:.7rem;color:var(--fg-muted);margin-top:6px">แตะแต่ละช่องเพื่อไปหน้าที่จัดการเรื่องนั้น · "—" = อ่านข้อมูลไม่ได้ (ไม่ได้แปลว่า 0)</div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', async function(){
+  const box = document.getElementById('foTiles'); if(!box) return;
+  try{
+    const r = await hdFetch('/hd/api/v1/fluid/hub'); const d = await r.json();
+    if(!r.ok || !d.enabled){ document.getElementById('foBox').style.display = 'none'; return; }
+    const e = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    box.innerHTML = d.tiles.map(t => `<a href="${e(t.href)}" title="${e(t.hint)}" style="display:block;border:1px solid var(--border);border-radius:10px;padding:8px 10px;text-decoration:none;color:inherit">
+      <div style="font-size:1.25rem;font-weight:800;color:var(--fg)">${t.n==null?'—':t.n}${t.of!=null&&t.n!=null?`<span style="font-size:.78rem;font-weight:600;color:var(--fg-muted)"> / ${t.of}</span>`:''}</div>
+      <div style="font-size:.76rem">${e(t.label)}</div></a>`).join('');
+  }catch(err){ document.getElementById('foBox').style.display = 'none'; }
+});
+</script>
+{% endif %}
 <div class="fl-bar">
   <button class="btn btn-secondary" onclick="load()">🔄 โหลดใหม่</button>
   <button class="btn btn-primary" onclick="document.getElementById('flFile').click()">📥 นำเข้าผล BCM (zip / PDF / xlsx)</button>

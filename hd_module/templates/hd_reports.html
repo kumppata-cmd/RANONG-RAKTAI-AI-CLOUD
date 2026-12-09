@@ -1,0 +1,31 @@
+{% extends "hd_base.html" %}
+{% block title %}รายงาน{% endblock %}
+{% block page_title %}📈 รายงาน — รวมทุกหน้ารายงานไว้ที่เดียว{% endblock %}
+
+{% block extra_css %}
+<style>
+.rp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.rp-card{display:block;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;text-decoration:none;color:inherit}
+.rp-card:hover{border-color:var(--accent)}
+.rp-title{font-weight:800;font-size:1rem;margin-bottom:4px}
+.rp-what{font-size:.82rem;margin-bottom:6px}
+.rp-basis{font-size:.72rem;color:var(--fg-muted);line-height:1.45}
+.rp-note{font-size:.76rem;color:var(--fg-muted);margin:12px 2px;line-height:1.5}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rp-grid">
+  {% for p in pages %}
+  <a class="rp-card" href="{{ p.href }}"{% if p.roles %} data-roles="{{ p.roles }}"{% endif %}>
+    <div class="rp-title">{{ p.icon }} {{ p.title }}</div>
+    <div class="rp-what">{{ p.what }}</div>
+    <div class="rp-basis">วิธีนับ: {{ p.basis }}</div>
+  </a>
+  {% endfor %}
+</div>
+<div class="rp-note">
+  ⚠ แต่ละหน้านับด้วยวิธีและช่วงเวลาของตัวเอง ตัวเลขชื่อเดียวกัน (เช่น Hb, Kt/V) จึงอาจไม่เท่ากันระหว่างหน้า — ดู "วิธีนับ" ในแต่ละการ์ด<br>
+  หน้ารายงานเดิมทุกหน้ายังอยู่ครบ หน้านี้เป็นทางเข้ารวมเท่านั้น
+</div>
+{% endblock %}

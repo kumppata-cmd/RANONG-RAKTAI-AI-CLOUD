@@ -17,6 +17,19 @@
 {% endblock %}
 
 {% block content %}
+<!-- 9 ธ.ค. 2569 (แพทย์อนุมัติ): ค้นหาการตั้งค่า — กรองการ์ดในหน้านี้เท่านั้น ไม่เปลี่ยนค่าใด -->
+<div style="position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0 10px">
+  <input class="form-control" id="settingSearch" type="search" placeholder="🔎 ค้นหาการตั้งค่า เช่น LINE, DW, ESA, แดชบอร์ด" oninput="settingFilter(this.value)" autocomplete="off">
+  <div id="settingSearchInfo" style="font-size:.74rem;color:var(--fg-muted);margin-top:4px"></div>
+</div>
+<script>
+function settingFilter(q){
+  q = String(q||'').trim().toLowerCase();
+  const cards = document.querySelectorAll('.setting-card'); let n = 0;
+  cards.forEach(c => { const hit = !q || (c.textContent + ' ' + [...c.querySelectorAll('[id^="setting_"]')].map(e=>e.id.replace('setting_','')).join(' ')).toLowerCase().includes(q); c.style.display = hit ? '' : 'none'; if(hit) n++; });
+  document.getElementById('settingSearchInfo').textContent = q ? ('พบ ' + n + ' จาก ' + cards.length + ' รายการ') : '';
+}
+</script>
 <!-- 29 พ.ย. 2569: 🚀 ชุดฟีเจอร์แนะนำ — เปิด/ปิดเป็นชุดด้วยคลิกเดียว -->
 <div class="card setting-card" style="border:2px solid #1e3a8a">
   <div class="card-header"><span>🚀 ชุดฟีเจอร์ใหม่ 29 พ.ย. 2569 — เปิดใช้เป็นชุด (ย้อนกลับได้ทุกเมื่อ)</span><button class="btn btn-secondary" onclick="presetLoad()">🔄 สถานะ</button></div>
@@ -507,6 +520,80 @@
     <select class="form-control" id="setting_long_gap_reminder"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — วันที่ฟอกเสร็จก่อนช่วงเว้น 2 วัน ส่ง LINE 1 ข้อความ ช่วง 17:00–20:00 น.</option></select>
     <div class="setting-desc">ส่งเฉพาะผู้ป่วยที่แพทย์ "เห็นชอบ" งบน้ำแล้ว (หน้า 🌿 ดูแลหลังฟอก → แท็บงบน้ำ) และผูก LINE · ไม่ส่งถ้าถอนความยินยอม · ข้อความไม่มีผลเลือดหรือชื่อยา · ใช้โควตา LINE คนละ 1 ข้อความต่อสัปดาห์ · ดูก่อนเปิดได้ที่หน้า 💧 Fluid Status ปุ่ม "เตือนช่วงเว้น 2 วัน"</div>
     <div class="setting-status" id="status_long_gap_reminder"></div>
+  </div>
+</div>
+
+<!-- 9 ธ.ค. 2569 (แพทย์อนุมัติ): ปรับหน้าจอให้ใช้ง่าย + ความปลอดภัย + สวิตช์ข้อความถึงผู้ป่วยที่เดิมไม่มีในหน้านี้ -->
+<div class="card setting-card">
+  <div class="card-header"><span>🛏 แดชบอร์ดแบบกระชับ</span><button class="btn btn-primary save-btn" onclick="saveSetting('dash_compact')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_dash_compact"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — เห็นเตียงเร็วขึ้นบนมือถือ</option></select>
+    <div class="setting-desc">แถบตัวเลขเหลือบรรทัดเดียว · ปุ่ม จ.–อา. เปลี่ยนเป็น ◀ ▶ (ช่องวันที่ยังอยู่) · ปุ่มเวรขึ้นแถวเดียวกับวันที่ · บนมือถือ ปุ่ม สรุปเวร/ส่งเวร/จัดเตียง/TV/ครบเวลา พับไว้ใต้ "⋯ เครื่องมือ" · ไม่ตัดความสามารถใด · ปิด = หน้าเดิมทุกอย่าง</div>
+    <div class="setting-status" id="status_dash_compact"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📈 รวมเมนูรายงานเป็นรายการเดียว</span><button class="btn btn-primary save-btn" onclick="saveSetting('nav_reports_hub')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_nav_reports_hub"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — เมนูรายงาน 6 รายการเหลือ "📈 รายงาน" รายการเดียว</option></select>
+    <div class="setting-desc">KPI · Analytics · ตัวชี้วัดคุณภาพ · รายงาน ศ.ร.ต. · ประวัติคลินิก · ทบทวนคุณภาพ → เข้าจากหน้า "📈 รายงาน" · หน้าเดิมอยู่ครบ ไม่ลบ · ปิด = เมนูเดิม</div>
+    <div class="setting-status" id="status_nav_reports_hub"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>↪️ หน้าเก่าพาไปหน้าที่ใช้แทน</span><button class="btn btn-primary save-btn" onclick="saveSetting('legacy_pages_redirect')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_legacy_pages_redirect"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — หน้าเก่า 4 หน้าพาไปหน้าใหม่</option></select>
+    <div class="setting-desc">เฉพาะหน้าที่ไม่มีในเมนูและไม่มีหน้าไหนลิงก์ถึง: แผนผังเตียงเก่า → แดชบอร์ด · เรดาร์ → แดชบอร์ด · เครื่องคิด Kt/V → Adequacy · ทดสอบอ่านใบแล็บ → ความแม่นอ่านใบแล็บ · ไม่ลบหน้าเดิม · ปิด = เปิดหน้าเก่าได้เหมือนเดิม</div>
+    <div class="setting-status" id="status_legacy_pages_redirect"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>💧 แถบภาพรวมน้ำและ DW</span><button class="btn btn-primary save-btn" onclick="saveSetting('fluid_hub')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_fluid_hub"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — แสดงบนหน้า 💧 Fluid Status</option></select>
+    <div class="setting-desc">ตัวเลขรวม 5 ช่อง (เป้า UF เกินเพดานวันนี้ · ข้อเสนอ DW รอแพทย์ · คำสั่ง DW รอพยาบาล · ผล BCM · งบน้ำที่อนุมัติ) พร้อมลิงก์ไปหน้าที่จัดการ · อ่านอย่างเดียว ไม่มีรายชื่อ</div>
+    <div class="setting-status" id="status_fluid_hub"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🔐 ปิดการรีเซ็ตรหัสผ่านฉุกเฉินผ่านลิงก์</span><button class="btn btn-primary save-btn" onclick="saveSetting('auth_reset_post_only')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_auth_reset_post_only"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — ไม่รับรหัสลับ/รหัสผ่านใน URL</option></select>
+    <div class="setting-desc">ทางรีเซ็ตฉุกเฉินแบบลิงก์ทำให้รหัสลับและรหัสผ่านใหม่ค้างใน log และประวัติเบราว์เซอร์ได้ · เปิดแล้วต้องรีเซ็ตด้วยคำสั่ง POST เท่านั้น · <b>ถ้าแพทย์ยังใช้ลิงก์รีเซ็ตอยู่ ให้ปิดไว้ก่อน</b> · ถ้าฐานข้อมูลล่ม ระบบจะรับแบบเดิมเพื่อไม่ให้ถูกล็อกออก</div>
+    <div class="setting-status" id="status_auth_reset_post_only"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📨 แจ้งผู้ป่วยเมื่อมีผลเลือดใหม่ (LINE)</span><button class="btn btn-primary save-btn" onclick="saveSetting('patient_lab_notify')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_patient_lab_notify"><option value="on">เปิด (ค่าเริ่มต้น — เป็นอยู่ตอนนี้)</option><option value="off">ปิด — ไม่ส่งข้อความนี้</option></select>
+    <div class="setting-desc">ส่งถึงผู้ป่วยที่ผูก LINE ไว้ หลังนำเข้าผลเลือด · เดิมเปิดอยู่แต่ไม่มีสวิตช์ในหน้านี้</div>
+    <div class="setting-status" id="status_patient_lab_notify"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📨 สรุปผลเลือดรายเดือนให้ผู้ป่วย (LINE)</span><button class="btn btn-primary save-btn" onclick="saveSetting('monthly_lab_summary')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_monthly_lab_summary"><option value="on">เปิด (ค่าเริ่มต้น — เป็นอยู่ตอนนี้)</option><option value="off">ปิด — ไม่ส่งข้อความนี้</option></select>
+    <div class="setting-desc">เดิมเปิดอยู่แต่ไม่มีสวิตช์ในหน้านี้</div>
+    <div class="setting-status" id="status_monthly_lab_summary"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📨 เคล็ดลับสุขภาพไตวันจันทร์ 10:00 (LINE)</span><button class="btn btn-primary save-btn" onclick="saveSetting('weekly_health_tips')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_weekly_health_tips"><option value="on">เปิด (ค่าเริ่มต้น — เป็นอยู่ตอนนี้)</option><option value="off">ปิด — ไม่ส่งข้อความนี้</option></select>
+    <div class="setting-desc">เดิมเปิดอยู่แต่ไม่มีสวิตช์ในหน้านี้</div>
+    <div class="setting-status" id="status_weekly_health_tips"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📨 สรุปจบรอบฟอกให้ญาติที่ผูกไว้ (LINE)</span><button class="btn btn-primary save-btn" onclick="saveSetting('family_summary_push')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_family_summary_push"><option value="on">เปิด (ค่าเริ่มต้น — เป็นอยู่ตอนนี้)</option><option value="off">ปิด — ไม่ส่งข้อความนี้</option></select>
+    <div class="setting-desc">เดิมเปิดอยู่แต่ไม่มีสวิตช์ในหน้านี้</div>
+    <div class="setting-status" id="status_family_summary_push"></div>
   </div>
 </div>
 

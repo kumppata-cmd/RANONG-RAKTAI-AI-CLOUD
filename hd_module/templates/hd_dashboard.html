@@ -153,10 +153,30 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
 .med-act{background:var(--bg,#f3f4f6);border:1px solid var(--border,#d1d5db);border-radius:8px;padding:7px 10px;font-size:.8rem;cursor:pointer}
 #medOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:900;align-items:flex-end;justify-content:center}
 #medPanel{background:var(--card,#fff);width:100%;max-width:520px;max-height:86vh;overflow-y:auto;border-radius:16px 16px 0 0;padding:14px 16px 28px}
+/* 9 ธ.ค. 2569 (แพทย์อนุมัติ): ⚙️ dash_compact — แดชบอร์ดแบบกระชับ · ทุกกฎอยู่ใต้ body.dash-compact → สวิตช์ปิด = ไม่มีผล */
+.dc-only { display: none; }
+body.dash-compact .dc-only { display: inline-flex; align-items: center; }
+body.dash-compact .stats-bar { gap: 6px; margin-bottom: 8px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+body.dash-compact .stat-item { padding: 4px 9px; gap: 5px; font-size: .74rem; white-space: nowrap; flex: 0 0 auto; }
+body.dash-compact .stat-num { font-size: 1rem; }
+body.dash-compact .alert-center { margin-bottom: 8px; }
+body.dash-compact .alert-center.dc-noalert .ac-list { display: none; }
+body.dash-compact .day-btn[data-day] { display: none; }
+body.dash-compact #dayRow, body.dash-compact #viewRow { margin-bottom: 8px !important; }
+body.dash-compact #dayRow .shift-selector { margin: 0 0 0 auto; }
+body.dash-compact .filter-bar { margin-bottom: 8px; }
+@media (max-width: 700px) {
+  body.dash-compact #dayLabel { display: none; }
+  body.dash-compact .dash-tool { display: none; }
+  body.dash-compact.dc-tools-open .dash-tool { display: inline-flex; }
+  body.dash-compact #viewRow .btn, body.dash-compact #viewRow .shift-btn { font-size: .76rem; padding: 6px 9px; }
+}
+@media (min-width: 701px) { body.dash-compact #dcToolsBtn { display: none; } }
 </style>
 {% endblock %}
 
 {% block content %}
+{% if ui is defined and ui and ui.dash_compact %}<script>document.body.classList.add('dash-compact');</script>{% endif %}
 <!-- Alert Center (B3): every open alert on every bed, worst first -->
 <div class="alert-center" id="alertCenter" hidden>
   <div class="ac-head" onclick="toggleAlertCenter()">
@@ -178,10 +198,12 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
 </div>
 
 <!-- Day-of-Week Selector -->
-<div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
+<div id="dayRow" style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
   <!-- 6 ธ.ค. 2569 (แพทย์อนุมัติ): เลือกวันที่ย้อนหลัง/ล่วงหน้าได้ — เดิมรูปปฏิทินกดไม่ได้ ดูได้แค่ ±3 วันจากปุ่ม จ.–อา. -->
   <label for="dayPick" style="font-size:.8rem;font-weight:600;color:var(--fg-muted);margin-right:2px;cursor:pointer;" title="เลือกวันที่">📅</label>
   <input type="date" id="dayPick" onchange="pickDate(this.value)" title="เลือกวันที่ที่ต้องการดู" style="padding:5px 8px;border:2px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-card);color:var(--fg);font-size:.8rem;font-weight:600;margin-right:4px;">
+  <button class="day-btn dc-only" onclick="dcShiftDay(-1)" title="วันก่อนหน้า">◀</button>
+  <button class="day-btn dc-only" onclick="dcShiftDay(1)" title="วันถัดไป">▶</button>
   <button class="day-btn" data-day="1" onclick="selectDay(1)">จ.</button>
   <button class="day-btn" data-day="2" onclick="selectDay(2)">อ.</button>
   <button class="day-btn" data-day="3" onclick="selectDay(3)">พ.</button>
@@ -195,14 +217,15 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
 <div id="dayBanner" style="display:none;margin-bottom:12px;padding:10px 14px;border-radius:var(--radius-sm);background:#fff4e5;border:2px solid #f39c12;color:#8a4b00;font-weight:700;font-size:.9rem;"></div>
 
 <!-- View Mode Toggle -->
-<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
+<div id="viewRow" style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
   <button class="shift-btn active" id="viewSingle" onclick="setViewMode('single')">🔘 รอบเดียว</button>
   <button class="shift-btn" id="viewAll" onclick="setViewMode('all')">📊 ดูทุกรอบ (RNRT)</button>
-  <button class="btn btn-outline" onclick="openShiftSummary()" style="margin-left:auto;color:var(--success);border-color:var(--success);font-size:.8rem;">🏁 สรุปเวร</button>
-  <button class="btn btn-outline" onclick="shiftHandover()" style="color:var(--warning);border-color:var(--warning);font-size:.8rem;">📋 ส่งเวร</button>
-  <button class="btn btn-outline" onclick="autoAssignBeds()" style="color:var(--info);border-color:var(--info);font-size:.8rem;">🤖 จัดเตียง</button>
-  <button class="btn btn-outline" onclick="toggleTvMode()" id="tvModeBtn" style="font-size:.8rem;">📺 TV</button>
-  <button class="btn btn-outline" onclick="toggleEndwarnSound()" id="endwarnBtn" style="font-size:.8rem;" title="เสียงเตือนใกล้ครบเวลาฟอก (30/15/5 นาที)">🔔 ครบเวลา</button>
+  <button class="btn btn-outline dash-tool" onclick="openShiftSummary()" style="margin-left:auto;color:var(--success);border-color:var(--success);font-size:.8rem;">🏁 สรุปเวร</button>
+  <button class="btn btn-outline dash-tool" onclick="shiftHandover()" style="color:var(--warning);border-color:var(--warning);font-size:.8rem;">📋 ส่งเวร</button>
+  <button class="btn btn-outline dash-tool" onclick="autoAssignBeds()" style="color:var(--info);border-color:var(--info);font-size:.8rem;">🤖 จัดเตียง</button>
+  <button class="btn btn-outline dash-tool" onclick="toggleTvMode()" id="tvModeBtn" style="font-size:.8rem;">📺 TV</button>
+  <button class="btn btn-outline dash-tool" onclick="toggleEndwarnSound()" id="endwarnBtn" style="font-size:.8rem;" title="เสียงเตือนใกล้ครบเวลาฟอก (30/15/5 นาที)">🔔 ครบเวลา</button>
+  <button class="btn btn-outline dc-only" id="dcToolsBtn" onclick="document.body.classList.toggle('dc-tools-open')" style="font-size:.8rem;margin-left:auto;" title="สรุปเวร · ส่งเวร · จัดเตียง · TV · เสียงครบเวลา">⋯ เครื่องมือ</button>
   <a id="newSessionLink" href="/hd/session/new" class="btn btn-success" style="font-size:.85rem;" onclick="if(!hdStartGuard())return false;this.href='/hd/session/new?shift='+currentShift">➕ เริ่มฟอก</a>
 </div>
 
@@ -236,6 +259,7 @@ body.tv-mode #todayPatientsList, body.tv-mode .quick-vital-btn { display: none !
   <button class="shift-btn" data-shift="afternoon" onclick="selectShift(this,'afternoon')">☀️ บ่าย</button>
   <button class="shift-btn" data-shift="evening" onclick="selectShift(this,'evening')">🌙 ค่ำ</button>
 </div>
+{% if ui is defined and ui and ui.dash_compact %}<script>try{ document.getElementById('dayRow').appendChild(document.getElementById('shiftSelector')); }catch(e){}</script>{% endif %}
 
 <!-- Single Shift Bed Grid -->
 <!-- 🚨 Alert strip: เตียงที่ต้องดูด่วน — แตะเพื่อเลื่อนไปที่เตียง -->
@@ -571,6 +595,7 @@ function renderAlertCenter(list){
   const nCrit = list.filter(a=>a.severity==='critical').length;
   box.hidden = false;
   box.classList.toggle('has-critical', nCrit>0);
+  box.classList.toggle('dc-noalert', !list.length);   /* ใช้เฉพาะโหมดกระชับ (CSS) */
   document.getElementById('acTitle').textContent = nCrit ? '🔴 Alert Center — มีวิกฤต' : (list.length ? '🟡 Alert Center' : '✅ Alert Center');
   document.getElementById('acCount').textContent = list.length ? `${nCrit} วิกฤต · ${list.length-nCrit} เฝ้าระวัง · ยังไม่รับทราบ` : 'ไม่มี alert ค้าง';
   const el = document.getElementById('acList');
@@ -1265,6 +1290,11 @@ function pickDate(v){
   _selectedDate = (v === formatDate(getTodayThai())) ? null : v;
   _applyDay();
 }
+/* 9 ธ.ค. 2569: โหมดกระชับ — เลื่อนวันทีละวันแทนปุ่ม จ.–อา. · ย้ายปุ่มเวรขึ้นแถววันที่ */
+function dcShiftDay(n){
+  const v = (document.getElementById('dayPick')||{}).value; if(!/^\d{4}-\d{2}-\d{2}$/.test(v||'')) return;
+  const d = new Date(v + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); pickDate(d.toISOString().slice(0,10));
+}
 function goToday(){
   _selectedDate = null;
   _applyDay();
@@ -1728,7 +1758,7 @@ if(_viewMode === 'all') fetchAllRounds(); else fetchBeds();
 /* 15 วิ — diff-render อัปเดตเฉพาะเตียงที่เปลี่ยน จอไม่กระพริบ */
 /* ── 📼 Black Box: ถาด "รอบเมื่อวานที่ควรทบทวน" (โหลดครั้งเดียวตอนเปิดหน้า; flag ปิด = ไม่แสดง) ── */
 function bbReviewTray(){
-  hdFetch('/hd/api/v1/blackbox/review-queue').then(r=>r.ok?r.json():null).then(d=>{
+  hdFetch('/hd/api/v1/blackbox/review-queue?soft=1').then(r=>r.ok?r.json():null).then(d=>{
     if(!d || d.error || !d.to_review || !d.to_review.length) return;
     const tray = document.getElementById('bbReviewTray'); if(!tray) return;
     document.getElementById('bbrCount').textContent = '(' + d.to_review.length + '/' + d.sessions + ' รอบ · ' + d.date + ')';

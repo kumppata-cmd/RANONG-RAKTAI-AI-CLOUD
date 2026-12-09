@@ -194,6 +194,31 @@ def inject_total_beds():
     return {"total_beds": HdConfig.TOTAL_BEDS}
 
 
+def _ui_flags():
+    """9 ธ.ค. 2569: สวิตช์ปรับหน้าจอ (ค่าเริ่ม off ทั้งหมด · อ่านไม่ได้ = off = หน้าเดิม) — ดู hd_module/ui_hub.py"""
+    try:
+        from . import ui_hub as _uh
+        return _uh.flags(_fluid_conn)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+@hd_web.context_processor
+def inject_ui_flags():
+    return {"ui": _ui_flags()}
+
+
+def _legacy_redirect(name):
+    """⚙️ legacy_pages_redirect เปิด → หน้าเก่าที่ไม่มีใครลิงก์ถึง พาไปหน้าที่ใช้แทน · ปิด = None (แสดงหน้าเดิม)"""
+    try:
+        from . import ui_hub as _uh
+        if _ui_flags().get("legacy_pages_redirect") and name in _uh.LEGACY_REDIRECTS:
+            return redirect(_uh.LEGACY_REDIRECTS[name])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 @hd_web.route("/")
 def hd_index():
     """Redirect root to login."""
@@ -217,6 +242,9 @@ def hd_dashboard_page():
 @hd_web.route("/bedmap")
 def hd_bedmap_page():
     """Smart Bed Map — แผนผังห้องฟอกจริง."""
+    _lr = _legacy_redirect("bedmap")
+    if _lr:
+        return _lr
     return render_template("hd_bedmap.html", total_beds=HdConfig.TOTAL_BEDS)
 
 
@@ -305,6 +333,9 @@ def hd_checkin_page():
 @hd_web.route("/calculator")
 def hd_calculator_page():
     """Kt/V Calculator page."""
+    _lr = _legacy_redirect("calculator")
+    if _lr:
+        return _lr
     return render_template("hd_calculator.html")
 
 
@@ -470,6 +501,9 @@ def hd_lab_sheet_accuracy_page():
 @hd_web.route("/lab-sheet-test")
 def hd_lab_sheet_test_page():
     """🧪 ทดสอบอ่านใบแล็บ รพ.ระนอง (Lab Sheet Reader ขั้นที่ 1) — ไม่บันทึกค่า ไม่แตะทางเดิน LINE เดิม"""
+    _lr = _legacy_redirect("lab-sheet-test")
+    if _lr:
+        return _lr
     return render_template("hd_lab_sheet_test.html")
 
 
@@ -627,6 +661,9 @@ def blackbox_review_queue():
     from datetime import timedelta as _td
     from .blackbox import enabled as _bb_on, review_queue as _rq, rule_limits as _bb_limits
     if not _bb_on():
+        # 9 ธ.ค. 2569: แดชบอร์ดเรียกทุกครั้งที่เปิด → ?soft=1 ตอบ 200 แทน 404 (ไม่รก log) · ผู้เรียกอื่นได้ 404 เหมือนเดิม
+        if request.args.get("soft") == "1":
+            return jsonify({"enabled": False, "items": []})
         return jsonify({"error": "blackbox_disabled", "enabled": False}), 404
     ds = (request.args.get("date") or "").strip()
     try:
@@ -733,6 +770,9 @@ def hd_handover_page():
 @hd_web.route("/radar")
 def hd_radar_page():
     """ข้อ 5 (17 พ.ย. 2569): เรดาร์หัวหน้าเวร — ทุกเตียงเรียงตามความเร่งด่วน"""
+    _lr = _legacy_redirect("radar")
+    if _lr:
+        return _lr
     return render_template("hd_radar.html")
 
 
@@ -772,6 +812,13 @@ def patient_portal_page(token):
 def weekly_page():
     """ตารางฟอกรายสัปดาห์ 7 วัน × 3 รอบ — for the unit wall / TV."""
     return render_template("hd_weekly.html")
+
+
+@hd_web.route("/reports")
+def reports_hub_page():
+    """9 ธ.ค. 2569: 📈 รายงาน — หน้ารวมลิงก์รายงาน 6 หน้า (หน้าเดิมอยู่ครบ ไม่ลบ) · เมนูย่อเมื่อ ⚙️ nav_reports_hub เปิด"""
+    from . import ui_hub as _uh
+    return render_template("hd_reports.html", pages=_uh.REPORT_PAGES)
 
 
 @hd_web.route("/review")
@@ -6019,6 +6066,31 @@ def md_review_save():
         conn.close()
 
 
+@hd_bp.route("/fluid/hub", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def fluid_hub_api():
+    """9 ธ.ค. 2569: ภาพรวมน้ำและ DW — ตัวเลขรวม + ลิงก์ไปหน้าที่ทำงานจริง · อ่านอย่างเดียว (⚙️ fluid_hub)"""
+    from . import ui_hub as _uh
+    if not _ui_flags().get("fluid_hub"):
+        return jsonify({"enabled": False})
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        try:
+            _rm = float(get_setting_value("uf_rate_max", "13") or 13)
+        except (TypeError, ValueError):
+            _rm = 13.0
+        out = _uh.fluid_overview(conn, rate_max=_rm if 5 <= _rm <= 20 else 13.0)
+        out["enabled"] = True
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.error("fluid overview: %s", type(e).__name__)
+        return jsonify({"error": "โหลดไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+
+
 @hd_bp.route("/kpi/trt", methods=["GET"])
 @require_role("physician", "admin", "auditor")
 def trt_kpi_table():
@@ -7064,6 +7136,14 @@ def hd_force_reset():
     import os, psycopg2
     from .auth import hash_password
     if request.method == "GET":
+        # 9 ธ.ค. 2569: ⚙️ auth_reset_post_only เปิด → ไม่รับรหัสลับ/รหัสผ่านใน URL (ค้างใน log และประวัติเบราว์เซอร์ได้)
+        # ปิด (ค่าเริ่ม) หรืออ่านค่าตั้งไม่ได้ (เช่น DB ล่ม) = รับแบบเดิม เพื่อไม่ให้เจ้าของระบบถูกล็อกออกในเหตุฉุกเฉิน
+        try:
+            _post_only = str(get_setting_value("auth_reset_post_only", "off") or "off").strip().lower() in ("on", "1", "true", "yes")
+        except Exception:  # noqa: BLE001
+            _post_only = False
+        if _post_only:
+            return jsonify({"error": "ปิดการรีเซ็ตผ่านลิงก์แล้ว — ใช้ POST (JSON: admin_secret, username, new_password)"}), 405
         secret = request.args.get("secret", "")
         username = request.args.get("user", "hd_admin")
         new_pw = request.args.get("pw", "")
@@ -14960,6 +15040,11 @@ def test_line_push():
 @require_role("physician", "admin")
 def update_settings():
     """Update HD settings in database."""
+    try:                                   # 9 ธ.ค. 2569: สวิตช์ปรับหน้าจอมีผลทันทีหลังบันทึก (ไม่ต้องรอ 30 วินาที)
+        from . import ui_hub as _uh_rc
+        _uh_rc.reset_cache()
+    except Exception:  # noqa: BLE001
+        pass
     import os
     from . import settings_guard as sg
     data = request.get_json(silent=True) or {}
@@ -15035,6 +15120,7 @@ def update_settings():
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
         "summary_remind_stages",     # 8 ธ.ค. 2569: 🕓 เวลาเตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" (ว่าง = 30,60 แบบเดิม)
+        "dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "auth_reset_post_only",   # 9 ธ.ค. 2569: ปรับหน้าจอ + ความปลอดภัย (ค่าเริ่ม off ทั้งหมด)
         "md_review", "trt_kpi", "trt_kpi_cutoffs", "trt_kpi_targets", "record_completeness",   # 8 ธ.ค. 2569: 🩺 หน้าทบทวนคุณภาพ /hd/review (ค่าเริ่ม off ทั้ง 3 สวิตช์)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)
         "med_review_line",           # 7 ธ.ค. 2569: ⏰ สรุปยาถึงกำหนดทบทวน → LINE ส่วนตัวแพทย์ ทุกวันจันทร์ (ค่าเริ่ม off)
