@@ -350,11 +350,71 @@ function hdFetch(url, opts={}){
     <button class="menu-btn" onclick="toggleSidebar()" aria-label="เมนู">☰</button>
     <h1>{% block page_title %}HD Smart Monitoring{% endblock %}</h1>
     {% block topbar_extra %}{% endblock %}
+    {% if ui is defined and ui and ui.global_search %}<button class="gs-btn" onclick="gsToggle()" aria-label="ค้นหาผู้ป่วย" title="ค้นหาผู้ป่วย">🔎</button>{% endif %}
   </header>
+  {% if ui is defined and ui and ui.global_search %}
+  {# 9 ธ.ค. 2569 (แพทย์อนุมัติ): ⚙️ global_search — ค้นหาผู้ป่วยจากทุกหน้า · ใช้ API รายชื่อเดิม อ่านอย่างเดียว · ปิดสวิตช์ = ไม่มีส่วนนี้ในหน้า #}
+  <div class="gs-panel" id="gsPanel" style="display:none">
+    <input type="search" id="gsInput" placeholder="พิมพ์ชื่อ หรือ HN อย่างน้อย 2 ตัวอักษร" autocomplete="off" oninput="gsType()">
+    <div id="gsOut"></div>
+  </div>
+  <style>
+  .gs-btn{background:none;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:1.1rem;cursor:pointer;color:var(--fg);min-width:var(--touch-min);min-height:var(--touch-min)}
+  .gs-panel{position:sticky;top:56px;z-index:49;background:var(--bg-card);border-bottom:1px solid var(--border);padding:8px 12px}
+  .gs-panel input{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:1rem;background:var(--bg);color:var(--fg)}
+  .gs-item{display:block;padding:9px 6px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;font-size:.9rem}
+  .gs-item small{color:var(--fg-muted)}
+  .gs-note{padding:8px 6px;font-size:.8rem;color:var(--fg-muted)}
+  </style>
+  <script>
+  var _gsT = null, _gsSeq = 0;
+  function gsToggle(){ var p = document.getElementById('gsPanel'); var on = p.style.display === 'none'; p.style.display = on ? '' : 'none'; if(on) document.getElementById('gsInput').focus(); }
+  function gsEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function gsType(){
+    clearTimeout(_gsT); var q = document.getElementById('gsInput').value.trim(), out = document.getElementById('gsOut');
+    if(q.length < 2){ out.innerHTML = ''; return; }
+    _gsT = setTimeout(async function(){
+      var seq = ++_gsSeq;
+      try{
+        var r = await hdFetch('/hd/api/v1/patients?q=' + encodeURIComponent(q)); var d = await r.json();
+        if(seq !== _gsSeq) return;                         /* มีการพิมพ์ใหม่แล้ว ทิ้งผลเก่า */
+        var ps = (d.patients || []).slice(0, 8);
+        out.innerHTML = ps.length ? ps.map(function(p){ return '<a class="gs-item" href="/hd/patient/' + encodeURIComponent(p.hn) + '">' + gsEsc(p.patient_name || '') + ' <small>HN ' + gsEsc(p.hn) + '</small></a>'; }).join('')
+          + ((d.patients || []).length > 8 ? '<div class="gs-note">พบ ' + d.patients.length + ' ราย แสดง 8 รายแรก — พิมพ์เพิ่มเพื่อกรอง</div>' : '') : '<div class="gs-note">ไม่พบผู้ป่วย</div>';
+      }catch(e){ if(seq === _gsSeq) out.innerHTML = '<div class="gs-note">ค้นหาไม่สำเร็จ</div>'; }
+    }, 300);
+  }
+  </script>
+  {% endif %}
   <main class="content">
     {% block content %}{% endblock %}
   </main>
 </div>
+
+{% if ui is defined and ui and ui.mobile_bottom_nav %}
+{# 9 ธ.ค. 2569 (แพทย์อนุมัติ): ⚙️ mobile_bottom_nav — แถบเมนูล่าง 4 ปุ่ม เฉพาะจอ ≤ 768px · เมนูซ้ายเดิมอยู่ครบ · ปิดสวิตช์ = ไม่มีส่วนนี้ในหน้า #}
+<nav class="mbn" id="mbn" data-roles="physician,nurse,admin">
+  <a href="/hd/dashboard"><span>🛏</span>แดชบอร์ด</a>
+  <a href="/hd/session/new"><span>➕</span>เริ่มฟอก</a>
+  <a href="/hd/patients"><span>👥</span>ผู้ป่วย</a>
+  <a href="/hd/alerts"><span>🔔</span>แจ้งเตือน</a>
+</nav>
+<style>
+.mbn{display:none}
+@media (max-width: 768px){
+  .mbn{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--bg-card);border-top:1px solid var(--border);padding-bottom:var(--safe-bottom)}
+  .mbn a{flex:1;text-align:center;padding:6px 2px 7px;font-size:.68rem;text-decoration:none;color:var(--fg-muted);line-height:1.2}
+  .mbn a span{display:block;font-size:1.25rem}
+  .mbn a.on{color:var(--accent);font-weight:700}
+  body.has-mbn .content{padding-bottom:calc(70px + var(--safe-bottom))}
+}
+@media print{ .mbn{display:none !important} }
+</style>
+<script>
+(function(){ try{ document.body.classList.add('has-mbn'); var p = location.pathname.replace(/\/$/, '');
+  document.querySelectorAll('#mbn a').forEach(function(a){ var h = a.getAttribute('href'); if(p === h || (h !== '/hd/session/new' && p.indexOf(h + '/') === 0)) a.classList.add('on'); }); }catch(e){} })();
+</script>
+{% endif %}
 
 <!-- Toast container -->
 <div class="toast-container" id="toastContainer"></div>

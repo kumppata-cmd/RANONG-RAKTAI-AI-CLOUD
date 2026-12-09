@@ -76,7 +76,7 @@ cur.execute("INSERT INTO hd_settings (key, value) VALUES ('dash_compact','on'), 
 conn.commit()
 uh.reset_cache()
 f = uh.flags(pgshim.connect)
-check("เปิดสวิตช์ 1 ตัว → มีผลเฉพาะตัวนั้น", f == {"dash_compact": True, "nav_reports_hub": False, "legacy_pages_redirect": False, "fluid_hub": False}, f)
+check("เปิดสวิตช์ 1 ตัว → มีผลเฉพาะตัวนั้น", f == dict(uh.OFF, dash_compact=True), f)
 wipe()
 uh.reset_cache()
 print("ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")

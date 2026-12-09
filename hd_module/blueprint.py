@@ -6066,6 +6066,30 @@ def md_review_save():
         conn.close()
 
 
+@hd_bp.route("/patients/line-coverage", methods=["GET"])
+@require_role("physician", "nurse", "admin")
+def patients_line_coverage():
+    """9 ธ.ค. 2569 (แพทย์อนุมัติ): ผู้ป่วย active ผูก LINE แล้วกี่คน — ตัวเลขรวม อ่านอย่างเดียว ไม่ส่งข้อความ ไม่มีรายชื่อ"""
+    from . import ui_hub as _uh
+    conn = _fluid_conn()
+    if not conn:
+        return jsonify({"error": "No database"}), 503
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT hn FROM hd_patient_mapping WHERE is_active = TRUE ORDER BY hn")
+            hns = [r[0] for r in cur.fetchall()]
+    except Exception as e:  # noqa: BLE001
+        logger.error("line coverage: %s", type(e).__name__)
+        return jsonify({"error": "โหลดไม่สำเร็จ"}), 500
+    finally:
+        conn.close()
+    try:
+        fn = current_app.config.get("PATIENT_LINE_ID_FN")
+    except Exception:  # noqa: BLE001
+        fn = None
+    return jsonify(_uh.line_coverage(hns, fn))
+
+
 @hd_bp.route("/fluid/hub", methods=["GET"])
 @require_role("physician", "nurse", "admin")
 def fluid_hub_api():
@@ -15120,6 +15144,7 @@ def update_settings():
         "dw_nurse_confirm",          # 6 ธ.ค. 2569: 🎯 แพทย์สั่งปรับ DW → พยาบาลยืนยันที่หน้าเริ่มฟอก (ค่าเริ่ม off)
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
         "summary_remind_stages",     # 8 ธ.ค. 2569: 🕓 เวลาเตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" (ว่าง = 30,60 แบบเดิม)
+        "global_search", "mobile_bottom_nav",   # 9 ธ.ค. 2569 ค่ำ: ค้นหาผู้ป่วยบนแถบบน · แถบเมนูล่างมือถือ (ค่าเริ่ม off)
         "dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "auth_reset_post_only",   # 9 ธ.ค. 2569: ปรับหน้าจอ + ความปลอดภัย (ค่าเริ่ม off ทั้งหมด)
         "md_review", "trt_kpi", "trt_kpi_cutoffs", "trt_kpi_targets", "record_completeness",   # 8 ธ.ค. 2569: 🩺 หน้าทบทวนคุณภาพ /hd/review (ค่าเริ่ม off ทั้ง 3 สวิตช์)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)

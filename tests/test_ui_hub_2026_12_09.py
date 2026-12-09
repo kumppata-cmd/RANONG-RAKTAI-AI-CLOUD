@@ -51,7 +51,7 @@ def test_flags_default_off_and_fail_closed():
     uh.reset_cache()
     c = _Conn([("dash_compact", "on"), ("fluid_hub", "OFF"), ("unknown", "on"), ("nav_reports_hub", " True ")])
     f = uh.flags(lambda: c, now=1000.0)
-    assert f == {"dash_compact": True, "nav_reports_hub": True, "legacy_pages_redirect": False, "fluid_hub": False} and c.closed
+    assert f == dict(uh.OFF, dash_compact=True, nav_reports_hub=True) and c.closed
     assert uh.flags(boom, now=1010.0) == f                                   # ภายใน 30 วินาที ใช้ค่าที่จำไว้ ไม่อ่านซ้ำ
     assert uh.flags(lambda: _Conn([]), now=1031.0) == uh.OFF                 # ครบเวลา อ่านใหม่
     uh.reset_cache()
@@ -122,3 +122,56 @@ def test_no_server_py_change_and_read_only():
         assert k not in srv
     src = _read("hd_module", "ui_hub.py")
     assert not re.search(r"\b(INSERT|UPDATE|DELETE)\b", src) and "push" not in src.lower()
+
+
+def test_line_coverage_counts_and_resumes():
+    from hd_module import checkin_board as cb
+    cb._LINK_CACHE.clear()
+    assert uh.line_coverage(["1", "2"], None) == {"available": False, "active": 2, "checked": 0, "linked": None, "complete": False}
+    calls = []
+
+    def fn(hn):
+        calls.append(hn)
+        if hn == "9":
+            raise RuntimeError("registry down")
+        return "U123" if hn in ("1", "3") else None
+    d = uh.line_coverage(["1", "2", "3", "", None], fn)
+    assert d == {"available": True, "active": 3, "checked": 3, "linked": 2, "complete": True}
+    n = len(calls)
+    assert uh.line_coverage(["1", "2", "3"], fn)["linked"] == 2 and len(calls) == n          # ใช้ค่าที่จำไว้ ไม่ถามซ้ำ
+    d = uh.line_coverage(["1", "9"], fn)
+    assert d["complete"] is False and d["checked"] == 1                                      # ถามไม่ได้ = ยังไม่ครบ ไม่เดาว่าไม่ผูก
+    assert uh.line_coverage(["5", "6"], fn, budget_s=-1)["checked"] == 0                     # หมดเวลา = หยุด ให้หน้าจอเรียกซ้ำ
+    cb._LINK_CACHE.clear()
+    assert "push" not in _read("hd_module", "ui_hub.py").lower()
+
+
+def test_global_search_and_bottom_nav_are_switched():
+    assert {"global_search", "mobile_bottom_nav"} <= set(uh.FLAGS)
+    base, bp, st = _read("hd_module", "templates", "hd_base.html"), _read("hd_module", "blueprint.py"), _read("hd_module", "templates", "hd_settings.html")
+    assert base.count("{% if ui is defined and ui and ui.global_search %}") == 2
+    assert base.count("{% if ui is defined and ui and ui.mobile_bottom_nav %}") == 1
+    i, j = base.index("ui.mobile_bottom_nav"), base.index("<!-- Toast container -->")
+    assert 'class="mbn"' in base[i:j] and 'class="mbn"' not in base[:i] and "gs-panel" not in base[:base.index("ui.global_search")]
+    for href in ("/hd/dashboard", "/hd/session/new", "/hd/patients", "/hd/alerts"):
+        assert f'href="{href}"' in base[i:j] and f'@hd_web.route("{href[3:]}")' in bp
+    assert "/hd/api/v1/patients?q=" in base and "encodeURIComponent(q)" in base and "gsEsc(p.patient_name" in base
+    for key in ("global_search", "mobile_bottom_nav"):
+        assert f'"{key}"' in bp
+        m = re.search(rf'id="setting_{key}">(.*?)</select>', st, flags=re.S)
+        assert m and m.group(1).lstrip().startswith('<option value="off">')
+    k = bp.index('@hd_bp.route("/patients/line-coverage"')
+    assert '@require_role("physician", "nurse", "admin")' in bp[k:k + 200] and "patient_name" not in bp[k:k + 1100]
+
+
+def test_settings_groups_cover_cards_and_keep_flat_fallback():
+    st = _read("hd_module", "templates", "hd_settings.html")
+    assert "function sgBuild" in st and "flat=1" in st and "settings grouping skipped" in st
+    keys = re.findall(r"'([a-z0-9_]+)'", st[st.index("const SG_GROUPS"):st.index("function sgBuild")])
+    assert len(keys) == len(set(keys))                              # ไม่มี key ซ้ำสองหมวด
+    missing = []
+    for c in re.split(r'(?=<div class="card setting-card")', st)[1:]:
+        ids = re.findall(r'id="setting_([a-z0-9_]+)"', c.split('<div class="card', 2)[1] if c.count('<div class="card') > 1 else c)
+        if ids and not (set(ids) & set(keys)):
+            missing.append(ids[0])
+    assert missing == [], missing                                   # การ์ดที่มีสวิตช์ทุกใบอยู่ในหมวดที่ตั้งชื่อ (ไม่ตกไป "อื่น ๆ")

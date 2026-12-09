@@ -5,6 +5,8 @@
   nav_reports_hub        เมนูรายงาน 6 รายการ → รายการเดียว "📈 รายงาน" (หน้ารวมลิงก์ /hd/reports)
   legacy_pages_redirect  หน้าเก่าที่ไม่มีเมนูและไม่มีหน้าไหนลิงก์ถึง → พาไปหน้าที่ใช้แทน
   fluid_hub              แถบภาพรวม "น้ำและ DW" บนหน้า 💧 Fluid Status (ตัวเลขรวม + ลิงก์ไปหน้าที่ทำงานจริง)
+  global_search          (9 ธ.ค. ค่ำ) ปุ่ม 🔎 ค้นหาผู้ป่วยบนแถบบนทุกหน้า — ใช้ API รายชื่อผู้ป่วยเดิม อ่านอย่างเดียว
+  mobile_bottom_nav      (9 ธ.ค. ค่ำ) แถบเมนูล่าง 4 ปุ่มบนมือถือ (แดชบอร์ด · เริ่มฟอก · ผู้ป่วย · แจ้งเตือน) — เมนูซ้ายเดิมอยู่ครบ
 """
 import logging
 import time
@@ -12,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
-FLAGS = ("dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub")
+FLAGS = ("dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "global_search", "mobile_bottom_nav")
 OFF = {k: False for k in FLAGS}
 _TTL = 30.0
 _cache = {"at": 0.0, "val": dict(OFF)}
@@ -148,3 +150,16 @@ def fluid_overview(conn, rate_max=13.0, bcm_max_days=180, today=None):
          "href": "/hd/aftercare", "hint": "หน้า ดูแลหลังฟอก แท็บงบน้ำ"},
     ]
     return {"date": today.isoformat(), "tiles": tiles}
+
+
+def line_coverage(hns, line_id_fn, budget_s=5.0):
+    """ยอดผู้ป่วย active ที่ผูก LINE แล้ว — อ่านอย่างเดียว ตัวเลขรวม ไม่มีรายชื่อ
+    ทะเบียน LINE↔HN อยู่ฝั่ง LINE OA ต้องถามทีละคน (~0.1 วิ/คน) → ใช้ตัวจำ 15 นาทีของ checkin_board และจำกัดเวลาต่อครั้ง
+    → {"available", "active", "checked", "linked", "complete"} · complete = False ให้หน้าจอเรียกซ้ำ (ครั้งถัดไปต่อจากที่จำไว้)"""
+    from . import checkin_board as _cb
+    hns = [h for h in hns if h]
+    if line_id_fn is None:
+        return {"available": False, "active": len(hns), "checked": 0, "linked": None, "complete": False}
+    m = _cb.linked_map(hns, line_id_fn, budget_s=budget_s)
+    return {"available": True, "active": len(hns), "checked": len(m), "linked": sum(1 for v in m.values() if v),
+            "complete": len(m) >= len(hns)}

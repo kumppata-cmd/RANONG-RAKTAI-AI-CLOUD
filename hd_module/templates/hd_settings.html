@@ -28,8 +28,72 @@ function settingFilter(q){
   const cards = document.querySelectorAll('.setting-card'); let n = 0;
   cards.forEach(c => { const hit = !q || (c.textContent + ' ' + [...c.querySelectorAll('[id^="setting_"]')].map(e=>e.id.replace('setting_','')).join(' ')).toLowerCase().includes(q); c.style.display = hit ? '' : 'none'; if(hit) n++; });
   document.getElementById('settingSearchInfo').textContent = q ? ('พบ ' + n + ' จาก ' + cards.length + ' รายการ') : '';
+  /* หมวดพับ: ระหว่างค้นหา เปิดทุกหมวดที่มีผล ซ่อนหมวดที่ไม่มี · ล้างคำค้น = กลับสถานะพับเดิม */
+  document.querySelectorAll('details.sg').forEach(g => {
+    const vis = [...g.querySelectorAll('.setting-card')].filter(c => c.style.display !== 'none').length;
+    g.style.display = (q && !vis) ? 'none' : '';
+    if(q){ if(g.dataset.was === undefined) g.dataset.was = g.open ? '1' : '0'; g.open = true; }
+    else if(g.dataset.was !== undefined){ g.open = g.dataset.was === '1'; delete g.dataset.was; }
+  });
 }
+
+/* 9 ธ.ค. 2569 (แพทย์อนุมัติ): จัดการ์ดตั้งค่าเป็นหมวดพับได้ — ย้ายตำแหน่งการ์ดในหน้าเท่านั้น ไม่แตะค่า/ปุ่มบันทึกของการ์ดใด
+   เปิดหน้าด้วย ?flat=1 = แสดงแบบเดิม (เรียงยาวไม่มีหมวด) · จัดหมวดไม่สำเร็จ = หน้าเดิม */
+const SG_GROUPS = [
+  ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
+  ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','order_remind_work_hours','contact_ack','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
+  ['patient', '📨 LINE ถึงผู้ป่วยและญาติ', ['patient_msg_budget','post_hd_recovery','long_gap_reminder','patient_lab_notify','monthly_lab_summary','weekly_health_tips','family_summary_push','patient_summary_auto','idwg_limit_pct','pill_check','bruit_check','passport_enabled'], []],
+  ['auto', '🤖 Autopilot และผู้ช่วยแพทย์', ['lab_autopilot','ap_med_form','ap_sync_orders','esa_target_low','anemia_ferritin_low','shadow_clone','idh_twin','auto_mm','ask_chart','alert_sbp_drop'], []],
+  ['fluid', '💧 น้ำและ Dry weight', ['dw_nurse_confirm','fluid_budget','uf_rate_guard','uf_rate_max'], []],
+  ['report', '📊 รายงานและทะเบียน', ['md_review','trt_kpi','trt_kpi_cutoffs','trt_kpi_targets','record_completeness','vaccine_register','access_infection_log','transplant_register','quality_targets','rx_timeline','water_total_cl_max'], []],
+  ['docs', '📄 AI อ่านเอกสารและเชื่อม LINE OA', ['lab_sheet_ai','doc_classify_ai','med_sheet_ai','lab_sync_on_event','lab_anti_error'], ['Google Drive']],
+  ['secure', '🔐 ผู้ใช้และความปลอดภัย', ['auth_reset_post_only','patient_push_requires_consent','patient_identity_fields'], ['เปลี่ยนรหัสผ่าน','จัดการผู้ใช้','ตั้ง PIN']],
+];
+function sgBuild(){
+  try{
+    if(/[?&]flat=1/.test(location.search)) return;
+    const cards = [...document.querySelectorAll('.setting-card')]; if(cards.length < 10) return;
+    const first = cards.find(c => !/ชุดฟีเจอร์/.test((c.querySelector('.card-header')||{}).textContent || ''));
+    if(!first) return;
+    const host = document.createElement('div'); host.id = 'sgHost'; first.parentNode.insertBefore(host, first);
+    let open = []; try{ open = JSON.parse(sessionStorage.getItem('sg_open') || '[]'); }catch(e){}
+    const mk = (id, title) => { const d = document.createElement('details'); d.className = 'sg'; d.dataset.g = id; d.open = open.includes(id);
+      d.innerHTML = '<summary><span class="sg-t"></span><span class="sg-n"></span></summary>'; d.querySelector('.sg-t').textContent = title;
+      d.addEventListener('toggle', () => { if(d.dataset.was !== undefined) return; try{ sessionStorage.setItem('sg_open', JSON.stringify([...document.querySelectorAll('details.sg')].filter(x=>x.open).map(x=>x.dataset.g))); }catch(e){} });
+      host.appendChild(d); return d; };
+    const groups = SG_GROUPS.map(g => ({ el: mk(g[0], g[1]), keys: g[2], titles: g[3] })), other = mk('other', '🗂 อื่น ๆ');
+    for(const c of cards){
+      const title = (c.querySelector('.card-header')||{}).textContent || '';
+      if(/ชุดฟีเจอร์/.test(title)) continue;                      /* การ์ด "เปิดเป็นชุด" อยู่บนสุดเหมือนเดิม */
+      const ids = [...c.querySelectorAll('[id^="setting_"]')].map(e => e.id.replace('setting_', ''));
+      const g = groups.find(x => ids.some(i => x.keys.includes(i)) || x.titles.some(t => title.includes(t)));
+      (g ? g.el : other).appendChild(c);
+    }
+    document.querySelectorAll('details.sg').forEach(d => { if(!d.querySelector('.setting-card')) d.remove(); });
+    sgCount();
+    const info = document.createElement('div'); info.style.cssText = 'font-size:.74rem;color:var(--fg-muted);margin:0 2px 8px';
+    info.innerHTML = 'แตะชื่อหมวดเพื่อเปิด/พับ · <a href="?flat=1">แสดงแบบเดิม (ไม่จัดหมวด)</a>'; host.parentNode.insertBefore(info, host);
+  }catch(e){ console.warn('settings grouping skipped', e); }
+}
+function sgCount(){
+  document.querySelectorAll('details.sg').forEach(d => {
+    const n = d.querySelectorAll('.setting-card').length;
+    const on = [...d.querySelectorAll('select[id^="setting_"]')].filter(s => s.value === 'on').length;
+    d.querySelector('.sg-n').textContent = n + ' รายการ' + (on ? ' · เปิดอยู่ ' + on : '');
+  });
+}
+document.addEventListener('DOMContentLoaded', () => { sgBuild(); [1500, 4000, 8000].forEach(ms => setTimeout(sgCount, ms)); document.addEventListener('change', e => { if(e.target && /^setting_/.test(e.target.id || '')) sgCount(); }); });
 </script>
+<style>
+details.sg{border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;background:var(--bg-card)}
+details.sg > summary{cursor:pointer;padding:12px 14px;font-weight:800;font-size:.95rem;display:flex;justify-content:space-between;gap:8px;align-items:center;list-style:none}
+details.sg > summary::-webkit-details-marker{display:none}
+details.sg > summary::before{content:'▸';margin-right:6px;color:var(--fg-muted)}
+details.sg[open] > summary::before{content:'▾'}
+details.sg > summary .sg-t{flex:1}
+details.sg > summary .sg-n{font-size:.72rem;font-weight:600;color:var(--fg-muted);white-space:nowrap}
+details.sg > .setting-card{margin:0 10px 10px}
+</style>
 <!-- 29 พ.ย. 2569: 🚀 ชุดฟีเจอร์แนะนำ — เปิด/ปิดเป็นชุดด้วยคลิกเดียว -->
 <div class="card setting-card" style="border:2px solid #1e3a8a">
   <div class="card-header"><span>🚀 ชุดฟีเจอร์ใหม่ 29 พ.ย. 2569 — เปิดใช้เป็นชุด (ย้อนกลับได้ทุกเมื่อ)</span><button class="btn btn-secondary" onclick="presetLoad()">🔄 สถานะ</button></div>
@@ -524,6 +588,22 @@ function settingFilter(q){
 </div>
 
 <!-- 9 ธ.ค. 2569 (แพทย์อนุมัติ): ปรับหน้าจอให้ใช้ง่าย + ความปลอดภัย + สวิตช์ข้อความถึงผู้ป่วยที่เดิมไม่มีในหน้านี้ -->
+<div class="card setting-card">
+  <div class="card-header"><span>🔎 ค้นหาผู้ป่วยจากทุกหน้า</span><button class="btn btn-primary save-btn" onclick="saveSetting('global_search')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_global_search"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — ปุ่ม 🔎 บนแถบบนทุกหน้า</option></select>
+    <div class="setting-desc">พิมพ์ชื่อหรือ HN แล้วแตะเพื่อไปหน้าผู้ป่วย · ใช้รายชื่อผู้ป่วยเดิม อ่านอย่างเดียว · ปิด = ไม่มีปุ่ม</div>
+    <div class="setting-status" id="status_global_search"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>📲 แถบเมนูล่างบนมือถือ</span><button class="btn btn-primary save-btn" onclick="saveSetting('mobile_bottom_nav')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_mobile_bottom_nav"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — 4 ปุ่ม: แดชบอร์ด · เริ่มฟอก · ผู้ป่วย · แจ้งเตือน</option></select>
+    <div class="setting-desc">แสดงเฉพาะจอมือถือ (กว้างไม่เกิน 768px) · เมนูซ้ายเดิมอยู่ครบ · ปิด = ไม่มีแถบ</div>
+    <div class="setting-status" id="status_mobile_bottom_nav"></div>
+  </div>
+</div>
 <div class="card setting-card">
   <div class="card-header"><span>🛏 แดชบอร์ดแบบกระชับ</span><button class="btn btn-primary save-btn" onclick="saveSetting('dash_compact')">💾 บันทึก</button></div>
   <div class="form-group">

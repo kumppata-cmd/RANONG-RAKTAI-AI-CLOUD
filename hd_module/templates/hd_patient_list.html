@@ -84,6 +84,22 @@
 
 {% block content %}
 <div class="stat-row" id="statsBar"></div>
+<!-- 9 ธ.ค. 2569 (แพทย์อนุมัติ): ยอดผู้ป่วยที่ผูก LINE แล้ว — ตัวเลขรวม อ่านอย่างเดียว -->
+<div id="lineCov" style="font-size:.8rem;color:var(--fg-muted);margin:-4px 2px 10px"></div>
+<script>
+document.addEventListener('DOMContentLoaded', async function(){
+  var el = document.getElementById('lineCov'); if(!el) return;
+  try{
+    for(var i = 0; i < 8; i++){
+      var r = await hdFetch('/hd/api/v1/patients/line-coverage'); if(!r.ok) return;
+      var d = await r.json(); if(!d.available) return;
+      if(d.complete){ el.textContent = '📱 ผูก LINE แล้ว ' + d.linked + ' จาก ' + d.active + ' ราย (' + (d.active ? Math.round(d.linked * 100 / d.active) : 0) + '%) — ข้อความอัตโนมัติถึงผู้ป่วยจะไปถึงเฉพาะกลุ่มนี้'; return; }
+      el.textContent = '📱 กำลังตรวจสถานะผูก LINE… ' + d.checked + ' / ' + d.active;
+    }
+    el.textContent = '';
+  }catch(e){ el.textContent = ''; }
+});
+</script>
 
 <div class="top-bar">
   <input type="text" id="searchBox" placeholder="🔍 ค้นหา HN หรือชื่อ..." oninput="filterP()">
