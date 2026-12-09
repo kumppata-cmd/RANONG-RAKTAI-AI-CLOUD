@@ -79,7 +79,7 @@ function sgCount(){
   document.querySelectorAll('details.sg').forEach(d => {
     const n = d.querySelectorAll('.setting-card').length;
     const on = [...d.querySelectorAll('select[id^="setting_"]')].filter(s => s.value === 'on').length;
-    d.querySelector('.sg-n').textContent = n + ' รายการ' + (on ? ' · เปิดอยู่ ' + on : '');
+    d.querySelector('.sg-n').textContent = n + ' การ์ด' + (on ? ' · สวิตช์ที่เปิด ' + on : '');   /* การ์ดหนึ่งใบมีได้หลายสวิตช์ */
   });
 }
 document.addEventListener('DOMContentLoaded', () => { sgBuild(); [1500, 4000, 8000].forEach(ms => setTimeout(sgCount, ms)); document.addEventListener('change', e => { if(e.target && /^setting_/.test(e.target.id || '')) sgCount(); }); });
