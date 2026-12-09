@@ -334,6 +334,66 @@ def run_checkin_reminders(conn, push_group, push_physician=None, now=None):
     return out
 
 
+CARRY_SWITCH = "ack_morning_carry"
+CARRY_FROM_MIN = 6 * 60 + 30          # 06:30 น. (หลังช่วงงดเตือน 22:00–06:00)
+
+
+def carry_enabled(get_setting):
+    try:
+        return str(get_setting(CARRY_SWITCH, "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+    except Exception:
+        return False
+
+
+def run_overnight_carry(conn, push_group, kinds, now=None):
+    """10 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ ack_morning_carry ค่าเริ่ม off): รายการ "ผู้ป่วยขอติดต่อ / อาการ-แจ้งไม่มาจากเช็คอิน"
+    ที่แจ้งก่อนเที่ยงคืนแล้วยังไม่มีผู้รับทราบ → เตือนในกลุ่ม "ข้อความเดียวรวมทุกรายการ" 1 ครั้ง ตั้งแต่ 06:30 น. ของวันถัดไป
+    (เดิม: งดเตือน 22:00–06:00 แล้วเช้ามาดูเฉพาะรายการของ "วันนี้" → รายการข้ามคืนไม่ถูกเตือนอีกเลย)
+    ไม่แจ้งแพทย์ซ้ำ · ย้อนได้ 40 ชม. · ส่งไม่ถึง = รอบถัดไปลองใหม่ → {"carried": n}"""
+    now = now or datetime.now(timezone.utc)
+    out = {"carried": 0}
+    kinds = [k for k in (kinds or [])]
+    th = now.astimezone(timezone.utc) + timedelta(hours=7)
+    if not kinds or th.hour * 60 + th.minute < CARRY_FROM_MIN or th.hour >= QUIET_FROM:
+        return out
+    with conn.cursor() as cur:
+        if not exists(cur):
+            conn.rollback()
+            return out
+        cur.execute("""SELECT id, kind, hn, summary, sent_at FROM hd_order_acks
+                       WHERE relayed AND ack_at IS NULL AND kind = ANY(%s) AND reminders < %s
+                         AND sent_at >= %s AND sent_at < %s ORDER BY id""",
+                    (kinds, MAX_REMINDERS, now - timedelta(hours=LOOKBACK_H), _thai_day_start_utc(now)))
+        rows = cur.fetchall()
+    conn.commit()
+    if not rows:
+        return out
+
+    def line(r):
+        oid, kind, hn, summ, sent = r
+        _s = sent.replace(tzinfo=timezone.utc) if sent.tzinfo is None else sent.astimezone(timezone.utc)
+        when = (_s + timedelta(hours=7)).strftime("%d/%m %H:%M")
+        if kind == CONTACT_KIND:
+            return f"• C{oid} 📢 ขอติดต่อเจ้าหน้าที่ " + (f"HN {hn}" if hn else "ยังไม่ผูก HN") + f" (แจ้ง {when} น.)"
+        return f"• C{oid} {'🚨' if kind == 'checkin' else '🙋'} " + (summ or "").replace("\n", " ")[:70] + f" (ส่ง {when} น.)"
+    L = [f"🌅 รายการค้างข้ามคืน — ยังไม่มีผู้รับทราบ {len(rows)} รายการ"] + [line(r) for r in rows[:10]]
+    if len(rows) > 10:
+        L.append(f"…และอีก {len(rows) - 10} รายการ (ดูทั้งหมดที่หน้า 🔗 สุขภาพการเชื่อมต่อ)")
+    L.append("↩️ ดำเนินการแล้ว ตอบ \"รับทราบ " + " ".join(f"C{r[0]}" for r in rows[:10]) + "\"")
+    try:
+        r = push_group("\n".join(L)) or {}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("overnight carry push: %s", type(e).__name__)
+        r = {}
+    if not r.get("sent"):
+        return out                                         # ส่งไม่ถึง → รอบถัดไปลองใหม่ (ยังไม่นับว่าเตือนแล้ว)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE hd_order_acks SET reminders = %s, reminded_at = NOW() WHERE id = ANY(%s)", (MAX_REMINDERS, [x[0] for x in rows]))
+    conn.commit()
+    out["carried"] = len(rows)
+    return out
+
+
 def run_reminders(conn, push_group, push_physician=None, now=None, work_hours_only=False):
     """เรียกทุก 5 นาที → {"closed", "reminded", "escalated"} · ไม่รวมรายการเช็คอิน (run_checkin_reminders)
     work_hours_only (⚙️ order_remind_work_hours): คำสั่งไม่ด่วน งดเตือนนอกเวลาทำการ + เตือนรวมตอนเช้า · False = เดิมทุกอย่าง"""

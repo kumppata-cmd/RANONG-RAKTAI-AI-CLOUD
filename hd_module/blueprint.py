@@ -4470,6 +4470,17 @@ def run_order_reminders():
                 except Exception:
                     pass
                 logger.warning("contact reminders: %s", type(_e).__name__)
+        # 10 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ ack_morning_carry ค่าเริ่ม off): รายการขอติดต่อ/เช็คอินที่ค้างข้ามคืน → เตือนรวม 1 ครั้งตั้งแต่ 06:30 น.
+        if (_ck_on or _ct_on) and oa.carry_enabled(get_setting_value):
+            try:
+                _kinds = (list(oa.CHECKIN_KINDS) if _ck_on else []) + ([oa.CONTACT_KIND] if _ct_on else [])
+                out = dict(out, carry=oa.run_overnight_carry(conn, lambda m: push_nurse_group(m, fallback_recipients=False), _kinds))
+            except Exception as _e:  # noqa: BLE001
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                logger.warning("overnight carry: %s", type(_e).__name__)
         return out
     finally:
         conn.close()
@@ -15159,6 +15170,7 @@ def update_settings():
         "patient_identity_fields",   # 5 ธ.ค. 2569: 🪪 เลขบัตรประชาชน + สิทธิ์การรักษา (ค่าเริ่มต้นปิด)
         "vaccine_register", "access_infection_log", "transplant_register",   # 5 ธ.ค. 2569: 🗂 ทะเบียนดูแลผู้ป่วย 3 ชุด (ค่าเริ่มต้นปิด)
         "idh_line_once", "idh_line_sbp", "order_remind_work_hours",   # 7 ธ.ค. 2569: ลดข้อความ LINE (ค่าเริ่ม off)
+        "ack_morning_carry",         # 10 ธ.ค. 2569: รายการขอติดต่อ/เช็คอินค้างข้ามคืน → เตือนรวม 06:30 น. (ค่าเริ่ม off)
         "contact_ack",               # 7 ธ.ค. 2569: 📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → รหัส C ปิดงาน (ค่าเริ่ม off)
         "checkin_ack", "checkin_evening_digest",                      # 4 ธ.ค. 2569: คำตอบเช็คอิน (อาการ/แจ้งไม่มา) มีรหัส C ให้รับทราบ + สรุปค่ำ 20:30 (default off)
         "order_ack",                                                  # 2 ธ.ค. 2569 ระยะ 2 ข้อ 5: คำสั่งแพทย์มีรหัส C ให้ตอบรับ + เตือนซ้ำ (default off)

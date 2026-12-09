@@ -41,7 +41,7 @@ function settingFilter(q){
    เปิดหน้าด้วย ?flat=1 = แสดงแบบเดิม (เรียงยาวไม่มีหมวด) · จัดหมวดไม่สำเร็จ = หน้าเดิม */
 const SG_GROUPS = [
   ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
-  ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','order_remind_work_hours','contact_ack','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
+  ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','order_remind_work_hours','contact_ack','ack_morning_carry','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
   ['patient', '📨 LINE ถึงผู้ป่วยและญาติ', ['patient_msg_budget','post_hd_recovery','long_gap_reminder','patient_lab_notify','monthly_lab_summary','weekly_health_tips','family_summary_push','patient_summary_auto','idwg_limit_pct','pill_check','bruit_check','passport_enabled'], []],
   ['auto', '🤖 Autopilot และผู้ช่วยแพทย์', ['lab_autopilot','ap_med_form','ap_sync_orders','esa_target_low','anemia_ferritin_low','shadow_clone','idh_twin','auto_mm','ask_chart','alert_sbp_drop'], []],
   ['fluid', '💧 น้ำและ Dry weight', ['dw_nurse_confirm','fluid_budget','uf_rate_guard','uf_rate_max'], []],
@@ -475,6 +475,14 @@ details.sg > .setting-card{margin:0 10px 10px}
 </div>
 
 <!-- 7 ธ.ค. 2569 (แพทย์อนุมัติ): ผู้ป่วยกด "ติดต่อเจ้าหน้าที่" ใน LINE → รหัส C ปิดงาน -->
+<div class="card setting-card">
+  <div class="card-header"><span>🌅 รายการค้างข้ามคืน → เตือนรวมตอนเช้า 06:30 น.</span><button class="btn btn-primary save-btn" onclick="saveSetting('ack_morning_carry')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_ack_morning_carry"><option value="off">ปิด (ค่าเริ่มต้น) — รายการที่ค้างข้ามคืนไม่ถูกเตือนซ้ำ</option><option value="on">เปิด — เตือนในกลุ่มพยาบาล 1 ข้อความรวม ตั้งแต่ 06:30 น.</option></select>
+    <div class="setting-desc">ใช้กับ "ผู้ป่วยขอติดต่อเจ้าหน้าที่" และ "อาการ / แจ้งไม่มา จากเช็คอิน" ที่แจ้งก่อนเที่ยงคืนแล้วยังไม่มีผู้รับทราบ (เดิมงดเตือน 22:00–06:00 แล้วไม่เตือนต่อในวันถัดไป) · ข้อความเดียวรวมทุกรายการ ครั้งเดียว · ไม่แจ้งแพทย์ซ้ำ · มีผลเมื่อสวิตช์รับทราบของเรื่องนั้นเปิดอยู่</div>
+    <div class="setting-status" id="status_ack_morning_carry"></div>
+  </div>
+</div>
 <div class="card setting-card">
   <div class="card-header"><span>📢 ผู้ป่วยขอติดต่อเจ้าหน้าที่ → ปิดงานด้วยรหัส C</span><button class="btn btn-primary save-btn" onclick="saveSetting('contact_ack')">💾 บันทึก</button></div>
   <div class="form-group">
