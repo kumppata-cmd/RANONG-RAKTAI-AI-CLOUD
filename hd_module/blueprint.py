@@ -796,6 +796,13 @@ def _no_cache_sw(resp):
     return resp
 
 
+@hd_web.route("/patient/<hn>/card.pdf")
+def patient_card_pdf_legacy_link(hn):
+    """10 ธ.ค. 2569 (แก้บั๊ก): ปุ่ม "บัตรผู้ป่วย PDF" ในหน้าข้อมูลผู้ป่วยชี้ URL นี้มาตั้งแต่ 19 พ.ย. แต่ไม่เคยมี route → 404
+    PDF จริงอยู่ที่ API ซึ่งต้องล็อกอิน เปิดเป็นลิงก์ตรงไม่ได้ → พาไปหน้าบัตรผู้ป่วย (มีปุ่มสร้าง PDF) · กันหน้าที่เปิดค้าง/บุ๊กมาร์กเดิม"""
+    return redirect(url_for("hd_web.patient_card_page", hn=hn))
+
+
 @hd_web.route("/patient-card/<hn>")
 def patient_card_page(hn):
     """Printable patient card (name + schedule + portal QR) — staff page."""
