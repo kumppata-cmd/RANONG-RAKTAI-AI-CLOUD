@@ -46,3 +46,13 @@ def test_every_page_link_in_templates_has_a_route():
                 continue                                                           # ต่อ URL ด้วยตัวแปร เช่น '/hd/patient/' + hn
             bad.append((os.path.basename(f), u))
     assert bad == [], bad
+
+
+def test_order_reminders_cover_orders_sent_before_midnight():
+    """แก้บั๊ก 10 ธ.ค.: คำสั่งที่ส่ง 23:00–24:00 ต้องยังอยู่ในรายการเตือนหลังเที่ยงคืน (ทดสอบจริงบน PG ใน tools/integration_order_remind_midnight)"""
+    src = _read("hd_module", "order_ack.py")
+    i = src.index("def run_reminders(")
+    seg = src[i:i + 2600]
+    assert "due_since = min(since, now - timedelta(minutes=REMIND_MIN * MAX_REMINDERS + 60))" in seg
+    assert "(due_since, MAX_REMINDERS, now, REMIND_MIN" in seg
+    assert "_auto_close_alert_acks(cur, since)" in seg                 # การปิดอัตโนมัติใช้ช่วงเดิม ไม่เปลี่ยน

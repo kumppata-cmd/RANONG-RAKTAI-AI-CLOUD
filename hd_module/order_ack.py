@@ -339,6 +339,9 @@ def run_reminders(conn, push_group, push_physician=None, now=None, work_hours_on
     work_hours_only (⚙️ order_remind_work_hours): คำสั่งไม่ด่วน งดเตือนนอกเวลาทำการ + เตือนรวมตอนเช้า · False = เดิมทุกอย่าง"""
     now = now or datetime.now(timezone.utc)
     since = _thai_day_start_utc(now)
+    # 10 ธ.ค. 2569 (แก้บั๊ก): เดิมเตือนเฉพาะคำสั่งที่ "ส่งวันนี้" → คำสั่งที่ส่งช่วง 23:00–24:00 เสียการเตือน 30/60 นาที
+    # และการแจ้งแพทย์เมื่อข้ามเที่ยงคืน · เพิ่มช่วงย้อน 2 ชม. (ครอบการเตือนครั้งที่ 2 ที่ 60 นาที) — ของเดิมทุกกรณียังเตือนเหมือนเดิม
+    due_since = min(since, now - timedelta(minutes=REMIND_MIN * MAX_REMINDERS + 60))
     out = {"closed": 0, "reminded": 0, "escalated": 0}
     with conn.cursor() as cur:
         ensure(cur)
@@ -356,7 +359,7 @@ def run_reminders(conn, push_group, push_physician=None, now=None, work_hours_on
                        WHERE relayed AND ack_at IS NULL AND sent_at >= %s AND reminders < %s
                          AND sent_at <= %s - make_interval(mins => %s * (reminders + 1))
                          AND kind <> ALL(%s)
-                       ORDER BY id""", (since, MAX_REMINDERS, now, REMIND_MIN, list(CHECKIN_KINDS) + [CONTACT_KIND]))
+                       ORDER BY id""", (due_since, MAX_REMINDERS, now, REMIND_MIN, list(CHECKIN_KINDS) + [CONTACT_KIND]))
         due = cur.fetchall()
     conn.commit()
     if work_hours_only:
