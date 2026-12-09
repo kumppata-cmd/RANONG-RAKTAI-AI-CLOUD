@@ -175,3 +175,15 @@ def test_settings_groups_cover_cards_and_keep_flat_fallback():
         if ids and not (set(ids) & set(keys)):
             missing.append(ids[0])
     assert missing == [], missing                                   # การ์ดที่มีสวิตช์ทุกใบอยู่ในหมวดที่ตั้งชื่อ (ไม่ตกไป "อื่น ๆ")
+
+
+def test_bottom_nav_does_not_cover_sticky_action_bars():
+    """แถบเมนูล่างต้องไม่บังปุ่มที่ติดขอบล่างของหน้า — ทุกหน้าที่มี sticky/fixed bottom:0 ต้องมีกฎยกขึ้นใน hd_base"""
+    import glob
+    base = _read("hd_module", "templates", "hd_base.html")
+    for f in glob.glob(os.path.join(ROOT, "hd_module", "templates", "*.html")):
+        src = open(f, encoding="utf-8").read()
+        if 'extends "hd_base.html"' not in src:
+            continue
+        for m in re.finditer(r"\.([a-z][a-z0-9-]*)\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0[^}]*\}", src):
+            assert f"body.has-mbn .{m.group(1)}" in base, (os.path.basename(f), m.group(1))

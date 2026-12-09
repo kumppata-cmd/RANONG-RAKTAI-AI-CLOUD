@@ -407,6 +407,8 @@ function hdFetch(url, opts={}){
   .mbn a span{display:block;font-size:1.25rem}
   .mbn a.on{color:var(--accent);font-weight:700}
   body.has-mbn .content{padding-bottom:calc(70px + var(--safe-bottom))}
+  /* แถบปุ่มที่ติดขอบล่างของหน้า (เช่น ปุ่มบันทึกใน Work Sheet) ต้องอยู่เหนือแถบเมนู ไม่ถูกบัง — พบจากการทดสอบ 9 ธ.ค. */
+  body.has-mbn .ws-actions{bottom:calc(52px + var(--safe-bottom))}
 }
 @media print{ .mbn{display:none !important} }
 </style>
