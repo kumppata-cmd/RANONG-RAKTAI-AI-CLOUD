@@ -326,6 +326,12 @@ body.dash-compact .filter-bar { margin-bottom: 8px; }
         <input type="number" id="qvHr" inputmode="numeric" placeholder="—" style="width:100%;padding:16px 8px;font-size:1.4rem;text-align:center;border:2px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font-weight:700;">
       </div>
     </div>
+    {% if ui is defined and ui and ui.vital_slot_time %}
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+      <label for="qvTime" style="font-size:.78rem;font-weight:600;color:var(--fg-muted)">🕐 เวลาวัดจริง <span style="font-weight:400">(ว่าง = ตอนนี้)</span></label>
+      <input type="time" id="qvTime" style="flex:1;max-width:140px;padding:8px;font-size:.95rem;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg)">
+    </div>
+    {% endif %}
     {% if ui is defined and ui and ui.intra_symptoms %}<div id="qvSym" style="margin-bottom:12px"></div>{% endif %}
     <div id="qvResult" style="display:none;padding:10px;border-radius:var(--radius-sm);margin-bottom:12px;font-size:.9rem;font-weight:600;text-align:center;"></div>
     <button class="btn btn-success" id="qvSubmitBtn" onclick="submitQuickVital()" style="width:100%;padding:16px;font-size:1.1rem;font-weight:700;">✅ บันทึก</button>
@@ -1148,6 +1154,7 @@ function openQuickVital(sessionId, bedNum, patientName){
   document.getElementById('qvSubmitBtn').disabled = false;
   document.getElementById('qvSubmitBtn').textContent = '✅ บันทึก';
   try{ if(typeof hdSymRender === 'function') hdSymRender('qvSym'); }catch(e){}   /* ⚙️ intra_symptoms (ปิด = ไม่มีฟังก์ชัน/ไม่มีกล่อง) */
+  try{ const _qt = document.getElementById('qvTime'); if(_qt) _qt.value = ''; }catch(e){}   /* ⚙️ vital_slot_time */
   document.getElementById('qvOverlay').classList.add('open');
   setTimeout(()=>document.getElementById('qvSbp').focus(), 200);
 }
@@ -1181,6 +1188,8 @@ function submitQuickVital(){
     dbp: dbp || null,
     hr: hr || null,
   };
+  /* ⚙️ vital_slot_time: ส่งเวลาเฉพาะเมื่อมีช่องและกรอก (ปิดสวิตช์/เว้นว่าง = คำขอเดิมทุกตัวอักษร) */
+  try{ const _qt = document.getElementById('qvTime'); if(_qt && _qt.value) data.time = _qt.value; }catch(e){}
 
   hdFetch('/hd/api/v1/sessions/'+_qvSessionId+'/quick-vital',{
     method:'POST',

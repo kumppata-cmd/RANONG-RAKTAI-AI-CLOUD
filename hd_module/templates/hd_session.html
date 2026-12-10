@@ -407,6 +407,30 @@
     </div>
   </div>
 
+  {% if ui is defined and ui and ui.fluid_given %}
+  <!-- 10 ธ.ค. 2569 (⚙️ fluid_given · ค่าเริ่ม off): สารน้ำที่ให้ระหว่างฟอก + Net UF (คำติชมพยาบาล: ยังต้องเขียนกระดาษ) -->
+  <div class="card" id="fgCard" style="margin-bottom:16px;">
+    <div class="card-header"><span>💧 สารน้ำที่ให้ระหว่างฟอก</span><span id="fgTotal" style="font-size:.8rem;font-weight:700"></span></div>
+    <div id="fgList" style="font-size:.85rem"></div>
+    <div id="fgNet" style="display:none;font-size:.85rem;font-weight:700;margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--bg)"></div>
+    <div id="fgForm">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 6px">
+        <button type="button" class="btn btn-outline" style="font-size:.78rem;padding:6px 10px" onclick="fgQuick('NSS',100)">NSS 100</button>
+        <button type="button" class="btn btn-outline" style="font-size:.78rem;padding:6px 10px" onclick="fgQuick('NSS',200)">NSS 200</button>
+        <button type="button" class="btn btn-outline" style="font-size:.78rem;padding:6px 10px" onclick="fgQuick('50% Glucose',50)">50% Glucose 50</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:6px">
+        <select class="form-control" id="fgType"><option>NSS</option><option>50% Glucose</option><option>เลือด/ส่วนประกอบเลือด</option><option>อื่น ๆ</option></select>
+        <input type="number" class="form-control" id="fgMl" inputmode="numeric" placeholder="mL" min="10" max="2000">
+        <input type="time" class="form-control" id="fgTime" title="เวลาที่ให้ (ว่าง = ตอนนี้)">
+      </div>
+      <input type="text" class="form-control" id="fgNote" maxlength="200" placeholder="หมายเหตุ (ถ้ามี) เช่น ความดันตก / ตะคริว" style="margin-top:6px">
+      <button type="button" class="btn btn-primary" id="fgAddBtn" onclick="fgAdd()" style="width:100%;margin-top:6px">➕ บันทึกสารน้ำที่ให้</button>
+      <div style="font-size:.68rem;color:var(--fg-muted);margin-top:4px">เวลาเว้นว่าง = ตอนนี้ · Net UF = UF ที่เครื่องดึงสะสม − สารน้ำที่ให้รวม (แสดงเพิ่ม ไม่แก้เป้า UF หรือ UF จริงของรอบ)</div>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Action Buttons — 24 พ.ย. 2569: รวมเป็นปุ่มเดียว บันทึกครบทุกค่า (แพทย์สั่งจากปัญหาพยาบาลกดหลายปุ่ม) -->
   <div style="margin-bottom:6px;">
     <button class="btn btn-primary btn-lg" id="intraOpenBtn" onclick="openIntraModal()" style="width:100%;font-size:1.15rem;padding:16px">
@@ -480,6 +504,7 @@
     <div class="idwg-calc" id="postWeightCompare" style="display:none;">
       Post Weight vs DW: <span class="value" id="postVsDw">-</span> kg
     </div>
+    {% if ui is defined and ui and ui.fluid_given %}<div id="fgPostLine" style="display:none;font-size:.82rem;font-weight:700;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--bg)"></div>{% endif %}
   </div>
 
   <!-- 💊 ยาระหว่างฟอก (22 พ.ย. 2569) -->
@@ -1452,6 +1477,7 @@ function startSession(){
       sheetLink.style.display = 'block';
       try{ startTimeActualApply(d.session_id); startTimeActualHide(); }catch(e){}   /* ⚙️ prehd_start_time (ปิด/ช่องว่าง = ไม่ทำอะไร) */
       try{ nurseHelpersLoad(d.session_id); }catch(e){}       /* ⚙️ ws_helpers (ปิด = ไม่ทำอะไร) */
+      try{ fgLoad(d.session_id); }catch(e){}                 /* ⚙️ fluid_given */
     })
     .catch(e=>{
       /* แบบ C: เตียงนี้มีรอบก่อนที่ครบเวลาแล้วค้างอยู่ → เสนอปล่อยเตียงแล้วเริ่มต่อทันที */
@@ -1650,6 +1676,7 @@ function loadExistingSession(sid){
     .then(d=>{
       sessionData.session_id = d.session_id || sid;
       try{ startTimeActualHide(); nurseHelpersLoad(sessionData.session_id); }catch(e){}   /* ⚙️ prehd_start_time / ws_helpers (ปิด = ไม่ทำอะไร) */
+      try{ fgLoad(sessionData.session_id); }catch(e){}   /* ⚙️ fluid_given (ปิด = ไม่มีการ์ด → ไม่ทำอะไร) */
       sessionData.patient_id = d.patient_id || null;
       sessionData.updated_at = d.updated_at || '';   /* 1 ธ.ค. 2569 (ข): เวอร์ชันของรอบ — ส่งกลับตอนบันทึก กันแก้ทับกัน */
       setTimeout(()=>{ try{ s360Load(); }catch(e){} }, 2500);   /* 🔭 badge "รอบนี้" (จ) */
@@ -2096,6 +2123,7 @@ function showSessionHistory(d, sid, headers){
   sessionData.actual_uf = d.actual_uf;
   sessionData.session_id = sid;
   try{ timeEditRender(d); }catch(e){}
+  try{ if(typeof weightEditRender === 'function') weightEditRender(d); }catch(e){}   /* ⚙️ weight_edit (ปิด = ไม่มีฟังก์ชัน) */
   loadSessionRecords(sid, headers, false);
 
   /* อ่านอย่างเดียว: ปิดช่องกรอก + ซ่อนปุ่มที่บันทึกข้อมูล */
@@ -3803,6 +3831,94 @@ function nurseHelpersLoad(sid){
     }
   }).catch(()=>{});
 }
+/* 10 ธ.ค. 2569 (⚙️ fluid_given): สารน้ำที่ให้ระหว่างฟอก + Net UF — ไม่มีการ์ด (สวิตช์ปิด) = ทุกฟังก์ชันไม่ทำอะไร */
+function fgRender(d){
+  const card = document.getElementById('fgCard'); if(!card || !d || d.enabled === false) return;
+  const esc = x => String(x==null?'':x).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const items = d.items || [];
+  document.getElementById('fgTotal').textContent = items.length ? ('รวม '+d.total_ml+' mL') : '';
+  document.getElementById('fgList').innerHTML = items.length ? items.map(it=>{
+    let t = ''; try{ t = it.at ? hdTime(it.at) : ''; }catch(e){}
+    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
+      <span style="min-width:44px;color:var(--fg-muted)">${esc(t)}</span>
+      <span style="flex:1"><b>${esc(it.type)}</b> ${it.ml} mL${it.note?' <span style="color:var(--fg-muted)">· '+esc(it.note)+'</span>':''}</span>
+      <button type="button" class="btn btn-outline" style="font-size:.7rem;padding:3px 8px" onclick="fgHide(${it.id})">ยกเลิก</button></div>`;
+  }).join('') : '<div style="color:var(--fg-muted);font-size:.8rem;padding:4px 0">ยังไม่มีรายการ</div>';
+  const netTxt = (d.uf_ml != null && items.length) ? ('UF เครื่อง '+d.uf_ml+' − สารน้ำ '+d.total_ml+' = Net UF '+d.net_uf_ml+' mL') : '';
+  const n = document.getElementById('fgNet'); n.textContent = netTxt; n.style.display = netTxt ? 'block' : 'none';
+  const pl = document.getElementById('fgPostLine');
+  if(pl){ pl.textContent = items.length ? ('💧 สารน้ำที่ให้ระหว่างฟอก '+d.total_ml+' mL'+(netTxt ? ' · '+netTxt : '')) : ''; pl.style.display = items.length ? 'block' : 'none'; }
+}
+function fgLoad(sid){
+  if(!sid || !document.getElementById('fgCard')) return;
+  hdFetch('/hd/api/v1/sessions/'+sid+'/fluids').then(r=>r && r.ok ? r.json() : null).then(d=>{ if(d) fgRender(d); }).catch(()=>{});
+}
+function fgQuick(type, ml){
+  const t = document.getElementById('fgType'), m = document.getElementById('fgMl'); if(!t || !m) return;
+  t.value = type; m.value = ml; m.focus();
+}
+function fgAdd(){
+  const sid = sessionData.session_id; if(!sid){ showToast('❌ ยังไม่มีรอบฟอก','danger'); return; }
+  const ml = parseInt(document.getElementById('fgMl').value);
+  if(!ml || ml < 10 || ml > 2000){ showToast('กรุณาใส่ปริมาณ 10–2000 mL','warning'); document.getElementById('fgMl').focus(); return; }
+  const body = {type: document.getElementById('fgType').value, ml: ml, note: document.getElementById('fgNote').value || null};
+  const tm = document.getElementById('fgTime').value; if(tm) body.time = tm;
+  const btn = document.getElementById('fgAddBtn'); btn.disabled = true;
+  hdFetch('/hd/api/v1/sessions/'+sid+'/fluids',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(r=>r.json().then(d=>({ok:r.ok, d})))
+    .then(({ok,d})=>{
+      btn.disabled = false;
+      if(!ok){ showToast('❌ '+(d.error||'บันทึกสารน้ำไม่สำเร็จ'),'danger'); return; }
+      document.getElementById('fgMl').value = ''; document.getElementById('fgTime').value = ''; document.getElementById('fgNote').value = '';
+      fgRender(d); showToast('✅ บันทึก '+body.type+' '+ml+' mL แล้ว','success');
+    }).catch(()=>{ btn.disabled = false; showToast('⚠️ เชื่อมต่อไม่ได้ — ยังไม่ได้บันทึกสารน้ำ ลองใหม่','warning'); });
+}
+function fgHide(id){
+  const sid = sessionData.session_id; if(!sid || !id) return;
+  const b = document.querySelector('#fgList button[onclick="fgHide('+id+')"]');
+  if(b && b.dataset.armed !== '1'){ b.dataset.armed = '1'; b.textContent = 'ยืนยันยกเลิก?'; b.style.color = 'var(--danger)'; b.style.borderColor = 'var(--danger)'; setTimeout(()=>{ try{ b.dataset.armed=''; b.textContent='ยกเลิก'; b.style.color=''; b.style.borderColor=''; }catch(e){} }, 4000); return; }
+  hdFetch('/hd/api/v1/sessions/'+sid+'/fluids/'+id+'/hide',{method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({reason:'ยกเลิกโดยผู้บันทึก'})})
+    .then(r=>r.json().then(d=>({ok:r.ok, d})))
+    .then(({ok,d})=>{ if(!ok){ showToast('❌ '+(d.error||'ยกเลิกไม่สำเร็จ'),'danger'); return; } fgRender(d); showToast('ยกเลิกรายการแล้ว (เก็บประวัติไว้)','info'); })
+    .catch(()=>showToast('เชื่อมต่อไม่ได้ — ลองใหม่','danger'));
+}
+{% if ui is defined and ui and ui.weight_edit %}
+/* 10 ธ.ค. 2569 (⚙️ weight_edit): แก้น้ำหนักก่อน/หลังฟอกของรอบที่ปิดแล้ว — ต้องใส่เหตุผล · เก็บประวัติ · พยาบาลแก้ได้ภายใน 7 วัน */
+function weightEditRender(d){
+  const b = document.getElementById('historyBanner'); if(!b || d.status !== 'completed' || document.getElementById('weightEditBox')) return;
+  const v = x => (x == null || x === '') ? '' : x;
+  sessionData._we_pre0 = v(d.pre_weight); sessionData._we_post0 = v(d.post_weight);
+  const box = document.createElement('div'); box.style.marginTop = '8px';
+  box.innerHTML = `<button class="btn btn-outline" style="font-size:.8rem;padding:6px 10px" onclick="weightEditOpen()">⚖️ แก้น้ำหนักก่อน/หลังฟอก</button>
+    <div id="weightEditBox" style="display:none;margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card)">
+      <div class="grid-2">
+        <div class="form-group"><label class="form-label">น้ำหนักก่อนฟอก (kg)</label><input type="number" class="form-control" id="wePre" inputmode="decimal" step="0.1" value="${sessionData._we_pre0}"></div>
+        <div class="form-group"><label class="form-label">น้ำหนักหลังฟอก (kg)</label><input type="number" class="form-control" id="wePost" inputmode="decimal" step="0.1" value="${sessionData._we_post0}"></div>
+      </div>
+      <input class="form-control" id="weReason" maxlength="120" placeholder="เหตุผล (ต้องระบุ) เช่น พิมพ์ผิด / ชั่งใหม่" style="margin-bottom:8px">
+      <div class="grid-2"><button class="btn btn-success" onclick="weightEditSave()">💾 บันทึกน้ำหนักใหม่</button><button class="btn btn-outline" onclick="weightEditOpen()">ยกเลิก</button></div>
+      <div style="font-size:.7rem;color:var(--fg-muted);margin-top:6px">บันทึกประวัติ (ค่าเดิม → ใหม่ + เหตุผล) · UF จริงคำนวณใหม่ให้เมื่อค่าเดิมมาจากผลต่างน้ำหนัก · พยาบาลแก้ได้ภายใน 7 วัน · การ์ดสรุปที่ส่งไปแล้วไม่ถูกส่งซ้ำ</div>
+    </div>`;
+  b.appendChild(box);
+}
+function weightEditOpen(){ const x = document.getElementById('weightEditBox'); if(x) x.style.display = x.style.display === 'none' ? 'block' : 'none'; }
+function weightEditSave(){
+  const sid = sessionData.session_id; if(!sid) return;
+  const pre = document.getElementById('wePre').value, post = document.getElementById('wePost').value;
+  const reason = (document.getElementById('weReason').value || '').trim();
+  if(reason.length < 3){ showToast('กรุณาระบุเหตุผลการแก้น้ำหนัก','warning'); document.getElementById('weReason').focus(); return; }
+  const body = {reason};
+  if(pre !== '' && String(pre) !== String(sessionData._we_pre0)) body.pre_weight = parseFloat(pre);
+  if(post !== '' && String(post) !== String(sessionData._we_post0)) body.post_weight = parseFloat(post);
+  if(body.pre_weight == null && body.post_weight == null){ showToast('ยังไม่ได้เปลี่ยนน้ำหนัก','warning'); return; }
+  hdFetch('/hd/api/v1/sessions/'+sid+'/weights',{method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(r=>r.json().then(d=>({ok:r.ok,d}))).then(({ok,d})=>{
+      if(!ok){ showToast('❌ '+(d.error||'แก้น้ำหนักไม่สำเร็จ'),'danger', 8000); return; }
+      showToast('✅ แก้น้ำหนักแล้ว'+(d.uf_recalculated ? ' — UF จริงคำนวณใหม่ '+Math.round(d.actual_uf)+' mL' : ''),'success');
+      loadExistingSession(sid);
+    }).catch(()=>showToast('เชื่อมต่อไม่ได้ — ลองใหม่','danger'));
+}
+{% endif %}
 function openWorkSheet(){
   if(!sessionData.session_id){ showToast('ยังไม่มี session','warning'); return; }
   window.location.href='/hd/worksheet/'+sessionData.session_id;

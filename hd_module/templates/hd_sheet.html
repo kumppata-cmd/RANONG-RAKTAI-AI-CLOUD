@@ -77,6 +77,16 @@
 <button class="btn btn-primary" onclick="openEntryNow()" style="width:100%;padding:14px;font-size:1rem;font-weight:700;margin-bottom:12px;">
   ➕ บันทึกตอนนี้
 </button>
+{% if ui is defined and ui and ui.vital_slot_time %}
+<!-- 10 ธ.ค. 2569 (⚙️ vital_slot_time): วัดซ้ำถี่ ๆ (เช่น ทุก 5–15 นาทีหลังความดันตก) → เพิ่มแถวของเวลานั้น ไม่ทับช่องครึ่งชั่วโมง -->
+<div class="card" style="padding:10px;margin-bottom:12px">
+  <div style="font-size:.8rem;font-weight:700;margin-bottom:6px">🕐 เพิ่มแถวระบุเวลาเอง <span style="font-weight:400;color:var(--fg-muted)">(วัดซ้ำระหว่างช่อง เช่น หลังความดันตก)</span></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <input type="time" id="extraSlotTime" class="form-control" style="flex:1;max-width:150px;padding:10px;font-size:1rem">
+    <button class="btn btn-outline" onclick="openEntryAt()" style="flex:1;padding:10px;font-weight:700">➕ เพิ่มแถวเวลานี้</button>
+  </div>
+</div>
+{% endif %}
 
 <a href="/hd/session/{{ session_id }}" class="btn" style="width:100%;text-align:center;padding:10px;font-size:.85rem;">← กลับหน้ารอบฟอก</a>
 
@@ -299,6 +309,20 @@ function initSheet(){
           synced: !!r.synced,   /* came from session page / quick BP / UF button */
         };
       });
+{% if ui is defined and ui and ui.vital_slot_time %}
+      /* 10 ธ.ค. 2569 (⚙️ vital_slot_time): แถวที่บันทึกด้วยเวลาจริง (ไม่ใช่ช่อง :00/:30) เดิมหายจากตารางเมื่อเปิดหน้าใหม่
+         → ต่อท้ายแล้วเรียงตามเวลา (นับจากช่องแรกของรอบ ข้ามเที่ยงคืนได้) */
+      try{
+        const std = new Set(slots);
+        (d.rows||[]).forEach(r=>{
+          if(!r.slot_time || std.has(r.slot_time)) return;
+          sheetData.push({slot_time:r.slot_time, sbp:r.sbp||'', dbp:r.dbp||'', pr:r.pr||'', rr:r.rr||'', bfr:r.bfr||'', vp:r.vp||'', tmp:r.tmp||'', ap:r.ap||'',
+            conduct:r.conductivity||'', dtemp:r.dialysate_temp||'', ufr:r.ufr||'', total_uf:r.total_uf||'', remark:r.remark||'', saved:!!r.id, synced:!!r.synced, extra:true});
+        });
+        _sheetBase = slots.length ? slots[0] : null;
+        sheetSort();
+      }catch(e){ console.warn('extra rows:', e); }
+{% endif %}
       renderSummary();
     })
     .catch(e=>{
@@ -388,6 +412,32 @@ function openEntry(slot, idx){
   setTimeout(()=>document.getElementById('eSbp').focus(), 200);
 }
 
+{% if ui is defined and ui and ui.vital_slot_time %}
+let _sheetBase = null;
+function _slotMin(t, base){
+  const p = String(t||'').split(':'); let m = (parseInt(p[0])||0)*60 + (parseInt(p[1])||0);
+  if(base != null){ const b = String(base).split(':'); const bm = (parseInt(b[0])||0)*60 + (parseInt(b[1])||0); if(m < bm - 120) m += 1440; }
+  return m;
+}
+function sheetSort(){
+  const tag = sheetData.map((r,i)=>({r, i}));
+  tag.sort((a,b)=> (_slotMin(a.r.slot_time,_sheetBase) - _slotMin(b.r.slot_time,_sheetBase)) || (a.i - b.i));
+  sheetData = tag.map(x=>x.r);
+}
+function openEntryAt(){
+  const el = document.getElementById('extraSlotTime'); const t = el ? el.value : '';
+  if(!/^\d{2}:\d{2}$/.test(t)){ showToast('กรุณาเลือกเวลาก่อน','warning'); if(el) el.focus(); return; }
+  let idx = sheetData.findIndex(r=>r.slot_time===t);
+  if(idx < 0){
+    sheetData.push({slot_time:t,sbp:'',dbp:'',pr:'',rr:'',bfr:'',vp:'',tmp:'',ap:'',conduct:'',dtemp:'',ufr:'',total_uf:'',remark:'',saved:false,extra:true});
+    sheetSort();
+    idx = sheetData.findIndex(r=>r.slot_time===t);
+    renderSummary();
+  }
+  el.value = '';
+  openEntry(t, idx);
+}
+{% endif %}
 function openEntryNow(){
   const now = new Date();
   const hh = String(now.getHours()).padStart(2,'0');

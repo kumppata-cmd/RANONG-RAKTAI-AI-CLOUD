@@ -21,7 +21,11 @@ logger = logging.getLogger(__name__)
 FLAGS = ("dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "global_search", "mobile_bottom_nav",
          # 10 ธ.ค. 2569 (คำติชมพยาบาล ข้อ 1–5 · แพทย์อนุมัติ): ค่าเริ่ม off ทั้งหมด
          "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time",
-         "intra_symptoms")   # 10 ธ.ค. 2569 บ่าย: ปุ่มติ๊กอาการตอนวัด BP ระหว่างฟอก
+         "intra_symptoms",   # 10 ธ.ค. 2569 บ่าย: ปุ่มติ๊กอาการตอนวัด BP ระหว่างฟอก
+         # 10 ธ.ค. 2569 บ่าย (คำติชมพยาบาลคนที่ 3 · แพทย์อนุมัติ ก1–ก4):
+         "vital_slot_time",  # BP จาก Sheet ใช้เวลาของช่อง · แถวระบุเวลาเอง · ช่องเวลาในวัด BP ด่วน
+         "weight_edit",      # แก้น้ำหนักก่อน/หลังฟอกหลังบันทึก (เหตุผล + ประวัติ)
+         "fluid_given")      # สารน้ำที่ให้ระหว่างฟอก + Net UF
 OFF = {k: False for k in FLAGS}
 _TTL = 30.0
 _cache = {"at": 0.0, "val": dict(OFF)}

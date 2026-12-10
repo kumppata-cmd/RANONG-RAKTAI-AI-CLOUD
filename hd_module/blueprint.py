@@ -8997,6 +8997,27 @@ def export_session_summary(session_id):
         alerts_html += f'<div style="padding:4px 8px;background:{color}22;border-left:3px solid {color};margin:4px 0;font-size:13px;">{a.get("title","")}</div>'
     if not alerts_html:
         alerts_html = '<div style="color:#27ae60;font-weight:600;">✅ ไม่มี alert ระหว่างฟอก</div>'
+    # 10 ธ.ค. 2569 (⚙️ fluid_given · ปิด/ไม่มีรายการ = ข้อความว่าง → ใบสรุปเหมือนเดิมทุกตัวอักษร)
+    fluid_html = ""
+    try:
+        if _ui_flags().get("fluid_given"):
+            import html as _html
+            from . import fluid_given as _fg
+            _fc = _hd_conn()
+            if _fc:
+                try:
+                    with _fc.cursor() as _fcur:
+                        if _fluid_table_exists(_fcur):
+                            _fs = _fg.summary(_fcur, session_id)
+                            if _fs["items"]:
+                                _lst = " · ".join(f"{i['type']} {i['ml']} mL" for i in _fs["items"])
+                                _net = f" → Net UF {_fs['net_uf_ml']} mL" if _fs["net_uf_ml"] is not None else ""
+                                fluid_html = (f'\n  <span class="label">สารน้ำที่ให้ระหว่างฟอก</span>'
+                                              f'<span class="value">{_fs["total_ml"]} mL ({_html.escape(_lst)}){_net}</span>')
+                finally:
+                    _fc.close()
+    except Exception as _fe:  # noqa: BLE001
+        logger.warning("export summary fluids: %s", type(_fe).__name__)
 
     issues_html = ""
     for iss in summary.get("issues", []):
@@ -9059,7 +9080,7 @@ th {{ background: #f8f9fa; font-weight: 600; }}
   <span class="label">น้ำหนักก่อนฟอก</span><span class="value">{pre_w:.1f} kg</span>
   <span class="label">น้ำหนักหลังฟอก</span><span class="value">{post_w:.1f} kg</span>
   <span class="label">IDWG</span><span class="value" style="{'color:#e74c3c;' if idwg_pct>4 else ''}">{idwg:.1f} kg ({idwg_pct:.1f}% DW)</span>
-  <span class="label">Actual UF</span><span class="value">{summary.get('actual_uf',0):.0f} mL (Goal: {summary.get('uf_goal',2000):.0f})</span>
+  <span class="label">Actual UF</span><span class="value">{summary.get('actual_uf',0):.0f} mL (Goal: {summary.get('uf_goal',2000):.0f})</span>{fluid_html}
 </div>
 
 <h2>❤️ Vital Signs ({summary.get('vital_count',0)} ครั้ง)</h2>
@@ -9090,7 +9111,53 @@ th {{ background: #f8f9fa; font-weight: 600; }}
 # ── Vital Signs ───────────────────────────────────────────
 
 
-def _process_vital_alerts(cur, session_id, sbp=None, dbp=None, hr=None, spo2=None, temp=None):
+VITAL_BACKFILL_MIN = 30      # ⚙️ vital_slot_time: เก่ากว่านี้ = "กรอกย้อนหลัง" → ไม่ส่ง LINE เหมือนเพิ่งเกิด
+
+
+def _vital_entry_ts(cur, session_id, hhmm):
+    """10 ธ.ค. 2569 (⚙️ vital_slot_time · ค่าเริ่ม off → คืน (None, False) = ใช้เวลาที่กดบันทึกเหมือนเดิม)
+    'HH:MM' ของช่อง Sheet / ช่องเวลาในวัด BP ด่วน → (เวลาวัดจริงแบบ UTC, เป็นการกรอกย้อนหลังไหม)
+    ใช้ได้เมื่อเวลาอยู่ระหว่าง 1 ชม. ก่อนเริ่มฟอก ถึงตอนนี้ (+2 นาที) — นอกช่วง/อ่านไม่ได้ = (None, False)"""
+    try:
+        if not hhmm or not _ui_flags().get("vital_slot_time"):
+            return None, False
+        cur.execute("SAVEPOINT sp_vts")
+        try:
+            cur.execute("""SELECT s.started_at, (SELECT MIN(v.recorded_at) FROM hd_vital_signs v
+                                                  WHERE v.session_id = s.id AND v.phase::text = 'pre' AND v.sbp IS NOT NULL)
+                           FROM hd_sessions s WHERE s.id = %s""", (session_id,))
+            r = cur.fetchone()
+            cur.execute("RELEASE SAVEPOINT sp_vts")
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT sp_vts")
+            return None, False
+        started = r[0] if r else None
+        if not started:
+            return None, False
+        now = datetime.utcnow()
+        # ช่องของ Sheet อ้างเวลาเริ่มฟอก (ข้ามเที่ยงคืนได้) · ถ้าได้เวลาอนาคตให้ลองอ้างจากตอนนี้
+        ts = _parse_entry_time(hhmm, anchor_utc=started)
+        if ts is None:
+            return None, False
+        if ts > now + timedelta(minutes=2):
+            alt = _parse_entry_time(hhmm, anchor_utc=now)
+            if alt is None or alt > now + timedelta(minutes=2):
+                return None, False
+            ts = alt
+        if ts < started - timedelta(hours=1):
+            return None, False
+        # ช่องแรกของ Sheet ปัดลงเป็น :00/:30 จึงอาจ "ก่อน" ค่าก่อนฟอก — ค่าระหว่างฟอกต้องอยู่หลังค่าก่อนฟอกเสมอ
+        # (ระบบแจ้งเตือนถือค่าแรกของรอบเป็นค่าก่อนฟอก)
+        pre_ts = r[1] if len(r) > 1 else None
+        if pre_ts is not None and ts <= pre_ts:
+            ts = pre_ts + timedelta(minutes=1)
+        return ts, (now - ts) > timedelta(minutes=VITAL_BACKFILL_MIN)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("vital entry ts: %s", type(e).__name__)
+        return None, False
+
+
+def _process_vital_alerts(cur, session_id, sbp=None, dbp=None, hr=None, spo2=None, temp=None, _line=True):
     """Evaluate a vital reading, store alerts, push LINE to physician.
 
     Runs inside a SAVEPOINT so a failure here never loses the vital itself.
@@ -9129,7 +9196,11 @@ def _process_vital_alerts(cur, session_id, sbp=None, dbp=None, hr=None, spo2=Non
         cur.execute("ROLLBACK TO SAVEPOINT sp_alerts")
         logger.warning("vital alert evaluation failed (vital still saved): %s", e)
         return created
-    if created:
+    if created and not _line:
+        # 10 ธ.ค. 2569 (⚙️ vital_slot_time): ค่าที่กรอกย้อนหลังเกิน 30 นาที — สร้างแจ้งเตือนบนหน้าเว็บตามเดิม
+        # แต่ไม่ส่ง LINE เหมือนเพิ่งเกิด (_line=True ค่าเริ่มต้น = ทางเดิมทุกบรรทัด)
+        logger.info("vital alerts: session=%s created=%d line_sent=0 (back-filled reading)", session_id, len(created))
+    elif created:
         to_line = created
         # 7 ธ.ค. 2569 (⚙️ idh_line_once · ค่าเริ่ม off): 🟡 ความดันตก ส่ง LINE ครั้งเดียวต่อรอบ (+1 เมื่อ SBP ต่ำกว่าเกณฑ์) — พัง = ส่งทั้งหมด
         try:
@@ -9708,6 +9779,254 @@ def session_times_edit(session_id):
     except Exception as e:
         logger.error("session_times_edit: %s", e)
         return jsonify({"error": str(e)}), 500
+
+
+@hd_bp.route("/sessions/<int:session_id>/weights", methods=["PUT"])
+@require_role("physician", "nurse", "admin")
+def session_weights_edit(session_id):
+    """10 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ weight_edit ค่าเริ่ม off): แก้น้ำหนักก่อน/หลังฟอกของรอบที่ปิดแล้ว
+    {pre_weight?, post_weight?, reason} — ต้องมีเหตุผล · พยาบาลแก้ได้ภายใน 7 วัน · จดลง notes ของรอบ + audit
+    UF จริงของรอบ: คำนวณใหม่เฉพาะเมื่อค่าเดิมมาจากผลต่างน้ำหนัก (ค่าจากเครื่องไม่แตะ)
+    รอบที่กำลังฟอก: ใช้ปุ่ม "แก้ไขข้อมูลก่อนฟอก" เดิม (ซึ่งปรับเป้า UF ให้ด้วย)"""
+    if not _ui_flags().get("weight_edit"):
+        return jsonify({"error": "ยังไม่ได้เปิดใช้การแก้น้ำหนักย้อนหลัง (⚙️ weight_edit)"}), 404
+    data = request.get_json(silent=True) or {}
+    reason = str(data.get("reason") or "").strip()[:120]
+    if len(reason) < 3:
+        return jsonify({"error": "กรุณาระบุเหตุผลการแก้น้ำหนัก"}), 400
+
+    def _kg(key):
+        v = data.get(key)
+        if v in (None, ""):
+            return None, None
+        try:
+            x = round(float(v), 2)
+        except (TypeError, ValueError):
+            return None, "น้ำหนักต้องเป็นตัวเลข"
+        if not 20 <= x <= 250:
+            return None, "น้ำหนักต้องอยู่ระหว่าง 20–250 กก. — ตรวจตัวเลขอีกครั้ง"
+        return x, None
+    new_pre, e1 = _kg("pre_weight")
+    new_post, e2 = _kg("post_weight")
+    if e1 or e2:
+        return jsonify({"error": e1 or e2}), 400
+    conn = None
+    try:
+        conn = _hd_conn()
+        if not conn:
+            return jsonify({"error": "ฐานข้อมูลไม่พร้อม"}), 503
+        with conn.cursor() as cur:
+            cur.execute("SELECT status::text, session_date, pre_weight, post_weight, actual_uf FROM hd_sessions WHERE id = %s FOR UPDATE", (session_id,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+            status, sd, old_pre, old_post, old_uf = r
+            if status != "completed":
+                return jsonify({"error": "แก้ที่นี่ได้เฉพาะรอบที่ปิดแล้ว — รอบที่กำลังฟอกใช้ปุ่ม ✏️ แก้ไขข้อมูลก่อนฟอก"}), 400
+            if sd and (_thai_today() - sd).days > 7 and g.get("hd_role") == "nurse":
+                return jsonify({"error": "รอบเก่ากว่า 7 วัน — ให้แพทย์หรือ admin เป็นผู้แก้"}), 403
+            f = lambda v: float(v) if v is not None else None   # noqa: E731
+            old_pre, old_post, old_uf = f(old_pre), f(old_post), f(old_uf)
+            ch_pre = new_pre is not None and (old_pre is None or abs(new_pre - old_pre) >= 0.005)
+            ch_post = new_post is not None and (old_post is None or abs(new_post - old_post) >= 0.005)
+            if not ch_pre and not ch_post:
+                return jsonify({"error": "ยังไม่ได้เปลี่ยนน้ำหนัก"}), 400
+            fin_pre = new_pre if ch_pre else old_pre
+            fin_post = new_post if ch_post else old_post
+            if fin_pre is not None and fin_post is not None and not -3 <= (fin_pre - fin_post) <= 10:
+                return jsonify({"error": f"น้ำหนักก่อนฟอก {fin_pre} กับหลังฟอก {fin_post} ต่างกันผิดปกติ — ตรวจตัวเลขอีกครั้ง"}), 400
+            uf_set = None
+            # UF จริง: ถ้าค่าเดิม = ผลต่างน้ำหนักเดิม (ระบบคำนวณให้ตอนปิดรอบ) → คำนวณใหม่ · ค่าจากเครื่อง → คงไว้
+            new_uf, uf_note = old_uf, ""
+            if fin_pre is not None and fin_post is not None:
+                derived_old = round((old_pre - old_post) * 1000) if (old_pre is not None and old_post is not None) else None
+                if old_uf is None or (derived_old is not None and abs(old_uf - derived_old) <= 1):
+                    cand = round((fin_pre - fin_post) * 1000)
+                    if cand >= 0:
+                        new_uf = float(cand)
+                        uf_set = cand
+                        uf_note = f" · UF จริง {int(old_uf) if old_uf is not None else '-'}→{cand} mL"
+            parts = []
+            if ch_pre:
+                parts.append(f"ก่อนฟอก {old_pre if old_pre is not None else '-'}→{new_pre}")
+            if ch_post:
+                parts.append(f"หลังฟอก {old_post if old_post is not None else '-'}→{new_post}")
+            line = f"[แก้น้ำหนัก {' · '.join(parts)}{uf_note} · {reason}]"
+            # คำสั่งเดียว รูปแบบตายตัว: ค่าที่ไม่ได้แก้ส่ง NULL → COALESCE คงค่าเดิม
+            cur.execute("""UPDATE hd_sessions SET pre_weight = COALESCE(%s, pre_weight), post_weight = COALESCE(%s, post_weight),
+                                  actual_uf = COALESCE(%s, actual_uf),
+                                  notes = CASE WHEN COALESCE(notes,'') = '' THEN %s ELSE notes || E'\\n' || %s END,
+                                  updated_at = NOW()
+                           WHERE id = %s""",
+                        (new_pre if ch_pre else None, new_post if ch_post else None, uf_set, line, line, session_id))
+            conn.commit()
+        _beds_cache_bust()
+        log_action(user_id=g.get("hd_user_id"), action="session.weight_edit", resource_type="hd_session", resource_id=str(session_id),
+                   old_values={"pre_weight": old_pre, "post_weight": old_post, "actual_uf": old_uf},
+                   new_values={"pre_weight": fin_pre, "post_weight": fin_post, "actual_uf": new_uf, "reason": reason},
+                   ip_address=request.remote_addr or "")
+        return jsonify({"ok": True, "session_id": session_id, "pre_weight": fin_pre, "post_weight": fin_post,
+                        "actual_uf": new_uf, "uf_recalculated": bool(uf_note), "note": line})
+    except Exception as e:  # noqa: BLE001
+        logger.error("session_weights_edit: %s", type(e).__name__)
+        try:
+            if conn:
+                conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"error": "แก้น้ำหนักไม่สำเร็จ"}), 500
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
+
+
+def _fluid_table_exists(cur):
+    cur.execute("SELECT to_regclass('public.hd_fluid_given') IS NOT NULL")
+    r = cur.fetchone()
+    return bool(r and r[0])
+
+
+def _fluid_ctx(session_id):
+    """(conn, status, session_date, started_at) สำหรับทางสารน้ำ — ผู้เรียกปิด conn เอง · ไม่พบรอบ → status None"""
+    conn = _hd_conn()
+    if not conn:
+        return None, None, None, None
+    with conn.cursor() as cur:
+        cur.execute("SELECT status::text, session_date, started_at FROM hd_sessions WHERE id = %s", (session_id,))
+        r = cur.fetchone()
+    return (conn,) + (tuple(r) if r else (None, None, None))
+
+
+@hd_bp.route("/sessions/<int:session_id>/fluids", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def session_fluids(session_id):
+    """10 ธ.ค. 2569 (⚙️ fluid_given): สารน้ำที่ให้ระหว่างฟอก + Net UF — อ่านอย่างเดียว · สวิตช์ปิด = {"enabled": false}"""
+    from . import fluid_given as _fg
+    if not _ui_flags().get(_fg.SWITCH):
+        return jsonify({"enabled": False})
+    conn = None
+    try:
+        conn, status, _sd, _st = _fluid_ctx(session_id)
+        if not conn:
+            return jsonify({"enabled": True, "items": [], "total_ml": 0, "uf_ml": None, "net_uf_ml": None})
+        if status is None:
+            return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+        with conn.cursor() as cur:
+            _fg.ensure(cur)
+            conn.commit()
+            out = _fg.summary(cur, session_id)
+        out.update({"enabled": True, "types": list(_fg.TYPES), "status": status})
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("session fluids: %s", type(e).__name__)
+        return jsonify({"enabled": True, "items": [], "total_ml": 0, "uf_ml": None, "net_uf_ml": None, "error": "โหลดไม่สำเร็จ"}), 500
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
+
+
+@hd_bp.route("/sessions/<int:session_id>/fluids", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def session_fluid_add(session_id):
+    """{type, ml, time?: 'HH:MM', note?} → เพิ่ม 1 รายการ · รอบที่กำลังฟอก หรือปิดแล้วไม่เกิน 7 วัน (พยาบาล)"""
+    from . import fluid_given as _fg
+    if not _ui_flags().get(_fg.SWITCH):
+        return jsonify({"error": "ยังไม่ได้เปิดใช้บันทึกสารน้ำ (⚙️ fluid_given)"}), 404
+    data = request.get_json(silent=True) or {}
+    ftype, ml, note, err = _fg.clean(data.get("type"), data.get("ml"), data.get("note"))
+    if err:
+        return jsonify({"error": err}), 400
+    conn = None
+    try:
+        conn, status, sd, started = _fluid_ctx(session_id)
+        if not conn:
+            return jsonify({"error": "ฐานข้อมูลไม่พร้อม"}), 503
+        if status is None:
+            return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+        if status not in ("in_progress", "completed"):
+            return jsonify({"error": "บันทึกได้เฉพาะรอบที่กำลังฟอกหรือปิดแล้ว"}), 400
+        if status == "completed" and sd and (_thai_today() - sd).days > 7 and g.get("hd_role") == "nurse":
+            return jsonify({"error": "รอบเก่ากว่า 7 วัน — ให้แพทย์หรือ admin เป็นผู้บันทึก"}), 403
+        given = None
+        if data.get("time"):
+            given = _parse_entry_time(data.get("time"), anchor_utc=(started or datetime.utcnow()))
+            if not given:
+                return jsonify({"error": "รูปแบบเวลาไม่ถูกต้อง (HH:MM)"}), 400
+            if given > datetime.utcnow() + timedelta(minutes=2):
+                return jsonify({"error": "เวลาที่ให้ต้องไม่อยู่ในอนาคต"}), 400
+        with conn.cursor() as cur:
+            _fg.ensure(cur)
+            fid = _fg.add(cur, session_id, ftype, ml, given, note, _safe_int(g.get("hd_user_id")))
+            conn.commit()
+            out = _fg.summary(cur, session_id)
+        log_action(user_id=g.get("hd_user_id"), action="fluid.add", resource_type="hd_session", resource_id=str(session_id),
+                   new_values={"id": fid, "type": ftype, "ml": ml}, ip_address=request.remote_addr or "")
+        out.update({"enabled": True, "ok": True, "id": fid})
+        return jsonify(out), 201
+    except Exception as e:  # noqa: BLE001
+        logger.warning("fluid add: %s", type(e).__name__)
+        try:
+            if conn:
+                conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"error": "บันทึกสารน้ำไม่สำเร็จ"}), 500
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
+
+
+@hd_bp.route("/sessions/<int:session_id>/fluids/<int:fluid_id>/hide", methods=["PUT"])
+@require_role("physician", "nurse", "admin")
+def session_fluid_hide(session_id, fluid_id):
+    """ยกเลิกรายการสารน้ำ (ซ่อน ไม่ลบ) {reason?}"""
+    from . import fluid_given as _fg
+    if not _ui_flags().get(_fg.SWITCH):
+        return jsonify({"error": "ยังไม่ได้เปิดใช้บันทึกสารน้ำ (⚙️ fluid_given)"}), 404
+    data = request.get_json(silent=True) or {}
+    conn = None
+    try:
+        conn, status, sd, _st = _fluid_ctx(session_id)
+        if not conn:
+            return jsonify({"error": "ฐานข้อมูลไม่พร้อม"}), 503
+        if status is None:
+            return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+        if status == "completed" and sd and (_thai_today() - sd).days > 7 and g.get("hd_role") == "nurse":
+            return jsonify({"error": "รอบเก่ากว่า 7 วัน — ให้แพทย์หรือ admin เป็นผู้แก้"}), 403
+        with conn.cursor() as cur:
+            _fg.ensure(cur)
+            ok = _fg.hide(cur, session_id, fluid_id, _safe_int(g.get("hd_user_id")), data.get("reason"))
+            conn.commit()
+            if not ok:
+                return jsonify({"error": "ไม่พบรายการนี้ (อาจยกเลิกไปแล้ว)"}), 404
+            out = _fg.summary(cur, session_id)
+        log_action(user_id=g.get("hd_user_id"), action="fluid.hide", resource_type="hd_session", resource_id=str(session_id),
+                   new_values={"id": fluid_id, "reason": str(data.get("reason") or "")[:120]}, ip_address=request.remote_addr or "")
+        out.update({"enabled": True, "ok": True})
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("fluid hide: %s", type(e).__name__)
+        try:
+            if conn:
+                conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"error": "ยกเลิกรายการไม่สำเร็จ"}), 500
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
 
 
 @hd_bp.route("/sessions/<int:session_id>/vitals/<int:vital_id>/time", methods=["PUT"])
@@ -15275,6 +15594,7 @@ def update_settings():
         "global_search", "mobile_bottom_nav",   # 9 ธ.ค. 2569 ค่ำ: ค้นหาผู้ป่วยบนแถบบน · แถบเมนูล่างมือถือ (ค่าเริ่ม off)
         "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time",   # 10 ธ.ค. 2569: คำติชมพยาบาล ข้อ 1–5
         "idh_line_level", "idh_level_cfg", "intra_symptoms",   # 10 ธ.ค. 2569: 🟡 ความดันตก "แบบ A" + ติ๊กอาการ (ค่าเริ่ม off)
+        "vital_slot_time", "weight_edit", "fluid_given",   # 10 ธ.ค. 2569 บ่าย: คำติชมพยาบาลคนที่ 3 (ก1–ก4 · ค่าเริ่ม off)
         "dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "auth_reset_post_only",   # 9 ธ.ค. 2569: ปรับหน้าจอ + ความปลอดภัย (ค่าเริ่ม off ทั้งหมด)
         "md_review", "trt_kpi", "trt_kpi_cutoffs", "trt_kpi_targets", "record_completeness",   # 8 ธ.ค. 2569: 🩺 หน้าทบทวนคุณภาพ /hd/review (ค่าเริ่ม off ทั้ง 3 สวิตช์)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)
@@ -17005,6 +17325,8 @@ def save_flowsheet_row(session_id):
                 except (TypeError, ValueError):
                     return v
             bp_changed = tuple(_bpn(x) for x in (params["sbp"], params["dbp"], params["pr"])) != tuple(_bpn(x) for x in prev_bp)
+            # ⚙️ vital_slot_time (ปิด = (None, False) → เวลาที่กดบันทึก + ส่ง LINE เหมือนเดิม): BP ของช่อง Sheet ใช้เวลาของช่อง
+            _slot_rec, _slot_back = _vital_entry_ts(cur, session_id, slot_time)
             if params["sbp"]:
                 cur.execute("SAVEPOINT sp_sheet_vital")
                 try:
@@ -17016,7 +17338,8 @@ def save_flowsheet_row(session_id):
                         vid = linked_vital
                     if vid is None:
                         _rv = _rc_vital(cur, session_id, phase="intra", sbp=params["sbp"], dbp=params["dbp"], hr=params["pr"],
-                                        temp=params["temp"], spo2=params["spo2"], nurse_id=_safe_int(g.get("hd_user_id")), source=_src)
+                                        temp=params["temp"], spo2=params["spo2"], nurse_id=_safe_int(g.get("hd_user_id")), source=_src,
+                                        recorded_at=_slot_rec)
                         vid = _rv["id"]
                         bp_changed = bool(_rv["created"])
                         try:
@@ -17030,7 +17353,8 @@ def save_flowsheet_row(session_id):
                 # Same rules + LINE as the session page / quick BP — เฉพาะเมื่อค่า BP/PR เปลี่ยน (ไม่เตือนซ้ำตอนเติมค่าเครื่อง)
                 if bp_changed:
                     new_alerts = _process_vital_alerts(cur, session_id, sbp=params["sbp"], dbp=params["dbp"],
-                                                       hr=params["pr"], spo2=params["spo2"], temp=params["temp"])
+                                                       hr=params["pr"], spo2=params["spo2"], temp=params["temp"],
+                                                       _line=not _slot_back)
                     if new_alerts:
                         worst = sorted(new_alerts, key=lambda a: 0 if a["severity"] == "critical" else 1)[0]
                         alert = {"severity": worst["severity"], "title": worst["title"]}
@@ -18835,7 +19159,10 @@ def quick_vital_entry(session_id):
 
             # 1 ธ.ค. 2569: ทางกลาง record_core (source=quick) — กันซ้ำ 2 นาที, alert เฉพาะแถวใหม่
             from .record_core import record_vital as _rc_vital
-            _rv = _rc_vital(cur, session_id, phase="intra", sbp=sbp, dbp=dbp, hr=hr, nurse_id=_safe_int(g.get("hd_user_id")), source="quick")
+            # ⚙️ vital_slot_time (ปิด/ไม่ส่งเวลา = None → ตอนนี้ เหมือนเดิม): ระบุเวลาวัดจริงได้
+            _qv_ts, _qv_back = _vital_entry_ts(cur, session_id, data.get("time"))
+            _rv = _rc_vital(cur, session_id, phase="intra", sbp=sbp, dbp=dbp, hr=hr, nurse_id=_safe_int(g.get("hd_user_id")), source="quick",
+                            recorded_at=_qv_ts)
             vital_id = _rv["id"]
             if vital_id is None:
                 conn.rollback()
@@ -18843,7 +19170,7 @@ def quick_vital_entry(session_id):
                 return jsonify({"error": _rv.get("error") or "บันทึกไม่สำเร็จ (ค่าอยู่นอกช่วงที่รับได้?)"}), 400
 
             # Evaluate alert rules (shared with the session page) + LINE physician
-            new_alerts = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp, hr=hr) if _rv["created"] else []
+            new_alerts = _process_vital_alerts(cur, session_id, sbp=sbp, dbp=dbp, hr=hr, _line=not _qv_back) if _rv["created"] else []
             alert = None
             if new_alerts:
                 worst = sorted(new_alerts, key=lambda a: 0 if a["severity"] == "critical" else 1)[0]

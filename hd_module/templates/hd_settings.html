@@ -40,7 +40,7 @@ function settingFilter(q){
 /* 9 ธ.ค. 2569 (แพทย์อนุมัติ): จัดการ์ดตั้งค่าเป็นหมวดพับได้ — ย้ายตำแหน่งการ์ดในหน้าเท่านั้น ไม่แตะค่า/ปุ่มบันทึกของการ์ดใด
    เปิดหน้าด้วย ?flat=1 = แสดงแบบเดิม (เรียงยาวไม่มีหมวด) · จัดหมวดไม่สำเร็จ = หน้าเดิม */
 const SG_GROUPS = [
-  ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','beds_batch','ws_helpers','prehd_start_time','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
+  ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','beds_batch','ws_helpers','prehd_start_time','vital_slot_time','weight_edit','fluid_given','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
   ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','idh_line_level','idh_level_cfg','intra_symptoms','order_remind_work_hours','contact_ack','ack_morning_carry','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
   ['patient', '📨 LINE ถึงผู้ป่วยและญาติ', ['patient_msg_budget','post_hd_recovery','long_gap_reminder','patient_lab_notify','monthly_lab_summary','weekly_health_tips','family_summary_push','patient_summary_auto','idwg_limit_pct','pill_check','bruit_check','passport_enabled'], []],
   ['auto', '🤖 Autopilot และผู้ช่วยแพทย์', ['lab_autopilot','ap_med_form','ap_sync_orders','esa_target_low','anemia_ferritin_low','shadow_clone','idh_twin','auto_mm','ask_chart','alert_sbp_drop'], []],
@@ -658,6 +658,30 @@ details.sg > .setting-card{margin:0 10px 10px}
     <select class="form-control" id="setting_prehd_start_time"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — มีช่องเวลา ON จริงในฟอร์ม Pre-HD</option></select>
     <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: กดเริ่มช้ากว่าที่ต่อเครื่องจริง ต้องกลับไปแก้เวลาทีหลัง · เปิด = ใส่เวลา ON จริงได้ตั้งแต่ตอนกดเริ่ม (เว้นว่าง = เวลาที่กด เหมือนเดิม) · ใช้ทางแก้เวลาเริ่มเดิมที่ตรวจเวลาและเก็บประวัติให้ · ปิด = ฟอร์มเดิม</div>
     <div class="setting-status" id="status_prehd_start_time"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>⏱ เวลาวัดจริงของ BP (Sheet · วัด BP ด่วน)</span><button class="btn btn-primary save-btn" onclick="saveSetting('vital_slot_time')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_vital_slot_time"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — BP จาก Sheet ใช้เวลาของช่อง + เพิ่มแถวระบุเวลาเอง</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: (1) BP ที่กรอกผ่าน HD Monitoring Sheet เดิมถูกประทับเป็นเวลาที่กดบันทึก (ตัวอย่างจริง 36% ช้ากว่าช่องเกิน 30 นาที) → เปิดแล้วใช้เวลาของช่อง กราฟและลำดับค่าถูกต้อง (2) ค่าที่กรอกย้อนหลังเกิน 30 นาที ยังสร้างแจ้งเตือนบนหน้าเว็บ แต่ไม่ส่ง LINE เหมือนเพิ่งเกิด (3) Sheet มีปุ่ม "เพิ่มแถวระบุเวลาเอง" สำหรับวัดซ้ำทุก 5–15 นาที ไม่ทับช่องครึ่งชั่วโมง และแถวเวลาจริงไม่หายเมื่อเปิดหน้าใหม่ (4) ปุ่มวัด BP ด่วนมีช่องเวลาวัดจริง · ข้อมูลเก่าไม่ถูกแก้ย้อนหลัง · ปิด = แบบเดิม</div>
+    <div class="setting-status" id="status_vital_slot_time"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>⚖️ แก้น้ำหนักก่อน/หลังฟอกหลังปิดรอบ</span><button class="btn btn-primary save-btn" onclick="saveSetting('weight_edit')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_weight_edit"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — มีปุ่มแก้น้ำหนักในรอบที่ปิดแล้ว</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: ลงน้ำหนักผิดแล้วแก้ไม่ได้ ทำให้ UF ผิด · เปิด = รอบที่ปิดแล้วมีปุ่ม "⚖️ แก้น้ำหนักก่อน/หลังฟอก" ต้องใส่เหตุผล เก็บประวัติค่าเดิม→ใหม่ พยาบาลแก้ได้ภายใน 7 วัน · UF จริงคำนวณใหม่เมื่อค่าเดิมมาจากผลต่างน้ำหนัก · รอบที่กำลังฟอกใช้ปุ่ม "แก้ไขข้อมูลก่อนฟอก" เดิม · ปิด = แบบเดิม</div>
+    <div class="setting-status" id="status_weight_edit"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>💧 สารน้ำที่ให้ระหว่างฟอก + Net UF</span><button class="btn btn-primary save-btn" onclick="saveSetting('fluid_given')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_fluid_given"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — มีการ์ดบันทึก NSS / Glucose ในหน้ารอบฟอก</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: ปริมาณ NSS / Glucose ที่ให้ระหว่างฟอกยังต้องเขียนกระดาษ · เปิด = หน้ารอบฟอกมีการ์ดบันทึกชนิด ปริมาณ เวลา และสรุป Net UF = UF ที่เครื่องดึงสะสม − สารน้ำที่ให้รวม (แสดงเพิ่ม ไม่แก้เป้า UF หรือ UF จริงของรอบ) · ยกเลิกรายการ = ซ่อนพร้อมเก็บประวัติ · ปิด = หน้าเดิม</div>
+    <div class="setting-status" id="status_fluid_given"></div>
   </div>
 </div>
 <div class="card setting-card">
