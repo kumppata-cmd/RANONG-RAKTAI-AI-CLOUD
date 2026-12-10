@@ -326,6 +326,7 @@ body.dash-compact .filter-bar { margin-bottom: 8px; }
         <input type="number" id="qvHr" inputmode="numeric" placeholder="—" style="width:100%;padding:16px 8px;font-size:1.4rem;text-align:center;border:2px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);font-weight:700;">
       </div>
     </div>
+    {% if ui is defined and ui and ui.intra_symptoms %}<div id="qvSym" style="margin-bottom:12px"></div>{% endif %}
     <div id="qvResult" style="display:none;padding:10px;border-radius:var(--radius-sm);margin-bottom:12px;font-size:.9rem;font-weight:600;text-align:center;"></div>
     <button class="btn btn-success" id="qvSubmitBtn" onclick="submitQuickVital()" style="width:100%;padding:16px;font-size:1.1rem;font-weight:700;">✅ บันทึก</button>
     <button class="btn" onclick="closeQuickVital()" style="width:100%;margin-top:8px;padding:12px;">ยกเลิก</button>
@@ -1146,6 +1147,7 @@ function openQuickVital(sessionId, bedNum, patientName){
   document.getElementById('qvResult').style.display = 'none';
   document.getElementById('qvSubmitBtn').disabled = false;
   document.getElementById('qvSubmitBtn').textContent = '✅ บันทึก';
+  try{ if(typeof hdSymRender === 'function') hdSymRender('qvSym'); }catch(e){}   /* ⚙️ intra_symptoms (ปิด = ไม่มีฟังก์ชัน/ไม่มีกล่อง) */
   document.getElementById('qvOverlay').classList.add('open');
   setTimeout(()=>document.getElementById('qvSbp').focus(), 200);
 }
@@ -1211,6 +1213,7 @@ function submitQuickVital(){
     res.style.display = 'block';
     btn.textContent = '✅ บันทึกแล้ว';
     showToast('บันทึก BP สำเร็จ','success');
+    try{ if(typeof hdSymSend === 'function') hdSymSend(_qvSessionId, 'qvSym'); }catch(e){}   /* ⚙️ intra_symptoms */
     fetchBeds();
     /* Auto-close after 1.5s */
     setTimeout(closeQuickVital, 1500);

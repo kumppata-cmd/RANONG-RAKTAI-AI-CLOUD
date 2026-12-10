@@ -592,6 +592,47 @@ function _hdRefreshIfOld(){
 _hdRefreshIfOld();
 document.addEventListener('visibilitychange', function(){ if(!document.hidden) _hdRefreshIfOld(); });
 {% endif %}
+{% if ui is defined and ui and ui.intra_symptoms %}
+/* 10 ธ.ค. 2569 (⚙️ intra_symptoms · ค่าเริ่ม off): ชิปติ๊กอาการตอนวัด BP ระหว่างฟอก — ใช้ร่วม 3 หน้า (วัด BP ด่วน · บันทึกระหว่างฟอก · Sheet)
+   ไม่ติ๊ก = ไม่ส่งอะไรเลย (เหมือนเดิม) · ติ๊ก = ส่งต่อจากการบันทึก BP ไปที่ /intra-symptoms */
+const HD_SYMPTOMS = ['ตะคริว','หน้ามืด/เวียนหัว','คลื่นไส้/อาเจียน','เหงื่อแตก/ตัวเย็น','แน่นหน้าอก','ซึม/ตอบสนองช้า'];
+function hdSymRender(boxId){
+  const box = document.getElementById(boxId); if(!box) return;
+  box.innerHTML = '<div style="font-size:.75rem;font-weight:600;color:var(--fg-muted);margin:0 0 4px">🩺 อาการขณะนี้ <span style="font-weight:400">(ถ้ามี แตะเลือก · ไม่มีอาการไม่ต้องแตะ)</span></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:6px">' + HD_SYMPTOMS.map(function(x){
+      return '<button type="button" class="hd-sym-chip" data-sym="'+x+'" aria-pressed="false" onclick="hdSymToggle(this)" style="padding:8px 10px;font-size:.82rem;border:1.5px solid var(--border);border-radius:16px;background:var(--bg);color:var(--fg);min-height:38px">'+x+'</button>';
+    }).join('') + '</div>';
+}
+function hdSymToggle(b){
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.style.background = on ? '#fee2e2' : 'var(--bg)'; b.style.borderColor = on ? '#dc2626' : 'var(--border)'; b.style.fontWeight = on ? '700' : '400';
+}
+function hdSymPicked(boxId){
+  const box = document.getElementById(boxId); if(!box) return [];
+  return Array.from(box.querySelectorAll('.hd-sym-chip[aria-pressed="true"]')).map(function(b){ return b.getAttribute('data-sym'); });
+}
+function hdSymSend(sessionId, boxId){
+  const sym = hdSymPicked(boxId); if(!sessionId || !sym.length) return;
+  hdSymRender(boxId);
+  hdSymPost(sessionId, sym);
+}
+function hdSymPost(sessionId, sym){
+  if(!sessionId || !sym || !sym.length) return;
+  const url = '/hd/api/v1/sessions/'+sessionId+'/intra-symptoms', body = {symptoms: sym};
+  hdFetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
+    .then(function(x){
+      if(!x.ok){ showToast('⚠️ บันทึกอาการไม่สำเร็จ'+(x.d && x.d.error ? ' — '+x.d.error : ''),'warning'); return; }
+      if(x.d && x.d.enabled === false) return;
+      showToast('🩺 บันทึกอาการ: '+sym.join(', ')+(x.d.line_sent ? ' — แจ้งแพทย์ทาง LINE แล้ว' : ''), x.d.alert && x.d.alert.severity === 'warning' ? 'warning' : 'success');
+    })
+    .catch(function(){
+      try{ if(window.hdOffline && hdOffline.push){ hdOffline.push(url, 'POST', body, 'อาการ'); showToast('📶 เน็ตหลุด — เก็บอาการไว้ส่งให้เองเมื่อเน็ตกลับมา','warning'); return; } }catch(e){}
+      showToast('⚠️ ส่งอาการไม่สำเร็จ (เน็ตหลุด) — กรุณาแจ้งแพทย์โดยตรง','warning');
+    });
+}
+{% endif %}
 /* PWA Service Worker */
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('/hd/static/sw.js',{scope:'/hd/'}).catch(()=>{});

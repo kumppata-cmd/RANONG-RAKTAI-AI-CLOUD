@@ -147,6 +147,7 @@
       <input type="text" id="eRemark" style="width:100%;padding:10px;font-size:.9rem;border:1.5px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);" placeholder="หมายเหตุ..." oninput="ufRemarkChipsSync('eRemark','eRemarkChips')">
     </div>
 
+    {% if ui is defined and ui and ui.intra_symptoms %}<div id="eSym" style="margin:0 0 12px"></div>{% endif %}
     <button class="btn btn-success" id="entrySaveBtn" onclick="saveEntry()" style="width:100%;padding:16px;font-size:1.1rem;font-weight:700;">💾 บันทึก</button>
     <button class="btn" onclick="closeEntry()" style="width:100%;margin-top:8px;padding:10px;">ยกเลิก</button>
   </div>
@@ -356,6 +357,7 @@ function openEntry(slot, idx){
   document.getElementById('eTotalUf').value = r.total_uf||'';
   document.getElementById('eRemark').value = r.remark||'';
   ufRemarkChipsRender('eRemark','eRemarkChips');
+  try{ if(typeof hdSymRender === 'function') hdSymRender('eSym'); }catch(e){}   /* ⚙️ intra_symptoms */
 
   /* Auto-fill machine params from previous row if this row is empty */
   const hint = document.getElementById('autofillHint');
@@ -489,6 +491,7 @@ function saveEntry(){
     if(d.watch && d.watch.flag && d.watch.flag !== 'ok' && d.watch.flag !== 'no_goal' && d.watch.text) showToast('💧 UF Watch: '+d.watch.text, d.watch.flag==='high_rate' ? 'danger' : 'warning', 8000);
     showToast('✅ บันทึก '+_currentSlot+' สำเร็จ','success');
     try{ mcConfirm(SESSION_ID, MC_MAP_E); }catch(e){}
+    try{ if(typeof hdSymSend === 'function') hdSymSend(SESSION_ID, 'eSym'); }catch(e){}   /* ⚙️ intra_symptoms */
     closeEntry();
   })
   .catch(e=>{

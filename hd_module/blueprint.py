@@ -9111,7 +9111,19 @@ def _process_vital_alerts(cur, session_id, sbp=None, dbp=None, hr=None, spo2=Non
             severe_sbp=get_setting_value("alert_severe_sbp", "90") or 90,
             sbp_drop=get_setting_value("alert_sbp_drop", "20") or 20,
         )
-        created = store_alerts(cur, session_id, ctx["patient_id"], alerts)
+        # 10 ธ.ค. 2569 (⚙️ idh_line_level "แบบ A" · ค่าเริ่ม off → _lv = None = ทางเดิมทุกบรรทัด)
+        _lv = None
+        try:
+            from . import vital_alerts as _va0
+            if _va0.level_enabled(get_setting_value):
+                _lv = _va0.level_cfg(get_setting_value)
+        except Exception:
+            _lv = None
+        if _lv:
+            created = store_alerts(cur, session_id, ctx["patient_id"], alerts,
+                                   escalate=lambda _a: _va0.level_escalate(cur, session_id, _a, _lv, ctx["pre_sbp"]))
+        else:
+            created = store_alerts(cur, session_id, ctx["patient_id"], alerts)
         cur.execute("RELEASE SAVEPOINT sp_alerts")
     except Exception as e:
         cur.execute("ROLLBACK TO SAVEPOINT sp_alerts")
@@ -9122,7 +9134,16 @@ def _process_vital_alerts(cur, session_id, sbp=None, dbp=None, hr=None, spo2=Non
         # 7 ธ.ค. 2569 (⚙️ idh_line_once · ค่าเริ่ม off): 🟡 ความดันตก ส่ง LINE ครั้งเดียวต่อรอบ (+1 เมื่อ SBP ต่ำกว่าเกณฑ์) — พัง = ส่งทั้งหมด
         try:
             from . import vital_alerts as _va
-            if _va.idh_line_enabled(get_setting_value):
+            if _lv:                                        # แบบ A ใช้แทน idh_line_once
+                cur.execute("SAVEPOINT sp_idh_level")
+                try:
+                    to_line = _va.level_filter(cur, session_id, created, _lv, ctx["pre_sbp"])
+                    cur.execute("RELEASE SAVEPOINT sp_idh_level")
+                except Exception as _le:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_idh_level")
+                    to_line = created
+                    logger.warning("idh level filter: %s", type(_le).__name__)
+            elif _va.idh_line_enabled(get_setting_value):
                 cur.execute("SAVEPOINT sp_idh_line")
                 try:
                     to_line = _va.line_filter(cur, session_id, created, True, _va.idh_line_sbp(get_setting_value))
@@ -15253,6 +15274,7 @@ def update_settings():
         "summary_remind_stages",     # 8 ธ.ค. 2569: 🕓 เวลาเตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" (ว่าง = 30,60 แบบเดิม)
         "global_search", "mobile_bottom_nav",   # 9 ธ.ค. 2569 ค่ำ: ค้นหาผู้ป่วยบนแถบบน · แถบเมนูล่างมือถือ (ค่าเริ่ม off)
         "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time",   # 10 ธ.ค. 2569: คำติชมพยาบาล ข้อ 1–5
+        "idh_line_level", "idh_level_cfg", "intra_symptoms",   # 10 ธ.ค. 2569: 🟡 ความดันตก "แบบ A" + ติ๊กอาการ (ค่าเริ่ม off)
         "dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "auth_reset_post_only",   # 9 ธ.ค. 2569: ปรับหน้าจอ + ความปลอดภัย (ค่าเริ่ม off ทั้งหมด)
         "md_review", "trt_kpi", "trt_kpi_cutoffs", "trt_kpi_targets", "record_completeness",   # 8 ธ.ค. 2569: 🩺 หน้าทบทวนคุณภาพ /hd/review (ค่าเริ่ม off ทั้ง 3 สวิตช์)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)
@@ -18689,6 +18711,91 @@ def _get_physician_line_id(db_url):
         return r[0] if r else None
     except Exception:
         return None
+
+
+@hd_bp.route("/sessions/<int:session_id>/intra-symptoms", methods=["POST"])
+@require_role("physician", "nurse", "admin")
+def intra_symptoms(session_id):
+    """10 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ intra_symptoms ค่าเริ่ม off): พยาบาลติ๊กอาการตอนวัด BP ระหว่างฟอก
+    {symptoms: [...]} → เก็บลง vital ล่าสุด (ถ้าวัดภายใน 20 นาที) + สร้างแจ้งเตือนตามกติกาใน vital_alerts.symptom_alert
+    แยกจากทางบันทึก BP ทั้ง 4 ทาง (ไม่แตะของเดิม) — หน้าเว็บเรียกต่อจากการบันทึก BP"""
+    from . import vital_alerts as _va
+    if not _ui_flags().get(_va.SYMPTOM_SWITCH):
+        return jsonify({"enabled": False})
+    data = request.get_json(silent=True) or {}
+    sym = _va.clean_symptoms(data.get("symptoms"))
+    if not sym:
+        return jsonify({"error": "ไม่ได้เลือกอาการ"}), 400
+    conn = None
+    try:
+        conn = _hd_conn()
+        if not conn:
+            return jsonify({"error": "ฐานข้อมูลไม่พร้อม"}), 503
+        with conn.cursor() as cur:
+            ctx = _va.session_context(cur, session_id)
+            if not ctx:
+                return jsonify({"error": "ไม่พบรอบฟอก"}), 404
+            if ctx["status"] != "in_progress":
+                return jsonify({"error": "Session ไม่อยู่ระหว่างฟอก"}), 400
+            cur.execute("""SELECT id, sbp, dbp, (recorded_at > NOW() - INTERVAL '20 minutes') FROM hd_vital_signs
+                           WHERE session_id = %s AND sbp IS NOT NULL ORDER BY recorded_at DESC, id DESC LIMIT 1""", (session_id,))
+            v = cur.fetchone()
+            vital_id = None
+            if v and v[3]:
+                vital_id = v[0]
+                cur.execute("UPDATE hd_vital_signs SET symptoms = %s WHERE id = %s", (", ".join(sym)[:500], vital_id))
+            alert = _va.symptom_alert(sym, sbp=v[1] if v else None, dbp=v[2] if v else None, pre_sbp=ctx["pre_sbp"],
+                                      sbp_drop=get_setting_value("alert_sbp_drop", "20") or 20)
+            created = []
+            cur.execute("SAVEPOINT sp_sym_alert")
+            try:
+                # อาการธงแดงที่รอบนี้ยังไม่เคยแจ้ง ต้องไม่ถูกกันซ้ำ 30 นาทีโดยแจ้งเตือนอาการก่อนหน้า
+                _red = [x for x in sym if x in _va.RED_SYMPTOMS]
+
+                def _red_new(_a):
+                    if not _red or _a.get("alert_type") != "idh_sym":
+                        return False
+                    cur.execute("SELECT message FROM hd_clinical_alerts WHERE session_id = %s AND alert_type = 'idh_sym'", (session_id,))
+                    old = " ".join((r[0] or "") for r in cur.fetchall())
+                    return any(x not in old for x in _red)
+                created = _va.store_alerts(cur, session_id, ctx["patient_id"], [alert] if alert else [], escalate=_red_new)
+                cur.execute("RELEASE SAVEPOINT sp_sym_alert")
+            except Exception as ae:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_sym_alert")
+                logger.warning("intra symptoms alert: %s", type(ae).__name__)
+            conn.commit()
+        sent = 0
+        if created:
+            try:
+                from flask import current_app
+                ids = get_setting_value("alert_recipients", "") or get_setting_value("physician_line_id", "")
+                recipients = [r.strip() for r in ids.split(",") if r.strip()]
+                base = (request.host_url or "https://ranong-raktai-ai-cloud.onrender.com").rstrip("/")
+                sent = _va.notify_physician(current_app.config.get("LINE_PUSH_FN"), recipients, ctx, created, base)
+            except Exception as pe:
+                logger.warning("intra symptoms LINE: %s", type(pe).__name__)
+        try:
+            log_action(user_id=g.get("hd_user_id"), action="vital.symptoms", resource_type="session", resource_id=str(session_id),
+                       new_values={"symptoms": sym, "vital_id": vital_id}, ip_address=request.remote_addr or "")
+        except Exception:
+            pass
+        return jsonify({"enabled": True, "saved": True, "vital_id": vital_id, "symptoms": sym,
+                        "alert": ({"severity": created[0]["severity"], "title": created[0]["title"]} if created else None),
+                        "line_sent": sent})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("intra symptoms: %s", type(e).__name__)
+        try:
+            if conn:
+                conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"error": "บันทึกอาการไม่สำเร็จ"}), 500
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
 
 
 # ══════════════════════════════════════════════════════════

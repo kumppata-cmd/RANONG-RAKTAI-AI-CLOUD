@@ -781,6 +781,7 @@
     <div class="vital-input" style="margin-top:6px"><label>📝 หมายเหตุ/อาการ <span style="font-weight:400;font-size:.72rem;color:var(--fg-muted)">(แตะชิปเพื่อเติม แก้ต่อได้)</span></label>
       <div id="imRemarkChips" style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px"></div>
       <input type="text" class="form-control" id="imRemark" placeholder="เช่น หน้ามืดเล็กน้อย ลด UF แล้ว" oninput="ufRemarkChipsSync('imRemark','imRemarkChips')"></div>
+    {% if ui is defined and ui and ui.intra_symptoms %}<div id="imSym" style="margin-top:8px"></div>{% endif %}
     <div id="imWarn" style="font-size:.78rem;margin-top:6px;font-weight:700;color:var(--danger)"></div>
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal('intraModal')">ยกเลิก</button>
@@ -3043,6 +3044,7 @@ function openIntraModal(){
   const _rv = document.getElementById('imShotReview'); if(_rv) _rv.innerHTML = '';
   if(!_mc._inited){ _mc._inited = true; try{ mcInit(sessionData.session_id, 'imMcModel'); }catch(e){} }
   ufRemarkChipsRender('imRemark','imRemarkChips');
+  try{ if(typeof hdSymRender === 'function') hdSymRender('imSym'); }catch(e){}   /* ⚙️ intra_symptoms */
   /* จำค่าเครื่องครั้งก่อน (BFR/DFR/AP/VP/TMP/Cond/Dialysate T ไม่ค่อยเปลี่ยน) */
   try{
     const last = JSON.parse(localStorage.getItem('hd_intra_last_'+sessionData.session_id)||'{}');
@@ -3118,6 +3120,8 @@ function saveIntraRecord(){
       removed:p.uf_removed?parseInt(p.uf_removed):null, rate:p.uf_rate?parseInt(p.uf_rate):null, remaining:p.uf_remaining?parseInt(p.uf_remaining):null });
   renderTimeline();
   try{ mcSnap(MC_MAP_IM); }catch(e){}
+  /* ⚙️ intra_symptoms: จำอาการที่ติ๊กไว้กับการกดบันทึกครั้งนี้ (ไม่ใส่ในคำขอบันทึกเดิม) → ส่งหลังบันทึกสำเร็จ */
+  try{ window._imSymPick = window._imSymPick || {}; window._imSymPick[p.idempotency_key] = (typeof hdSymPicked === 'function') ? hdSymPicked('imSym') : []; }catch(e){}
   closeModal('intraModal');
   _imPayloads[p.idempotency_key] = p;
   _sendIntra(p.idempotency_key);
@@ -3155,6 +3159,7 @@ function _sendIntra(key){
     showToast(x.d.duplicate ? '✅ รายการนี้บันทึกไว้แล้ว (ไม่สร้างซ้ำ)' : '✅ บันทึกครบแล้ว'+(x.d.slot_time?' → ช่อง '+x.d.slot_time+' ใน Monitoring Sheet':''),'success');
     try{ mcConfirm(sessionData.session_id, MC_MAP_IM); }catch(e){}
     try{ _imAfterSave(p, x.d); }catch(err){ console.warn('post-save UI:', err); }
+    try{ if(typeof hdSymPost === 'function' && window._imSymPick && p.sbp != null && p.sbp !== '') hdSymPost(sessionData.session_id, window._imSymPick[key]); if(window._imSymPick) delete window._imSymPick[key]; }catch(err){}
   }).catch(e => {
     done();
     if(gotResponse){ console.warn('intra post-processing:', e); return; }

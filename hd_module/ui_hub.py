@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 
 FLAGS = ("dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "global_search", "mobile_bottom_nav",
          # 10 ธ.ค. 2569 (คำติชมพยาบาล ข้อ 1–5 · แพทย์อนุมัติ): ค่าเริ่ม off ทั้งหมด
-         "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time")
+         "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time",
+         "intra_symptoms")   # 10 ธ.ค. 2569 บ่าย: ปุ่มติ๊กอาการตอนวัด BP ระหว่างฟอก
 OFF = {k: False for k in FLAGS}
 _TTL = 30.0
 _cache = {"at": 0.0, "val": dict(OFF)}

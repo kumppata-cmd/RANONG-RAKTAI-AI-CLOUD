@@ -23,7 +23,8 @@ MIN_N = 10             # ข้อเสนอต้องมีตัวอย�
 
 LABEL = {"hypotension": "ความดันต่ำวิกฤต", "idh": "ความดันตก (IDH)", "hypertension": "ความดันสูง",
          "heart_rate": "ชีพจรผิดปกติ", "spo2": "ออกซิเจนต่ำ", "fever": "ไข้",
-         "idh_risk": "Kidney Twin เสี่ยง IDH", "uf_idh": "UF เกินเพดาน + เสี่ยง IDH"}
+         "idh_risk": "Kidney Twin เสี่ยง IDH", "uf_idh": "UF เกินเพดาน + เสี่ยง IDH",
+         "idh_sym": "ความดันตกมีอาการ / อาการธงแดง", "symptom": "อาการระหว่างฟอก"}
 PREDICTIVE = ("idh_risk", "uf_idh")
 VITAL_KINDS = ("hypotension", "idh", "hypertension", "heart_rate", "spo2", "fever")
 FEEDBACK = ("useful", "not_needed")

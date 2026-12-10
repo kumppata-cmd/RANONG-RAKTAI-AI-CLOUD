@@ -117,7 +117,7 @@ def session_context(cur, session_id):
     return ctx
 
 
-def store_alerts(cur, session_id, patient_id, alerts):
+def store_alerts(cur, session_id, patient_id, alerts, escalate=None):
     """Insert alerts, skipping duplicates of the same type still open (<30 min).
 
     Returns the alerts that were actually inserted (with their ids).
@@ -135,7 +135,9 @@ def store_alerts(cur, session_id, patient_id, alerts):
             # Skip if same or lower severity exists in window, even if acknowledged
             # Only create new if upgrading warning → critical
             if not (dup[1] == "warning" and a["severity"] == "critical"):
-                continue
+                # 10 ธ.ค. 2569 (⚙️ idh_line_level): escalate=None (ค่าเริ่มต้น) = ข้ามเหมือนเดิมทุกประการ
+                if not (escalate and escalate(a)):
+                    continue
         cur.execute("""
             INSERT INTO hd_clinical_alerts
                 (session_id, patient_id, alert_type, severity, title, message, acknowledged)
@@ -200,6 +202,143 @@ def line_filter(cur, session_id, alerts, enabled=False, sbp_floor=IDH_LINE_SBP_D
     return out
 
 
+# ── 10 ธ.ค. 2569 (แพทย์อนุมัติ "แบบ A" · ⚙️ idh_line_level ค่าเริ่ม off = เหมือนเดิมทุกอย่าง) ──
+# ข้อมูลจริง 1–10 ธ.ค. (505 รอบ): 🟡 ความดันตก 64% SBP ยัง ≥120 · 75% ของรอบที่ถูกเตือนไม่มีเหตุตามมา
+# แบบ A: ส่ง LINE 🟡 เฉพาะเมื่อ SBP < L1 (100) หรือ (SBP < L2 (110) และลด ≥ D (30)) — 1 ครั้งต่อรอบ
+# ที่เหลือ = "เฝ้าดู": ขึ้นการ์ดเตียง/หน้ารอบฟอกครบเหมือนเดิม ไม่ส่ง LINE · 🔴 วิกฤตและชนิดอื่นส่งเหมือนเดิม
+# เปิดแล้วใช้แทน idh_line_once · อ่านตัวเลขไม่ได้/ตัวกรองพัง = ส่ง (ไม่เงียบ)
+LEVEL_SWITCH = "idh_line_level"
+LEVEL_CFG_KEY = "idh_level_cfg"
+LEVEL_DEFAULT = (100, 110, 30)
+_PAIR_RE = __import__("re").compile(r"\((\d{2,3})\s*→\s*(\d{2,3})\s*\)")
+
+
+def level_enabled(get_setting):
+    try:
+        return str(get_setting(LEVEL_SWITCH, "off") or "off").strip().lower() in ("on", "true", "1", "yes")
+    except Exception:
+        return False
+
+
+def level_cfg(get_setting):
+    """'100,110,30' → (L1, L2, D) · ค่าผิดรูป/นอกช่วง = ค่าเริ่มต้น"""
+    try:
+        parts = [_i(x) for x in str(get_setting(LEVEL_CFG_KEY, "") or "").replace("/", ",").split(",")]
+        if len(parts) == 3 and None not in parts:
+            l1, l2, d = parts
+            if 90 <= l1 <= 130 and l1 <= l2 <= 150 and 20 <= d <= 80:
+                return (l1, l2, d)
+    except Exception:
+        pass
+    return LEVEL_DEFAULT
+
+
+def qualifies(now_sbp, drop, cfg=LEVEL_DEFAULT):
+    return now_sbp < cfg[0] or (now_sbp < cfg[1] and drop >= cfg[2])
+
+
+def _msg_qualifies(message, cfg, pre_sbp=None):
+    """ข้อความ alert '(ก่อน → ตอนนี้)' → True/False · None = อ่านไม่ได้"""
+    m = _PAIR_RE.search(message or "")
+    if not m:
+        return None
+    a, b = int(m.group(1)), int(m.group(2))
+    drop = max(a - b, (int(pre_sbp) - b) if pre_sbp else 0)
+    return qualifies(b, drop, cfg)
+
+
+def _is_idh_warning(a):
+    return a.get("alert_type") == "idh" and a.get("severity") == "warning"
+
+
+def _prior_qualified(cur, session_id, cfg, pre_sbp, exclude_id=None):
+    cur.execute("""SELECT id, message FROM hd_clinical_alerts
+                   WHERE session_id = %s AND alert_type = 'idh'""", (session_id,))
+    return any(_msg_qualifies(m, cfg, pre_sbp) for i, m in cur.fetchall() if i != exclude_id)
+
+
+def level_escalate(cur, session_id, alert, cfg, pre_sbp=None):
+    """ใช้กับ store_alerts(escalate=…): 🟡 ที่เพิ่ง 'เข้าเกณฑ์ส่ง' เป็นครั้งแรกของรอบ ต้องไม่ถูกกันซ้ำ 30 นาที
+    โดยรายการ 'เฝ้าดู' ก่อนหน้า — ไม่งั้นข้อความสำคัญจะช้าได้ถึง 30 นาที"""
+    try:
+        if not _is_idh_warning(alert) or not _msg_qualifies(alert.get("message"), cfg, pre_sbp):
+            return False
+        return not _prior_qualified(cur, session_id, cfg, pre_sbp)
+    except Exception:
+        return False
+
+
+def level_filter(cur, session_id, alerts, cfg=LEVEL_DEFAULT, pre_sbp=None):
+    """→ รายการที่ควรส่ง LINE ตามแบบ A (รายการอื่นที่ไม่ใช่ 🟡 ความดันตก ผ่านหมด)"""
+    out = []
+    for a in alerts or []:
+        if not _is_idh_warning(a) or not a.get("id"):
+            out.append(a)
+            continue
+        q = _msg_qualifies(a.get("message"), cfg, pre_sbp)
+        if q is None:
+            out.append(a)                                  # อ่านค่าไม่ได้ → ส่ง
+            continue
+        if not q:
+            continue                                       # เฝ้าดู: หน้าเว็บเท่านั้น
+        if _prior_qualified(cur, session_id, cfg, pre_sbp, exclude_id=a["id"]):
+            continue                                       # รอบนี้ส่งระดับนี้ไปแล้ว
+        a = dict(a)
+        try:                                               # บรรทัดบริบท: แนวโน้ม SBP 3 ค่าล่าสุด + HR
+            cur.execute("""SELECT sbp, heart_rate FROM hd_vital_signs WHERE session_id = %s AND sbp IS NOT NULL
+                           ORDER BY recorded_at DESC, id DESC LIMIT 3""", (session_id,))
+            rows = cur.fetchall()
+            if len(rows) >= 2:
+                a["context"] = "แนวโน้ม SBP " + " → ".join(str(r[0]) for r in reversed(rows)) + \
+                               (f" · HR {rows[0][1]}" if rows[0][1] else "")
+        except Exception:
+            pass
+        out.append(a)
+    return out
+
+
+# ── 10 ธ.ค. 2569 (แพทย์อนุมัติ · ⚙️ intra_symptoms ค่าเริ่ม off): พยาบาลติ๊กอาการตอนวัด BP ระหว่างฟอก ──
+# มีอาการ + (SBP ลด ≥ เกณฑ์ หรือ SBP < 110) → 🟡 ส่ง LINE "ความดันตกมีอาการ" · อาการธงแดงอย่างเดียว → ส่ง LINE
+# อาการอื่นอย่างเดียว (เช่น ตะคริว) → บันทึก + ขึ้นหน้าเว็บ (info) ไม่ส่ง LINE
+SYMPTOM_SWITCH = "intra_symptoms"
+SYMPTOMS = ("ตะคริว", "หน้ามืด/เวียนหัว", "คลื่นไส้/อาเจียน", "เหงื่อแตก/ตัวเย็น", "แน่นหน้าอก", "ซึม/ตอบสนองช้า")
+RED_SYMPTOMS = ("แน่นหน้าอก", "ซึม/ตอบสนองช้า")
+SYMPTOM_SBP = 110
+
+
+def clean_symptoms(items):
+    if not isinstance(items, (list, tuple)):
+        return []
+    seen = []
+    for x in items:
+        x = str(x or "").strip()
+        if x in SYMPTOMS and x not in seen:
+            seen.append(x)
+    return seen
+
+
+def symptom_alert(symptoms, sbp=None, dbp=None, pre_sbp=None, sbp_drop=20):
+    """→ alert dict (ยังไม่บันทึก) หรือ None เมื่อไม่มีอาการในรายการ"""
+    sym = clean_symptoms(symptoms)
+    if not sym:
+        return None
+    sbp, dbp, pre_sbp = _i(sbp), _i(dbp), _i(pre_sbp)
+    sbp_drop = _i(sbp_drop) or 20
+    txt = ", ".join(sym)
+    bp_txt = f"BP {sbp}/{dbp if dbp is not None else '-'} mmHg" if sbp is not None else "ยังไม่มีค่า BP"
+    drop = (pre_sbp - sbp) if (pre_sbp and sbp is not None) else None
+    if sbp is not None and ((drop is not None and drop >= sbp_drop) or sbp < SYMPTOM_SBP):
+        msg = f"อาการ: {txt}"
+        if drop is not None and drop > 0:
+            msg += f" · SBP ลดลง {drop} mmHg จากก่อนฟอก ({pre_sbp} → {sbp})"
+        return {"alert_type": "idh_sym", "severity": "warning", "title": f"ความดันตกมีอาการ — {bp_txt}", "message": msg}
+    if any(x in RED_SYMPTOMS for x in sym):
+        return {"alert_type": "idh_sym", "severity": "warning", "title": f"อาการระหว่างฟอก — {txt}",
+                "message": f"อาการ: {txt} · {bp_txt}"}
+    return {"alert_type": "symptom", "severity": "info", "title": f"อาการระหว่างฟอก — {txt}",
+            "message": f"อาการ: {txt} · {bp_txt}"}
+
+
 def _thai_now_str():
     return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%d/%m %H:%M")
 
@@ -213,7 +352,8 @@ def build_line_message(ctx, alert, base_url):
             f"🛏 เตียง {ctx['bed'] or '-'}\n"
             f"⚠️ สาเหตุ: {alert['title']}\n"
             f"📊 {alert['message']}\n"
-            f"🕒 {_thai_now_str()} น.\n"
+            + (f"📈 {alert['context']}\n" if alert.get("context") else "")
+            + f"🕒 {_thai_now_str()} น.\n"
             f"━━━━━━━━━━━━\n"
             + (f"↩️ ตอบ \"รับทราบ H{alert['id']}\" · \"ไม่จำเป็น H{alert['id']}\"\n" if alert.get("id") else "")
             + f"✍️ สั่งการรักษา / ดูรายละเอียด:\n{base_url}/hd/session/{ctx['session_id']}#alerts")

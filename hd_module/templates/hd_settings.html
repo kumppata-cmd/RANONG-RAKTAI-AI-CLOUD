@@ -41,7 +41,7 @@ function settingFilter(q){
    เปิดหน้าด้วย ?flat=1 = แสดงแบบเดิม (เรียงยาวไม่มีหมวด) · จัดหมวดไม่สำเร็จ = หน้าเดิม */
 const SG_GROUPS = [
   ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','beds_batch','ws_helpers','prehd_start_time','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
-  ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','order_remind_work_hours','contact_ack','ack_morning_carry','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
+  ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','idh_line_level','idh_level_cfg','intra_symptoms','order_remind_work_hours','contact_ack','ack_morning_carry','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
   ['patient', '📨 LINE ถึงผู้ป่วยและญาติ', ['patient_msg_budget','post_hd_recovery','long_gap_reminder','patient_lab_notify','monthly_lab_summary','weekly_health_tips','family_summary_push','patient_summary_auto','idwg_limit_pct','pill_check','bruit_check','passport_enabled'], []],
   ['auto', '🤖 Autopilot และผู้ช่วยแพทย์', ['lab_autopilot','ap_med_form','ap_sync_orders','esa_target_low','anemia_ferritin_low','shadow_clone','idh_twin','auto_mm','ask_chart','alert_sbp_drop'], []],
   ['fluid', '💧 น้ำและ Dry weight', ['dw_nurse_confirm','fluid_budget','uf_rate_guard','uf_rate_max'], []],
@@ -463,6 +463,30 @@ details.sg > .setting-card{margin:0 10px 10px}
     <input type="number" class="form-control" id="setting_idh_line_sbp" placeholder="110" inputmode="numeric">
     <div class="setting-status" id="status_idh_line_sbp"></div>
     <div class="setting-desc">มีผลเฉพาะข้อความ LINE ของ 🟡 ความดันตก · 🔴 วิกฤต (SBP ต่ำกว่าเกณฑ์วิกฤต) และแจ้งเตือนชนิดอื่นส่งเหมือนเดิม · หน้า Dashboard / รอบฟอก แสดงครบทุกรายการเหมือนเดิม</div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🟡 ความดันตก: ส่ง LINE เฉพาะที่ถึงระดับ (แบบ A)</span><button class="btn btn-primary save-btn" onclick="saveSetting('idh_line_level')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_idh_line_level"><option value="off">ปิด (ค่าเริ่มต้น) — ส่งตามเดิม</option><option value="on">เปิด — ส่งเมื่อ SBP ต่ำถึงเกณฑ์ ที่เหลือเฝ้าดูบนจอ</option></select>
+    <div class="setting-desc">ข้อมูลจริง 1–10 ธ.ค. (505 รอบ): 🟡 ความดันตก 64% SBP ยัง ≥ 120 และ 75% ของรอบที่ถูกเตือนไม่มีเหตุตามมา · เปิด = ส่ง LINE 🟡 เมื่อ SBP &lt; 100 หรือ (SBP &lt; 110 และลด ≥ 30) รอบละ 1 ครั้ง พร้อมแนวโน้ม 3 ค่าล่าสุด · รายการที่ไม่ถึงเกณฑ์ยังขึ้นการ์ดเตียง/หน้ารอบฟอกครบ · 🔴 วิกฤต (SBP &lt; 90) และชนิดอื่นส่งเหมือนเดิม · เปิดแล้วใช้แทน "ส่งครั้งเดียวต่อรอบ" · ปิด = เหมือนเดิม</div>
+    <div class="setting-status" id="status_idh_line_level"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🟡 เกณฑ์แบบ A (SBP, SBP ร่วมกับการลด, ลดอย่างน้อย)</span><button class="btn btn-primary save-btn" onclick="saveSetting('idh_level_cfg')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <input type="text" class="form-control" id="setting_idh_level_cfg" placeholder="100,110,30" inputmode="numeric" style="max-width:200px">
+    <div class="setting-desc">3 ตัวเลขคั่นด้วยจุลภาค: ส่งเมื่อ SBP ต่ำกว่าตัวแรก · หรือ SBP ต่ำกว่าตัวที่สองและลดจากก่อนฟอกอย่างน้อยตัวที่สาม · เว้นว่างหรือกรอกผิดรูป = 100,110,30 (ช่วงที่รับ: 90–130, ไม่เกิน 150, 20–80)</div>
+    <div class="setting-status" id="status_idh_level_cfg"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🩺 ปุ่มติ๊กอาการตอนวัด BP ระหว่างฟอก</span><button class="btn btn-primary save-btn" onclick="saveSetting('intra_symptoms')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_intra_symptoms"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — มีชิปอาการในหน้าวัด BP ด่วน · บันทึกระหว่างฟอก · Sheet</option></select>
+    <div class="setting-desc">พยาบาลแตะเลือกอาการ (ตะคริว · หน้ามืด/เวียนหัว · คลื่นไส้/อาเจียน · เหงื่อแตก/ตัวเย็น · แน่นหน้าอก · ซึม/ตอบสนองช้า) ไม่มีอาการไม่ต้องแตะ · มีอาการ + SBP ลด ≥ เกณฑ์หรือ SBP &lt; 110 → 🟡 แจ้งแพทย์ทาง LINE "ความดันตกมีอาการ" · แน่นหน้าอก/ซึม → แจ้งเสมอ · อาการอื่นอย่างเดียว → บันทึกและขึ้นหน้าเว็บ ไม่ส่ง LINE · ปิด = หน้าเดิม</div>
+    <div class="setting-status" id="status_intra_symptoms"></div>
   </div>
 </div>
 <div class="card setting-card">
