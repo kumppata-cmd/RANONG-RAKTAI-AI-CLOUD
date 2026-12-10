@@ -9009,11 +9009,10 @@ def export_session_summary(session_id):
                     with _fc.cursor() as _fcur:
                         if _fluid_table_exists(_fcur):
                             _fs = _fg.summary(_fcur, session_id)
-                            if _fs["items"]:
-                                _lst = " · ".join(f"{i['type']} {i['ml']} mL" for i in _fs["items"])
-                                _net = f" → Net UF {_fs['net_uf_ml']} mL" if _fs["net_uf_ml"] is not None else ""
-                                fluid_html = (f'\n  <span class="label">สารน้ำที่ให้ระหว่างฟอก</span>'
-                                              f'<span class="value">{_fs["total_ml"]} mL ({_html.escape(_lst)}){_net}</span>')
+                            # แยกช่องตามสูตรแพทย์: Total UF เครื่อง · น้ำเข้า · น้ำออก · Net UF (ไม่มีอะไรบันทึก = ว่าง)
+                            fluid_html = "".join(
+                                f'\n  <span class="label">{_html.escape(_k)}</span><span class="value">{_html.escape(_v)}</span>'
+                                for _k, _v in _fg.lines(_fs))
                 finally:
                     _fc.close()
     except Exception as _fe:  # noqa: BLE001
@@ -9918,7 +9917,7 @@ def session_fluids(session_id):
             _fg.ensure(cur)
             conn.commit()
             out = _fg.summary(cur, session_id)
-        out.update({"enabled": True, "types": list(_fg.TYPES), "status": status})
+        out.update({"enabled": True, "types": list(_fg.TYPES), "out_types": list(_fg.OUT_TYPES), "status": status})
         return jsonify(out)
     except Exception as e:  # noqa: BLE001
         logger.warning("session fluids: %s", type(e).__name__)
@@ -9934,12 +9933,16 @@ def session_fluids(session_id):
 @hd_bp.route("/sessions/<int:session_id>/fluids", methods=["POST"])
 @require_role("physician", "nurse", "admin")
 def session_fluid_add(session_id):
-    """{type, ml, time?: 'HH:MM', note?} → เพิ่ม 1 รายการ · รอบที่กำลังฟอก หรือปิดแล้วไม่เกิน 7 วัน (พยาบาล)"""
+    """{type, ml, direction?: 'in'|'out', time?: 'HH:MM', note?} → เพิ่ม 1 รายการ · รอบที่กำลังฟอก หรือปิดแล้วไม่เกิน 7 วัน (พยาบาล)
+    น้ำเข้าในรอบที่กำลังฟอก → ตอบ hint บอกผล 2 ทาง (ไม่ปรับเครื่อง / คง Net UF เดิม) — ระบบไม่แก้เป้า UF เอง"""
     from . import fluid_given as _fg
     if not _ui_flags().get(_fg.SWITCH):
         return jsonify({"error": "ยังไม่ได้เปิดใช้บันทึกสารน้ำ (⚙️ fluid_given)"}), 404
     data = request.get_json(silent=True) or {}
-    ftype, ml, note, err = _fg.clean(data.get("type"), data.get("ml"), data.get("note"))
+    direction = _fg.clean_direction(data.get("direction"))
+    if not direction:
+        return jsonify({"error": "ระบุได้เฉพาะน้ำเข้าหรือน้ำออก"}), 400
+    ftype, ml, note, err = _fg.clean(data.get("type"), data.get("ml"), data.get("note"), direction)
     if err:
         return jsonify({"error": err}), 400
     conn = None
@@ -9962,12 +9965,15 @@ def session_fluid_add(session_id):
                 return jsonify({"error": "เวลาที่ให้ต้องไม่อยู่ในอนาคต"}), 400
         with conn.cursor() as cur:
             _fg.ensure(cur)
-            fid = _fg.add(cur, session_id, ftype, ml, given, note, _safe_int(g.get("hd_user_id")))
+            fid = _fg.add(cur, session_id, ftype, ml, given, note, _safe_int(g.get("hd_user_id")), direction)
             conn.commit()
             out = _fg.summary(cur, session_id)
         log_action(user_id=g.get("hd_user_id"), action="fluid.add", resource_type="hd_session", resource_id=str(session_id),
-                   new_values={"id": fid, "type": ftype, "ml": ml}, ip_address=request.remote_addr or "")
-        out.update({"enabled": True, "ok": True, "id": fid})
+                   new_values={"id": fid, "type": ftype, "ml": ml, "direction": direction}, ip_address=request.remote_addr or "")
+        out.update({"enabled": True, "ok": True, "id": fid, "status": status})
+        if direction == "in" and status == "in_progress" and out.get("goal_ml") is not None:
+            out["hint"] = {"added_ml": ml, "goal_ml": out["goal_ml"], "net_if_unchanged": out["net_goal_ml"],
+                           "set_to_keep": out["goal_ml"] + ml}
         return jsonify(out), 201
     except Exception as e:  # noqa: BLE001
         logger.warning("fluid add: %s", type(e).__name__)
@@ -9977,6 +9983,52 @@ def session_fluid_add(session_id):
         except Exception:
             pass
         return jsonify({"error": "บันทึกสารน้ำไม่สำเร็จ"}), 500
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
+
+
+@hd_bp.route("/sessions/<int:session_id>/fluids/conn", methods=["PUT"])
+@require_role("physician", "nurse", "admin")
+def session_fluid_conn(session_id):
+    """{mode: 'paired'|'single'} วิธีต่อสาย → น้ำเข้าตั้งต้น 200 / 0 (ค่าตายตัว) · ใช้แยกแสดงยอด ไม่แก้เป้า UF ของรอบ"""
+    from . import fluid_given as _fg
+    if not _ui_flags().get(_fg.SWITCH):
+        return jsonify({"error": "ยังไม่ได้เปิดใช้บันทึกสารน้ำ (⚙️ fluid_given)"}), 404
+    mode = str((request.get_json(silent=True) or {}).get("mode") or "").strip().lower()
+    if mode not in _fg.CONN:
+        return jsonify({"error": "เลือกได้เฉพาะ ต่อแบบคู่ หรือ ต่อทีละสาย"}), 400
+    conn = None
+    try:
+        conn, status, sd, _st = _fluid_ctx(session_id)
+        if not conn:
+            return jsonify({"error": "ฐานข้อมูลไม่พร้อม"}), 503
+        if status is None:
+            return jsonify({"error": "ไม่พบรอบฟอกนี้"}), 404
+        if status not in ("in_progress", "completed"):
+            return jsonify({"error": "บันทึกได้เฉพาะรอบที่กำลังฟอกหรือปิดแล้ว"}), 400
+        if status == "completed" and sd and (_thai_today() - sd).days > 7 and g.get("hd_role") == "nurse":
+            return jsonify({"error": "รอบเก่ากว่า 7 วัน — ให้แพทย์หรือ admin เป็นผู้แก้"}), 403
+        with conn.cursor() as cur:
+            _fg.ensure(cur)
+            _fg.set_conn(cur, session_id, mode, _safe_int(g.get("hd_user_id")))
+            conn.commit()
+            out = _fg.summary(cur, session_id)
+        log_action(user_id=g.get("hd_user_id"), action="fluid.conn", resource_type="hd_session", resource_id=str(session_id),
+                   new_values={"mode": mode, "base_ml": _fg.CONN[mode]}, ip_address=request.remote_addr or "")
+        out.update({"enabled": True, "ok": True, "status": status})
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("fluid conn: %s", type(e).__name__)
+        try:
+            if conn:
+                conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"error": "บันทึกวิธีต่อสายไม่สำเร็จ"}), 500
     finally:
         try:
             if conn:
@@ -10011,7 +10063,7 @@ def session_fluid_hide(session_id, fluid_id):
             out = _fg.summary(cur, session_id)
         log_action(user_id=g.get("hd_user_id"), action="fluid.hide", resource_type="hd_session", resource_id=str(session_id),
                    new_values={"id": fluid_id, "reason": str(data.get("reason") or "")[:120]}, ip_address=request.remote_addr or "")
-        out.update({"enabled": True, "ok": True})
+        out.update({"enabled": True, "ok": True, "status": status})
         return jsonify(out)
     except Exception as e:  # noqa: BLE001
         logger.warning("fluid hide: %s", type(e).__name__)

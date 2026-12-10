@@ -234,15 +234,60 @@ cnt = cur.fetchone()
 check("ก4: ยกเลิกรายการ = ซ่อน (แถวยังอยู่ครบ + เหตุผล) · รวมเหลือ 200 · Net UF 1600", rr.status_code == 200 and j["total_ml"] == 200 and j["net_uf_ml"] == 1600
       and tuple(cnt) == (2, 1, "ลงผิด"), (j, cnt))
 check("ก4: ยกเลิกซ้ำ → 404", c.put(f"{F}/{r2.get_json()['id']}/hide", headers=NUR, json={}).status_code == 404)
+# ── สูตรแพทย์ (10 ธ.ค. เย็น): Total UF เครื่อง = Net UF goal + น้ำเข้า − น้ำออก · ต่อแบบคู่ 200 / ต่อทีละสาย 0 ──
+C = F + "/conn"
+check("ก4 สูตร: วิธีต่อสายผิด → 400", c.put(C, headers=NUR, json={"mode": "x"}).status_code == 400 and c.put(C, headers=NUR, json={}).status_code == 400)
+j = c.put(C, headers=NUR, json={"mode": "paired"}).get_json()
+check("ก4 สูตร: ต่อแบบคู่ → น้ำเข้าตั้งต้น 200 · น้ำเข้า 400 · Net UF 1800−400 = 1400 · Net ตามเป้า 2000−400 = 1600",
+      (j["conn"], j["base_ml"], j["extra_ml"], j["in_ml"], j["net_uf_ml"], j["goal_ml"], j["net_goal_ml"]) == ("paired", 200, 200, 400, 1400, 2000, 1600), j)
+j = c.put(C, headers=NUR, json={"mode": "single"}).get_json()
+cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE hidden) FROM hd_fluid_given WHERE session_id = %s AND direction = 'conn'", (s3d,))
+cc = tuple(cur.fetchone())
+conn.commit()
+check("ก4 สูตร: เปลี่ยนเป็นต่อทีละสาย → ตั้งต้น 0 · น้ำเข้า 200 · Net UF 1600 · ของเดิมซ่อนไว้ไม่ลบ", (j["conn"], j["base_ml"], j["in_ml"], j["net_uf_ml"]) == ("single", 0, 200, 1600) and cc == (2, 1), (j, cc))
+c.put(C, headers=NUR, json={"mode": "paired"})
+r3 = c.post(F, headers=NUR, json={"type": "NSS", "ml": 100, "direction": "in"})
+j = r3.get_json()
+check("ก4 สูตร: ให้ NSS 100 เพิ่ม → บอกผล 2 ทาง (ไม่ปรับเครื่อง Net เหลือ 1500 · คง Net เดิม ตั้งเครื่อง 2100)",
+      r3.status_code == 201 and j["in_ml"] == 500 and j.get("hint") == {"added_ml": 100, "goal_ml": 2000, "net_if_unchanged": 1500, "set_to_keep": 2100}, j)
+r4 = c.post(F, headers=NUR, json={"type": "ปัสสาวะ", "ml": 150, "direction": "out"})
+j = r4.get_json()
+check("ก4 สูตร: น้ำออก (ปัสสาวะ 150) → บวกกลับ Net UF = 1800 − 500 + 150 = 1450 · ไม่ปนกับน้ำเข้า · ไม่มี hint",
+      r4.status_code == 201 and j["out_ml"] == 150 and j["in_ml"] == 500 and j["net_uf_ml"] == 1450 and [i["type"] for i in j["outs"]] == ["ปัสสาวะ"]
+      and all(i["type"] != "ปัสสาวะ" for i in j["items"]) and "hint" not in j, j)
+check("ก4 สูตร: direction แปลก (conn / xyz) ทาง POST → 400", all(c.post(F, headers=NUR, json={"type": "NSS", "ml": 100, "direction": d}).status_code == 400 for d in ("conn", "xyz")))
+cur.execute("INSERT INTO hd_flowsheet (session_id, slot_time, total_uf) VALUES (%s, '23:59', 2100)", (s3d,))
+conn.commit()
+j = c.get(F, headers=NUR).get_json()
+check("ก4 สูตร: Total UF เครื่อง ใช้ค่าสะสมสูงสุดจากเครื่อง (Sheet 2100 > บันทึก UF 1800) → Net 1750", j["uf_ml"] == 2100 and j["net_uf_ml"] == 1750 and j["out_types"] == list(fg.OUT_TYPES), j)
+cur.execute("DELETE FROM hd_flowsheet WHERE session_id = %s AND slot_time = '23:59'", (s3d,))
+conn.commit()
 cur.execute("SELECT uf_goal, actual_uf, pre_weight FROM hd_sessions WHERE id = %s", (s3d,))
 check("ก4: ไม่แตะเป้า UF / UF จริง / น้ำหนักของรอบ", tuple(cur.fetchone()) == tuple(before))
 conn.commit()
 html = c.get(f"/hd/api/v1/sessions/{s3d}/export-summary", headers=NUR).get_data(as_text=True)
-check("ก4: ใบสรุปรอบมีบรรทัดสารน้ำ + Net UF", "สารน้ำที่ให้ระหว่างฟอก" in html and "NSS 200 mL" in html and "Net UF 1600 mL" in html)
+check("ก4: ใบสรุปรอบแยกช่อง Total UF เครื่อง · น้ำเข้า · น้ำออก · Net UF",
+      all(x in html for x in ('<span class="label">Total UF เครื่อง</span><span class="value">1800 mL</span>',
+                              '<span class="label">น้ำเข้าระหว่างฟอก</span><span class="value">500 mL (ต่อแบบคู่ 200 + NSS 200 + NSS 100)</span>',
+                              '<span class="label">น้ำออกอื่น</span><span class="value">150 mL (ปัสสาวะ 150)</span>',
+                              '<span class="label">Net UF</span><span class="value">1450 mL</span>')))
 setting("fluid_given", None)
 html = c.get(f"/hd/api/v1/sessions/{s3d}/export-summary", headers=NUR).get_data(as_text=True)
-check("ก4 ปิด: ใบสรุปรอบไม่มีบรรทัดสารน้ำ (เหมือนเดิม)", "สารน้ำที่ให้ระหว่างฟอก" not in html)
+check("ก4 ปิด: ใบสรุปรอบไม่มีบรรทัดสารน้ำ (เหมือนเดิม)", "น้ำเข้าระหว่างฟอก" not in html and "Total UF เครื่อง" not in html and "Net UF" not in html)
 check("ก4: ไม่พบรอบ → 404", (setting("fluid_given", "on") or c.get("/hd/api/v1/sessions/99999999/fluids", headers=NUR).status_code) == 404)
+# เทียบกับน้ำหนักที่ลดจริง (รอบที่ปิดแล้ว): เครื่อง 3200 − ต่อคู่ 200 = Net 3000 แต่น้ำหนักลด 2500 → ต่าง 500 > 300 → ขึ้นหมายเหตุ
+s4 = new_session(32, status="completed", pre=65.0, post=62.5, uf=2500)
+cur.execute("INSERT INTO hd_uf_records (session_id, recorded_at, uf_removed, uf_rate) VALUES (%s, NOW(), 3200, 800)", (s4,))
+conn.commit()
+F4 = f"/hd/api/v1/sessions/{s4}/fluids"
+j = c.put(F4 + "/conn", headers=NUR, json={"mode": "paired"}).get_json()
+check("ก4 สูตร: Total UF เครื่องไม่ใช้ UF จริงของรอบ (2500 จากน้ำหนัก) · Net 3000 ต่างจากน้ำหนักลด 2500 เกิน 300 → ขึ้นหมายเหตุ",
+      (j["uf_ml"], j["net_uf_ml"], j["weight_loss_ml"], j["weight_gap_ml"], j["weight_flag"]) == (3200, 3000, 2500, -500, True), j)
+j = c.post(F4, headers=NUR, json={"type": "NSS", "ml": 300}).get_json()
+check("ก4 สูตร: ลงน้ำที่ลืม (NSS 300) → Net 2700 ต่าง 200 ไม่เกินเกณฑ์ → หมายเหตุหาย · รอบปิดแล้วไม่มี hint", j["net_uf_ml"] == 2700 and j["weight_flag"] is False and "hint" not in j, j)
+cur.execute("SELECT uf_goal, actual_uf, pre_weight, post_weight FROM hd_sessions WHERE id = %s", (s4,))
+check("ก4 สูตร: ไม่แตะตัวเลขของรอบที่ปิดแล้ว", tuple(float(x) for x in cur.fetchone()) == (2000.0, 2500.0, 65.0, 62.5))
+conn.commit()
 
 # ───────── เก็บกวาด ─────────
 for k in KEYS:

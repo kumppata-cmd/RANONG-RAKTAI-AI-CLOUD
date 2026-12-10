@@ -333,6 +333,18 @@ body.dash-compact .filter-bar { margin-bottom: 8px; }
     </div>
     {% endif %}
     {% if ui is defined and ui and ui.intra_symptoms %}<div id="qvSym" style="margin-bottom:12px"></div>{% endif %}
+    {% if ui is defined and ui and ui.fluid_given %}
+    <!-- 10 ธ.ค. 2569 (⚙️ fluid_given): ลงน้ำที่ให้เพิ่มตอนความดันตก — แตะ = บันทึกทันที -->
+    <div id="qvFluid" style="margin-bottom:12px">
+      <div style="font-size:.78rem;font-weight:600;color:var(--fg-muted);margin-bottom:4px">💧 ให้น้ำเพิ่ม (แตะ = บันทึกทันที)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        <button type="button" class="btn btn-outline" style="font-size:.82rem;padding:9px 12px" onclick="qvFluidAdd('NSS',100)">NSS 100</button>
+        <button type="button" class="btn btn-outline" style="font-size:.82rem;padding:9px 12px" onclick="qvFluidAdd('NSS',200)">NSS 200</button>
+        <button type="button" class="btn btn-outline" style="font-size:.82rem;padding:9px 12px" onclick="qvFluidAdd('50% Glucose',50)">50% Glucose 50</button>
+      </div>
+      <div id="qvFluidMsg" style="display:none;font-size:.8rem;margin-top:6px;padding:8px 10px;border-radius:8px;border:1.5px solid var(--warning);background:var(--bg)"></div>
+    </div>
+    {% endif %}
     <div id="qvResult" style="display:none;padding:10px;border-radius:var(--radius-sm);margin-bottom:12px;font-size:.9rem;font-weight:600;text-align:center;"></div>
     <button class="btn btn-success" id="qvSubmitBtn" onclick="submitQuickVital()" style="width:100%;padding:16px;font-size:1.1rem;font-weight:700;">✅ บันทึก</button>
     <button class="btn" onclick="closeQuickVital()" style="width:100%;margin-top:8px;padding:12px;">ยกเลิก</button>
@@ -1155,6 +1167,7 @@ function openQuickVital(sessionId, bedNum, patientName){
   document.getElementById('qvSubmitBtn').textContent = '✅ บันทึก';
   try{ if(typeof hdSymRender === 'function') hdSymRender('qvSym'); }catch(e){}   /* ⚙️ intra_symptoms (ปิด = ไม่มีฟังก์ชัน/ไม่มีกล่อง) */
   try{ const _qt = document.getElementById('qvTime'); if(_qt) _qt.value = ''; }catch(e){}   /* ⚙️ vital_slot_time */
+  try{ const _qf = document.getElementById('qvFluidMsg'); if(_qf){ _qf.textContent = ''; _qf.style.display = 'none'; } }catch(e){}   /* ⚙️ fluid_given */
   document.getElementById('qvOverlay').classList.add('open');
   setTimeout(()=>document.getElementById('qvSbp').focus(), 200);
 }
@@ -1162,6 +1175,22 @@ function closeQuickVital(){
   document.getElementById('qvOverlay').classList.remove('open');
   _qvSessionId = null;
 }
+{% if ui is defined and ui and ui.fluid_given %}
+/* 10 ธ.ค. 2569 (⚙️ fluid_given): ปุ่มให้น้ำเพิ่มในหน้าต่างวัด BP ด่วน — บันทึกทันที แล้วบอกผล 2 ทาง (ระบบไม่แก้เป้า UF เอง) */
+function qvFluidAdd(type, ml){
+  if(!_qvSessionId || qvFluidAdd._busy) return; qvFluidAdd._busy = true;
+  const m = document.getElementById('qvFluidMsg');
+  hdFetch('/hd/api/v1/sessions/'+_qvSessionId+'/fluids',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({type: type, ml: ml, direction: 'in'})})
+    .then(r=>r.json().then(d=>({ok:r.ok, d})))
+    .then(({ok,d})=>{
+      qvFluidAdd._busy = false;
+      if(!ok){ showToast('❌ '+(d.error||'บันทึกสารน้ำไม่สำเร็จ'),'danger'); return; }
+      const x = d.hint;
+      if(m){ m.textContent = '✅ บันทึก '+type+' '+ml+' mL แล้ว · น้ำเข้ารวม '+(d.in_ml||0)+' mL' + (x ? (' → ถ้าไม่ปรับเครื่อง Net UF จะเหลือ '+x.net_if_unchanged+' mL · ถ้าจะคง Net UF เดิม ตั้งเครื่องเป็น '+x.set_to_keep+' mL') : ''); m.style.display = 'block'; }
+      showToast('✅ บันทึก '+type+' '+ml+' mL แล้ว','success');
+    }).catch(()=>{ qvFluidAdd._busy = false; showToast('⚠️ เชื่อมต่อไม่ได้ — ยังไม่ได้บันทึกสารน้ำ ลองใหม่','warning'); });
+}
+{% endif %}
 function submitQuickVital(){
   const sbpEl = document.getElementById('qvSbp');
   const dbpEl = document.getElementById('qvDbp');

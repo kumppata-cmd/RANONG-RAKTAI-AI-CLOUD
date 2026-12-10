@@ -112,12 +112,12 @@ def test_fluid_clean_and_limits():
 
 
 class Cur:
-    def __init__(self, items, uf):
-        self.items, self.uf, self.sql, self.out = items, uf, [], []
+    def __init__(self, items, uf, goal=None, pre=None, post=None):
+        self.items, self.sess, self.sql, self.out = items, (uf, goal, pre, post), [], []
 
     def execute(self, sql, params=None):
         self.sql.append(sql)
-        self.out = list(self.items) if "FROM hd_fluid_given" in sql else [(self.uf,)]
+        self.out = list(self.items) if "FROM hd_fluid_given" in sql else [self.sess]
 
     def fetchall(self):
         return list(self.out)
@@ -129,16 +129,45 @@ class Cur:
 def test_fluid_summary_net_uf():
     from datetime import datetime
     t = datetime(2026, 12, 10, 2, 0)
-    s = fg.summary(Cur([(1, "NSS", 200, t, "ความดันตก"), (2, "50% Glucose", 50, t, None)], 1800), 7)
+    s = fg.summary(Cur([(1, "NSS", 200, t, "ความดันตก", "in"), (2, "50% Glucose", 50, t, None, "in")], 1800), 7)
     assert s["total_ml"] == 250 and s["uf_ml"] == 1800 and s["net_uf_ml"] == 1550
     assert s["items"][0] == {"id": 1, "type": "NSS", "ml": 200, "at": "2026-12-10T02:00:00Z", "note": "ความดันตก"}
-    s = fg.summary(Cur([(1, "NSS", 200, t, None)], 0), 7)
+    s = fg.summary(Cur([(1, "NSS", 200, t, None, "in")], 0), 7)
     assert s["uf_ml"] is None and s["net_uf_ml"] is None                                  # ไม่มี UF = ไม่เดา (None ไม่ใช่ 0)
     s = fg.summary(Cur([], 2500), 7)
-    assert s["items"] == [] and s["total_ml"] == 0 and s["net_uf_ml"] == 2500
+    assert s["items"] == [] and s["total_ml"] == 0 and s["net_uf_ml"] == 2500 and s["has_any"] is False
     c = Cur([], 0)
     fg.summary(c, 7)
     assert "hidden = FALSE" in c.sql[0]                                                    # รายการที่ยกเลิกไม่นับ
+    assert "actual_uf" not in c.sql[1] and "hd_uf_records" in c.sql[1] and "hd_flowsheet" in c.sql[1]   # Total UF เครื่อง = ค่าจากเครื่องเท่านั้น
+
+
+def test_fluid_doctor_formula_conn_in_out():
+    """สูตรแพทย์ 10 ธ.ค.: Total UF เครื่อง = Net UF goal + น้ำเข้า − น้ำออก · ต่อแบบคู่ 200 / ต่อทีละสาย 0 (ค่าตายตัว)"""
+    from datetime import datetime
+    t = datetime(2026, 12, 10, 2, 0)
+    assert fg.CONN == {"paired": 200, "single": 0}
+    # ตัวอย่างที่ส่งแพทย์: ต่อแบบคู่ ตั้งเครื่อง 3200 ให้ NSS 200 → น้ำเข้า 400 · Net 2800
+    s = fg.summary(Cur([(9, "paired", 200, t, None, "conn"), (1, "NSS", 200, t, None, "in")], 3200, 3200), 7)
+    assert (s["conn"], s["base_ml"], s["extra_ml"], s["in_ml"], s["net_uf_ml"], s["net_goal_ml"]) == ("paired", 200, 200, 400, 2800, 2800)
+    assert [i["id"] for i in s["items"]] == [1]                                            # แถววิธีต่อสายไม่ปนในรายการน้ำที่ให้เพิ่ม
+    # ต่อทีละสาย ตั้งเครื่อง 3000 ให้ NSS 200 → น้ำเข้า 200 · Net 2800
+    s = fg.summary(Cur([(9, "single", 0, t, None, "conn"), (1, "NSS", 200, t, None, "in")], 3000, 3000), 7)
+    assert (s["conn"], s["base_ml"], s["in_ml"], s["net_uf_ml"]) == ("single", 0, 200, 2800)
+    # น้ำออก (ปัสสาวะ 150) บวกกลับ
+    s = fg.summary(Cur([(9, "paired", 200, t, None, "conn"), (1, "NSS", 200, t, None, "in"), (2, "ปัสสาวะ", 150, t, None, "out")], 3200, 3200), 7)
+    assert s["out_ml"] == 150 and s["net_uf_ml"] == 2950 and [i["type"] for i in s["outs"]] == ["ปัสสาวะ"]
+    # เทียบน้ำหนักที่ลดจริง: ต่างเกิน 300 mL → ขึ้นหมายเหตุ · ไม่เกิน → ไม่ขึ้น
+    s = fg.summary(Cur([(9, "paired", 200, t, None, "conn")], 3200, 3200, 65.0, 62.5), 7)
+    assert s["net_uf_ml"] == 3000 and s["weight_loss_ml"] == 2500 and s["weight_gap_ml"] == -500 and s["weight_flag"] is True
+    s = fg.summary(Cur([(9, "paired", 200, t, None, "conn")], 3200, 3200, 65.0, 62.2), 7)
+    assert s["weight_gap_ml"] == -200 and s["weight_flag"] is False
+    s = fg.summary(Cur([(9, "paired", 200, t, None, "conn")], 0, 3200, 65.0, 62.5), 7)
+    assert s["net_uf_ml"] is None and s["weight_flag"] is False                            # ไม่มีค่าจากเครื่อง = ไม่เทียบ
+    assert fg.clean_direction(None) == "in" and fg.clean_direction("OUT") == "out" and fg.clean_direction("conn") is None
+    ls = dict(fg.lines(fg.summary(Cur([(9, "paired", 200, t, None, "conn"), (1, "NSS", 200, t, None, "in")], 3200, 3200), 7)))
+    assert ls["Total UF เครื่อง"] == "3200 mL" and ls["น้ำเข้าระหว่างฟอก"] == "400 mL (ต่อแบบคู่ 200 + NSS 200)" and ls["Net UF"] == "2800 mL"
+    assert fg.lines(fg.summary(Cur([], 2500), 7)) == []                                    # ไม่มีอะไรบันทึก = ใบสรุปเหมือนเดิม
 
 
 def test_fluid_never_deletes_and_never_touches_session_numbers():
@@ -157,4 +186,9 @@ def test_fluid_never_deletes_and_never_touches_session_numbers():
     assert "esc(it.type)" in fn and "esc(it.note)" in fn                                   # ข้อความพยาบาลพิมพ์ ต้อง escape
     ex = BP[BP.index("def export_session_summary(session_id):"):BP.index("def _vital_entry_ts(")]
     assert 'fluid_html = ""' in ex and 'if _ui_flags().get("fluid_given"):' in ex and "{fluid_html}\n</div>" in ex
-    assert re.search(r"_html\.escape\(_lst\)", ex)
+    assert "_html.escape(_k)" in ex and "_html.escape(_v)" in ex and "_fg.lines(_fs)" in ex
+    i = BP.index('@hd_bp.route("/sessions/<int:session_id>/fluids/conn", methods=["PUT"])')
+    assert "_ui_flags().get(_fg.SWITCH)" in BP[i:i + 700] and "UPDATE hd_sessions" not in BP[i:BP.index("def session_fluid_hide(")]
+    dash = _tpl("hd_dashboard.html")
+    assert dash.count(g) == 2 and 'id="qvFluid"' in dash and "function qvFluidAdd(type, ml){" in dash
+    assert "hint" in fn and "set_to_keep" in fn and "net_if_unchanged" in fn             # บอกผล 2 ทาง ไม่ตัดสินใจแทน

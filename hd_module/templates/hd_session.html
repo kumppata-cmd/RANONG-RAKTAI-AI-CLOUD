@@ -410,23 +410,33 @@
   {% if ui is defined and ui and ui.fluid_given %}
   <!-- 10 ธ.ค. 2569 (⚙️ fluid_given · ค่าเริ่ม off): สารน้ำที่ให้ระหว่างฟอก + Net UF (คำติชมพยาบาล: ยังต้องเขียนกระดาษ) -->
   <div class="card" id="fgCard" style="margin-bottom:16px;">
-    <div class="card-header"><span>💧 สารน้ำที่ให้ระหว่างฟอก</span><span id="fgTotal" style="font-size:.8rem;font-weight:700"></span></div>
+    <div class="card-header"><span>💧 น้ำเข้า–ออกระหว่างฟอก · Net UF</span><span id="fgTotal" style="font-size:.8rem;font-weight:700"></span></div>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+      <span style="font-size:.78rem;font-weight:600;color:var(--fg-muted)">วิธีต่อสาย</span>
+      <button type="button" class="btn btn-outline" id="fgConnPaired" aria-pressed="false" style="font-size:.78rem;padding:6px 10px" onclick="fgConn('paired')">ต่อแบบคู่ (+200)</button>
+      <button type="button" class="btn btn-outline" id="fgConnSingle" aria-pressed="false" style="font-size:.78rem;padding:6px 10px" onclick="fgConn('single')">ต่อทีละสาย (+0)</button>
+    </div>
+    <div id="fgBoxes" style="display:none;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px;text-align:center"></div>
+    <div id="fgNet" style="display:none;font-size:.8rem;font-weight:600;margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--bg)"></div>
+    <div id="fgHint" style="display:none;font-size:.82rem;margin:6px 0;padding:8px 10px;border-radius:8px;border:1.5px solid var(--warning);background:var(--bg)"></div>
+    <div id="fgWarn" style="display:none;font-size:.8rem;font-weight:600;margin:6px 0;padding:8px 10px;border-radius:8px;border:1.5px solid var(--warning);background:var(--bg)"></div>
     <div id="fgList" style="font-size:.85rem"></div>
-    <div id="fgNet" style="display:none;font-size:.85rem;font-weight:700;margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--bg)"></div>
     <div id="fgForm">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 6px">
-        <button type="button" class="btn btn-outline" style="font-size:.78rem;padding:6px 10px" onclick="fgQuick('NSS',100)">NSS 100</button>
-        <button type="button" class="btn btn-outline" style="font-size:.78rem;padding:6px 10px" onclick="fgQuick('NSS',200)">NSS 200</button>
-        <button type="button" class="btn btn-outline" style="font-size:.78rem;padding:6px 10px" onclick="fgQuick('50% Glucose',50)">50% Glucose 50</button>
+      <div style="font-size:.74rem;font-weight:600;color:var(--fg-muted);margin-top:8px">ให้น้ำเพิ่ม (แตะ = บันทึกทันที เวลาตอนนี้)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px">
+        <button type="button" class="btn btn-outline" style="font-size:.82rem;padding:9px 12px" onclick="fgQuick('NSS',100)">NSS 100</button>
+        <button type="button" class="btn btn-outline" style="font-size:.82rem;padding:9px 12px" onclick="fgQuick('NSS',200)">NSS 200</button>
+        <button type="button" class="btn btn-outline" style="font-size:.82rem;padding:9px 12px" onclick="fgQuick('50% Glucose',50)">50% Glucose 50</button>
       </div>
-      <div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:6px">
-        <select class="form-control" id="fgType"><option>NSS</option><option>50% Glucose</option><option>เลือด/ส่วนประกอบเลือด</option><option>อื่น ๆ</option></select>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <select class="form-control" id="fgDir" onchange="fgDirChange()" aria-label="น้ำเข้าหรือน้ำออก"><option value="in">น้ำเข้า</option><option value="out">น้ำออก</option></select>
+        <select class="form-control" id="fgType" aria-label="ชนิด"><option>NSS</option><option>50% Glucose</option><option>เลือด/ส่วนประกอบเลือด</option><option>อื่น ๆ</option></select>
         <input type="number" class="form-control" id="fgMl" inputmode="numeric" placeholder="mL" min="10" max="2000">
-        <input type="time" class="form-control" id="fgTime" title="เวลาที่ให้ (ว่าง = ตอนนี้)">
+        <input type="time" class="form-control" id="fgTime" title="เวลา (ว่าง = ตอนนี้)">
       </div>
       <input type="text" class="form-control" id="fgNote" maxlength="200" placeholder="หมายเหตุ (ถ้ามี) เช่น ความดันตก / ตะคริว" style="margin-top:6px">
-      <button type="button" class="btn btn-primary" id="fgAddBtn" onclick="fgAdd()" style="width:100%;margin-top:6px">➕ บันทึกสารน้ำที่ให้</button>
-      <div style="font-size:.68rem;color:var(--fg-muted);margin-top:4px">เวลาเว้นว่าง = ตอนนี้ · Net UF = UF ที่เครื่องดึงสะสม − สารน้ำที่ให้รวม (แสดงเพิ่ม ไม่แก้เป้า UF หรือ UF จริงของรอบ)</div>
+      <button type="button" class="btn btn-primary" id="fgAddBtn" onclick="fgAdd()" style="width:100%;margin-top:6px">➕ บันทึกน้ำเข้า</button>
+      <div style="font-size:.68rem;color:var(--fg-muted);margin-top:4px">Net UF = Total UF เครื่อง − น้ำเข้า + น้ำออก · ต่อแบบคู่นับน้ำเข้าตั้งต้น 200 (พยาบาลบวกในเป้าเครื่องอยู่แล้ว ระบบไม่บวกซ้ำ) · เป็นตัวเลขแสดงเพิ่ม ระบบไม่แก้เป้า UF ของรอบเอง</div>
     </div>
   </div>
   {% endif %}
@@ -3835,43 +3845,91 @@ function nurseHelpersLoad(sid){
 function fgRender(d){
   const card = document.getElementById('fgCard'); if(!card || !d || d.enabled === false) return;
   const esc = x => String(x==null?'':x).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const items = d.items || [];
-  document.getElementById('fgTotal').textContent = items.length ? ('รวม '+d.total_ml+' mL') : '';
-  document.getElementById('fgList').innerHTML = items.length ? items.map(it=>{
+  const items = d.items || [], outs = d.outs || [];
+  const any = !!(items.length || outs.length || d.conn);
+  [['fgConnPaired','paired'],['fgConnSingle','single']].forEach(([id,m])=>{
+    const b = document.getElementById(id); if(!b) return; const on = d.conn === m;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.style.background = on ? 'var(--primary)' : ''; b.style.color = on ? '#fff' : ''; b.style.borderColor = on ? 'var(--primary)' : '';
+  });
+  document.getElementById('fgTotal').textContent = any ? ('น้ำเข้า '+(d.in_ml||0)+' mL') : '';
+  const row = (it, dir) => {
     let t = ''; try{ t = it.at ? hdTime(it.at) : ''; }catch(e){}
     return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
       <span style="min-width:44px;color:var(--fg-muted)">${esc(t)}</span>
-      <span style="flex:1"><b>${esc(it.type)}</b> ${it.ml} mL${it.note?' <span style="color:var(--fg-muted)">· '+esc(it.note)+'</span>':''}</span>
+      <span style="flex:1">${dir==='out'?'ออก · ':''}<b>${esc(it.type)}</b> ${it.ml} mL${it.note?' <span style="color:var(--fg-muted)">· '+esc(it.note)+'</span>':''}</span>
       <button type="button" class="btn btn-outline" style="font-size:.7rem;padding:3px 8px" onclick="fgHide(${it.id})">ยกเลิก</button></div>`;
-  }).join('') : '<div style="color:var(--fg-muted);font-size:.8rem;padding:4px 0">ยังไม่มีรายการ</div>';
-  const netTxt = (d.uf_ml != null && items.length) ? ('UF เครื่อง '+d.uf_ml+' − สารน้ำ '+d.total_ml+' = Net UF '+d.net_uf_ml+' mL') : '';
-  const n = document.getElementById('fgNet'); n.textContent = netTxt; n.style.display = netTxt ? 'block' : 'none';
+  };
+  document.getElementById('fgList').innerHTML = (items.length || outs.length)
+    ? items.map(it=>row(it,'in')).join('') + outs.map(it=>row(it,'out')).join('')
+    : '<div style="color:var(--fg-muted);font-size:.8rem;padding:4px 0">ยังไม่มีรายการน้ำที่ให้เพิ่มหรือน้ำออก</div>';
+  const box = (label, val, strong) => `<div style="padding:8px 4px;border-radius:8px;background:var(--bg);${strong?'border:1.5px solid var(--primary)':''}"><div style="font-size:.66rem;color:var(--fg-muted)">${label}</div><div style="font-size:1rem;font-weight:700">${val}</div></div>`;
+  const bx = document.getElementById('fgBoxes');
+  if(bx){
+    bx.innerHTML = box('Total UF เครื่อง', d.uf_ml != null ? d.uf_ml : '—') + box('น้ำเข้า', d.in_ml||0) + box('น้ำออก', d.out_ml||0) + box('Net UF', d.net_uf_ml != null ? d.net_uf_ml : '—', true);
+    bx.style.display = any ? 'grid' : 'none';
+  }
+  const inParts = []; if(d.conn) inParts.push((d.conn==='paired'?'ต่อแบบคู่ ':'ต่อทีละสาย ')+(d.base_ml||0)); if(d.extra_ml) inParts.push('ให้เพิ่ม '+d.extra_ml);
+  const goalTxt = (any && d.goal_ml != null && d.status === 'in_progress') ? ('เป้าเครื่อง '+d.goal_ml+' − น้ำเข้า '+(d.in_ml||0)+(d.out_ml?(' + น้ำออก '+d.out_ml):'')+' = Net UF ตามเป้า '+d.net_goal_ml+' mL') : '';
+  const n = document.getElementById('fgNet');
+  n.textContent = any ? ((inParts.length ? 'น้ำเข้า = '+inParts.join(' + ')+' mL' : '') + (goalTxt ? (inParts.length?' · ':'')+goalTxt : '')) : '';
+  n.style.display = n.textContent ? 'block' : 'none';
+  const w = document.getElementById('fgWarn');
+  const warnTxt = d.weight_flag ? ('⚠️ น้ำหนักลดจริง '+d.weight_loss_ml+' mL ต่างจาก Net UF '+Math.abs(d.weight_gap_ml)+' mL — ตรวจว่าลงน้ำเข้า/ออกครบ และชั่งน้ำหนักถูกต้อง') : '';
+  if(w){ w.textContent = warnTxt; w.style.display = warnTxt ? 'block' : 'none'; }
+  const h = document.getElementById('fgHint');
+  if(h){
+    const x = d.hint;
+    h.textContent = x ? ('ให้น้ำเพิ่ม '+x.added_ml+' mL → ถ้าไม่ปรับเครื่อง Net UF จะเหลือ '+x.net_if_unchanged+' mL · ถ้าจะคง Net UF เดิม ตั้งเครื่องเป็น '+x.set_to_keep+' mL (พยาบาล/แพทย์เป็นผู้เลือก)') : '';
+    h.style.display = x ? 'block' : 'none';
+  }
   const pl = document.getElementById('fgPostLine');
-  if(pl){ pl.textContent = items.length ? ('💧 สารน้ำที่ให้ระหว่างฟอก '+d.total_ml+' mL'+(netTxt ? ' · '+netTxt : '')) : ''; pl.style.display = items.length ? 'block' : 'none'; }
+  if(pl){
+    pl.textContent = any ? ('💧 Total UF เครื่อง '+(d.uf_ml != null ? d.uf_ml : '—')+' · น้ำเข้า '+(d.in_ml||0)+' · น้ำออก '+(d.out_ml||0)+' · Net UF '+(d.net_uf_ml != null ? d.net_uf_ml : '—')+' mL'+(warnTxt ? ' · '+warnTxt : '')) : '';
+    pl.style.display = any ? 'block' : 'none';
+  }
 }
 function fgLoad(sid){
   if(!sid || !document.getElementById('fgCard')) return;
   hdFetch('/hd/api/v1/sessions/'+sid+'/fluids').then(r=>r && r.ok ? r.json() : null).then(d=>{ if(d) fgRender(d); }).catch(()=>{});
 }
-function fgQuick(type, ml){
-  const t = document.getElementById('fgType'), m = document.getElementById('fgMl'); if(!t || !m) return;
-  t.value = type; m.value = ml; m.focus();
+function fgDirChange(){
+  const out = document.getElementById('fgDir').value === 'out';
+  const opts = out ? ['ปัสสาวะ','อาเจียน','อื่น ๆ'] : ['NSS','50% Glucose','เลือด/ส่วนประกอบเลือด','อื่น ๆ'];
+  const t = document.getElementById('fgType'); t.innerHTML = ''; opts.forEach(o=>{ const e = document.createElement('option'); e.textContent = o; t.appendChild(e); });
+  document.getElementById('fgAddBtn').textContent = out ? '➕ บันทึกน้ำออก' : '➕ บันทึกน้ำเข้า';
 }
-function fgAdd(){
-  const sid = sessionData.session_id; if(!sid){ showToast('❌ ยังไม่มีรอบฟอก','danger'); return; }
-  const ml = parseInt(document.getElementById('fgMl').value);
-  if(!ml || ml < 10 || ml > 2000){ showToast('กรุณาใส่ปริมาณ 10–2000 mL','warning'); document.getElementById('fgMl').focus(); return; }
-  const body = {type: document.getElementById('fgType').value, ml: ml, note: document.getElementById('fgNote').value || null};
-  const tm = document.getElementById('fgTime').value; if(tm) body.time = tm;
-  const btn = document.getElementById('fgAddBtn'); btn.disabled = true;
+function fgSend(body, okMsg, done){
+  const sid = sessionData.session_id; if(!sid){ showToast('❌ ยังไม่มีรอบฟอก','danger'); if(done) done(false); return; }
   hdFetch('/hd/api/v1/sessions/'+sid+'/fluids',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
     .then(r=>r.json().then(d=>({ok:r.ok, d})))
     .then(({ok,d})=>{
-      btn.disabled = false;
-      if(!ok){ showToast('❌ '+(d.error||'บันทึกสารน้ำไม่สำเร็จ'),'danger'); return; }
-      document.getElementById('fgMl').value = ''; document.getElementById('fgTime').value = ''; document.getElementById('fgNote').value = '';
-      fgRender(d); showToast('✅ บันทึก '+body.type+' '+ml+' mL แล้ว','success');
-    }).catch(()=>{ btn.disabled = false; showToast('⚠️ เชื่อมต่อไม่ได้ — ยังไม่ได้บันทึกสารน้ำ ลองใหม่','warning'); });
+      if(!ok){ showToast('❌ '+(d.error||'บันทึกไม่สำเร็จ'),'danger'); if(done) done(false); return; }
+      fgRender(d); showToast(okMsg,'success'); if(done) done(true);
+    }).catch(()=>{ showToast('⚠️ เชื่อมต่อไม่ได้ — ยังไม่ได้บันทึก ลองใหม่','warning'); if(done) done(false); });
+}
+function fgQuick(type, ml){
+  if(fgQuick._busy) return; fgQuick._busy = true;
+  fgSend({type: type, ml: ml, direction: 'in'}, 'บันทึก '+type+' '+ml+' mL แล้ว', ()=>{ fgQuick._busy = false; });
+}
+function fgConn(mode){
+  const sid = sessionData.session_id; if(!sid){ showToast('❌ ยังไม่มีรอบฟอก','danger'); return; }
+  hdFetch('/hd/api/v1/sessions/'+sid+'/fluids/conn',{method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode: mode})})
+    .then(r=>r.json().then(d=>({ok:r.ok, d})))
+    .then(({ok,d})=>{ if(!ok){ showToast('❌ '+(d.error||'บันทึกวิธีต่อสายไม่สำเร็จ'),'danger'); return; } fgRender(d); showToast(mode==='paired'?'ต่อแบบคู่ — น้ำเข้าตั้งต้น 200 mL':'ต่อทีละสาย — น้ำเข้าตั้งต้น 0 mL','success'); })
+    .catch(()=>showToast('เชื่อมต่อไม่ได้ — ลองใหม่','danger'));
+}
+function fgAdd(){
+  const ml = parseInt(document.getElementById('fgMl').value);
+  if(!ml || ml < 10 || ml > 2000){ showToast('กรุณาใส่ปริมาณ 10–2000 mL','warning'); document.getElementById('fgMl').focus(); return; }
+  const dir = document.getElementById('fgDir').value === 'out' ? 'out' : 'in';
+  const body = {type: document.getElementById('fgType').value, ml: ml, direction: dir, note: document.getElementById('fgNote').value || null};
+  const tm = document.getElementById('fgTime').value; if(tm) body.time = tm;
+  const btn = document.getElementById('fgAddBtn'); btn.disabled = true;
+  fgSend(body, 'บันทึก'+(dir==='out'?'น้ำออก ':' ')+body.type+' '+ml+' mL แล้ว', ok=>{
+    btn.disabled = false;
+    if(ok){ document.getElementById('fgMl').value = ''; document.getElementById('fgTime').value = ''; document.getElementById('fgNote').value = ''; }
+  });
 }
 function fgHide(id){
   const sid = sessionData.session_id; if(!sid || !id) return;
