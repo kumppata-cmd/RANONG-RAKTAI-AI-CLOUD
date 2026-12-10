@@ -57,11 +57,14 @@ def test_vital_entry_ts_is_inert_when_switch_off_and_guards_alert_path():
 def test_sheet_extra_rows_and_quick_bp_time_are_switched():
     sh = _tpl("hd_sheet.html")
     g = _g("vital_slot_time")
-    assert sh.count(g) == 3
-    for name in ("function openEntryAt(){", "function sheetSort(){", 'id="extraSlotTime"', "std.has(r.slot_time)"):
+    assert sh.count(g) == 2                                                             # การ์ด "เพิ่มแถวระบุเวลาเอง" + openEntryAt
+    for name in ("function openEntryAt(){", 'id="extraSlotTime"'):
         i = sh.index(name)
         assert sh.rfind(g, 0, i) > sh.rfind("{% endif %}", 0, i), name                 # อยู่ในบล็อกสวิตช์
-    assert "function openEntryNow(){\n  const now = new Date();" in sh                  # ของเดิมอยู่ครบ
+    # 10 ธ.ค. เย็น (แพทย์สั่ง: แก้การแสดงผล ไม่มีสวิตช์): แถวเวลาจริง + การเรียง ใช้เสมอ
+    for name in ("function sheetSort(){", "std.has(r.slot_time)"):
+        i = sh.index(name)
+        assert sh.rfind("{% endif %}", 0, i) >= sh.rfind("{% if ", 0, i), name        # ไม่อยู่ในบล็อกสวิตช์ใด
     assert sh.count("sheetData = slots.map(t=>{") == 1
     dash = _tpl("hd_dashboard.html")
     assert dash.count(_g("vital_slot_time")) == 1 and 'id="qvTime"' in dash

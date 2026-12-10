@@ -321,14 +321,14 @@ def session_pdf(rec, clinic_name="คลินิกระนอง รักษ
             _fmt(e.get("bfr")), _fmt(e.get("vp")), _fmt(e.get("tmp")), _fmt(e.get("ap")),
             _fmt(e.get("conductivity"), 1), _fmt(e.get("dialysate_temp"), 1),
             _fmt(e.get("ufr")), _fmt(e.get("total_uf")),
-            Paragraph((e.get("remark") or "") + (" *" if e.get("synced") else ""), S["small"]),
+            Paragraph(((e.get("tag") + " ") if e.get("tag") else "") + (e.get("remark") or "") + (" *" if e.get("synced") else ""), S["small"]),
         ])
     if len(rows) == 1:
         rows.append(["-"] * 15)
     cw = [W * x for x in (0.07, 0.085, 0.05, 0.045, 0.06, 0.055, 0.055, 0.05, 0.05, 0.05, 0.055, 0.06, 0.055, 0.065, 0.165)]
     el.append(_table(rows, cw, font_size=7.6))
     el.append(Spacer(1, 6))
-    el.append(Paragraph("* = ค่าที่บันทึกจากหน้า session/ปุ่มวัด BP (รวมเข้าช่อง 30 นาทีอัตโนมัติ) · "
+    el.append(Paragraph("* = ค่าที่บันทึกจากหน้ารอบฟอก/ปุ่มวัด BP (แสดงตามเวลาที่วัดจริง) · "
                         "ลงชื่อพยาบาล ________________  แพทย์ ________________", S["muted"]))
     doc.build(el)
     return buf.getvalue()

@@ -17131,10 +17131,20 @@ def flowsheet_entries(conn, session_id):
                 srow = srow + (dw_v, st_v)
             # Everything recorded elsewhere for this session (session page,
             # quick "วัด BP" on the dashboard, UF button) — merged into slots below
-            cur.execute("""SELECT sbp, dbp, heart_rate, temperature, spo2, recorded_at
+            cur.execute("""SELECT sbp, dbp, heart_rate, temperature, spo2, recorded_at, id, phase::text
                            FROM hd_vital_signs WHERE session_id = %s AND recorded_at IS NOT NULL
-                           ORDER BY recorded_at""", (session_id,))
+                           ORDER BY recorded_at, id""", (session_id,))
             vrows = cur.fetchall()
+            # vital ที่แถว Sheet ผูกไว้ (ค่าที่พิมพ์ใน Sheet เอง) — อยู่ในแถวของมันแล้ว ไม่ต้องแสดงซ้ำ
+            linked_vitals = set()
+            try:
+                cur.execute("SELECT vital_id FROM hd_flowsheet WHERE session_id = %s AND vital_id IS NOT NULL", (session_id,))
+                linked_vitals = {r[0] for r in cur.fetchall()}
+            except Exception:
+                try:
+                    conn.rollback()   # ยังไม่มีคอลัมน์ vital_id → ใช้การเทียบค่าด้านล่างแทน
+                except Exception:
+                    pass
             try:
                 cur.execute("""SELECT uf_removed, uf_rate, recorded_at FROM hd_uf_records
                                WHERE session_id = %s AND recorded_at IS NOT NULL ORDER BY recorded_at""",
@@ -17177,17 +17187,51 @@ def flowsheet_entries(conn, session_id):
                 t = base + timedelta(minutes=30 * idx)
                 return t.strftime("%H:%M")
 
-            for sbp, dbp, hr, temp, spo2, rec in vrows:
+            # 10 ธ.ค. 2569 (แพทย์แจ้ง: BP 19:51 ไปขึ้นช่อง 20:00 และวัดถี่ ๆ ทับกันเหลือค่าเดียว):
+            # ค่าที่บันทึกจากหน้าอื่น แสดงตามเวลาที่วัดจริง ไม่ปัดเข้าช่อง 30 นาที และไม่ทับกัน
+            #   • ห่างจากเวลาช่องไม่เกิน 5 นาที และช่องนั้นยังไม่มี BP → ลงช่องนั้น
+            #   • นอกนั้น → แถวของตัวเองตามเวลาจริง (ค่าก่อนฟอก/หลังฟอก = แถวของตัวเองเสมอ)
+            #   • ค่าที่พิมพ์ใน Sheet เอง (ผูก vital_id หรือค่าตรงกับแถว Sheet ของช่องนั้น) ไม่แสดงซ้ำ
+            # แก้เฉพาะการแสดงผล — ไม่แตะข้อมูลที่เก็บ
+            def _blank(st, rec):
+                return {"id": None, "slot_time": st, "recorded_at": rec.isoformat() + "Z",
+                        "sbp": None, "dbp": None, "pr": None, "rr": None, "temp": None, "spo2": None,
+                        "bfr": None, "vp": None, "tmp": None, "ap": None, "conductivity": None,
+                        "dialysate_temp": None, "ufr": None, "total_uf": None, "remark": None, "dfr": None}
+
+            def _eq(a, b):
+                try:
+                    return (a is None and b is None) or (a is not None and b is not None and float(a) == float(b))
+                except (TypeError, ValueError):
+                    return False
+
+            _thai_start = started + timedelta(hours=7)
+            _grid0 = _thai_start.replace(second=0, microsecond=0, minute=0 if _thai_start.minute < 15 else 30)
+            for vrow in vrows:
+                sbp, dbp, hr, temp, spo2, rec = vrow[:6]
+                vid = vrow[6] if len(vrow) > 6 else None
+                phase = (vrow[7] if len(vrow) > 7 else None) or "intra"
+                if vid is not None and vid in linked_vitals:
+                    continue
+                if sbp is None and hr is None and temp is None and spo2 is None:
+                    continue
                 st = slot_for(rec)
                 e = by_slot.get(st)
+                if e is not None and e.get("id") is not None and e.get("sbp") is not None \
+                        and _eq(e.get("sbp"), sbp) and _eq(e.get("dbp"), dbp) and _eq(e.get("pr"), hr):
+                    continue      # สำเนาของค่าที่พิมพ์ใน Sheet (รอบเก่าที่ยังไม่ได้ผูก vital_id)
+                rec_thai = (rec + timedelta(hours=7)).replace(second=0, microsecond=0)
+                _idx = max(0, min(int(round((rec_thai - _grid0).total_seconds() / 1800.0)), 11))
+                _off = abs((rec_thai - (_grid0 + timedelta(minutes=30 * _idx))).total_seconds()) / 60.0
+                if not (phase == "intra" and _off <= 5 and (e is None or e.get("sbp") is None)):
+                    st = rec_thai.strftime("%H:%M")
+                    e = by_slot.get(st)
+                    if e is not None and e.get("id") is not None and e.get("sbp") is not None:
+                        continue  # มีแถวที่พยาบาลพิมพ์ใน Sheet ที่นาทีเดียวกันแล้ว — ใช้ค่านั้น
                 if e is None:
-                    e = {"id": None, "slot_time": st, "recorded_at": rec.isoformat() + "Z",
-                         "sbp": None, "dbp": None, "pr": None, "rr": None, "temp": None, "spo2": None,
-                         "bfr": None, "vp": None, "tmp": None, "ap": None, "conductivity": None,
-                         "dialysate_temp": None, "ufr": None, "total_uf": None, "remark": None, "dfr": None}
+                    e = _blank(st, rec)
                     by_slot[st] = e
                     entries.append(e)
-                # latest reading in the slot wins for fields the sheet row doesn't have
                 if sbp is not None:
                     e["sbp"], e["dbp"] = sbp, dbp
                 if hr is not None:
@@ -17196,6 +17240,8 @@ def flowsheet_entries(conn, session_id):
                     e["temp"] = float(temp)
                 if spo2 is not None and e.get("spo2") is None:
                     e["spo2"] = spo2
+                if phase in ("pre", "post") and e.get("id") is None:
+                    e["tag"] = "ก่อนฟอก" if phase == "pre" else "หลังฟอก"
                 e["synced"] = True
             for uf_removed, uf_rate, rec in urows:
                 st = slot_for(rec)
@@ -17212,7 +17258,18 @@ def flowsheet_entries(conn, session_id):
                 if uf_rate is not None and e.get("ufr") is None:
                     e["ufr"] = int(uf_rate)
                 e["synced"] = True
-            entries.sort(key=lambda e: e["slot_time"])
+
+            # เรียงตามเวลาจริงนับจากช่องแรกของรอบ (รอบเย็นข้ามเที่ยงคืน: 23:30 ต้องมาก่อน 00:00)
+            _base_min = _grid0.hour * 60 + _grid0.minute
+
+            def _order(e):
+                try:
+                    hh, mm = str(e.get("slot_time") or "").split(":")[:2]
+                    m = int(hh) * 60 + int(mm)
+                except (TypeError, ValueError):
+                    return 99999
+                return m + 1440 if m < _base_min - 120 else m
+            entries.sort(key=_order)
         return entries, srow
 
 

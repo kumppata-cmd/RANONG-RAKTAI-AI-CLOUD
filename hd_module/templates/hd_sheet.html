@@ -307,22 +307,22 @@ function initSheet(){
           remark: r.remark||'',
           saved: !!r.id,
           synced: !!r.synced,   /* came from session page / quick BP / UF button */
+          tag: r.tag||'',
         };
       });
-{% if ui is defined and ui and ui.vital_slot_time %}
-      /* 10 ธ.ค. 2569 (⚙️ vital_slot_time): แถวที่บันทึกด้วยเวลาจริง (ไม่ใช่ช่อง :00/:30) เดิมหายจากตารางเมื่อเปิดหน้าใหม่
-         → ต่อท้ายแล้วเรียงตามเวลา (นับจากช่องแรกของรอบ ข้ามเที่ยงคืนได้) */
+      /* 10 ธ.ค. 2569: แถวเวลาจริง (ไม่ใช่ช่อง :00/:30) — ค่าที่วัดระหว่างช่องจากปุ่มวัด BP/หน้ารอบฟอก และแถวที่บันทึกด้วยเวลาจริง
+         เดิมถูกปัดเข้าช่อง 30 นาที (ค่าล่าสุดทับค่าก่อน) หรือหายจากตารางเมื่อเปิดหน้าใหม่ → แสดงทุกแถวเรียงตามเวลา
+         (แก้การแสดงผล ไม่มีสวิตช์ — แพทย์สั่ง 10 ธ.ค.) */
       try{
         const std = new Set(slots);
         (d.rows||[]).forEach(r=>{
           if(!r.slot_time || std.has(r.slot_time)) return;
           sheetData.push({slot_time:r.slot_time, sbp:r.sbp||'', dbp:r.dbp||'', pr:r.pr||'', rr:r.rr||'', bfr:r.bfr||'', vp:r.vp||'', tmp:r.tmp||'', ap:r.ap||'',
-            conduct:r.conductivity||'', dtemp:r.dialysate_temp||'', ufr:r.ufr||'', total_uf:r.total_uf||'', remark:r.remark||'', saved:!!r.id, synced:!!r.synced, extra:true});
+            conduct:r.conductivity||'', dtemp:r.dialysate_temp||'', ufr:r.ufr||'', total_uf:r.total_uf||'', remark:r.remark||'', saved:!!r.id, synced:!!r.synced, extra:true, tag:r.tag||''});
         });
         _sheetBase = slots.length ? slots[0] : null;
         sheetSort();
       }catch(e){ console.warn('extra rows:', e); }
-{% endif %}
       renderSummary();
     })
     .catch(e=>{
@@ -339,7 +339,7 @@ function renderSummary(){
     const check = r.saved === 'queued' ? '<span title="เน็ตหลุด — รอส่งอัตโนมัติ">📶⏳</span>' : r.saved ? '✅' : (r.synced ? '<span title="บันทึกจากหน้ารอบฟอก/ปุ่มวัด BP">🔗</span>' : '');
     const bpCls = r.sbp && (parseInt(r.sbp)<90||parseInt(r.sbp)>180) ? 'style="color:var(--danger);font-weight:700;"' : '';
     return `<tr class="${cls}" onclick="openEntry('${r.slot_time}',${i})">
-      <td class="time-col">${r.slot_time}</td>
+      <td class="time-col">${r.slot_time}${r.tag ? '<div style="font-size:.62rem;font-weight:400;color:var(--fg-muted)">'+(r.tag==='ก่อนฟอก'?'ก่อนฟอก':'หลังฟอก')+'</div>' : ''}</td>
       <td ${bpCls}>${bp || '<span class="empty">—</span>'}</td>
       <td>${r.pr || '<span class="empty">—</span>'}</td>
       <td>${r.bfr || '<span class="empty">—</span>'}</td>
@@ -412,7 +412,7 @@ function openEntry(slot, idx){
   setTimeout(()=>document.getElementById('eSbp').focus(), 200);
 }
 
-{% if ui is defined and ui and ui.vital_slot_time %}
+/* เรียงแถวตามเวลา (ใช้เสมอ) */
 let _sheetBase = null;
 function _slotMin(t, base){
   const p = String(t||'').split(':'); let m = (parseInt(p[0])||0)*60 + (parseInt(p[1])||0);
@@ -424,6 +424,7 @@ function sheetSort(){
   tag.sort((a,b)=> (_slotMin(a.r.slot_time,_sheetBase) - _slotMin(b.r.slot_time,_sheetBase)) || (a.i - b.i));
   sheetData = tag.map(x=>x.r);
 }
+{% if ui is defined and ui and ui.vital_slot_time %}
 function openEntryAt(){
   const el = document.getElementById('extraSlotTime'); const t = el ? el.value : '';
   if(!/^\d{2}:\d{2}$/.test(t)){ showToast('กรุณาเลือกเวลาก่อน','warning'); if(el) el.focus(); return; }
@@ -439,21 +440,26 @@ function openEntryAt(){
 }
 {% endif %}
 function openEntryNow(){
+  /* 10 ธ.ค. 2569: เดิมปัดลงเข้าช่อง :00/:30 เสมอ (เช่น 19:51 → ช่อง 19:30) ทำให้ค่าที่วัดถี่ ๆ ทับค่าเดิมของช่อง
+     → ใช้ช่องครึ่งชั่วโมงเฉพาะเมื่อห่างไม่เกิน 5 นาทีและช่องนั้นยังไม่มี BP · นอกนั้นเปิดแถวของเวลาจริง */
   const now = new Date();
-  const hh = String(now.getHours()).padStart(2,'0');
-  const mm = now.getMinutes() < 30 ? '00' : '30';
-  const timeStr = hh+':'+mm;
-  let idx = sheetData.findIndex(r=>r.slot_time===timeStr);
+  const nowMin = now.getHours()*60 + now.getMinutes();
+  const exactTime = String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  let idx = -1, best = 6;
+  sheetData.forEach((r,i)=>{
+    if(r.extra || !/^\d{2}:(00|30)$/.test(r.slot_time) || r.sbp) return;
+    const p = r.slot_time.split(':'); let d = Math.abs((parseInt(p[0])*60 + parseInt(p[1])) - nowMin); if(d > 720) d = 1440 - d;
+    if(d < best){ best = d; idx = i; }
+  });
+  if(idx >= 0){ openEntry(sheetData[idx].slot_time, idx); return; }
+  idx = sheetData.findIndex(r=>r.slot_time===exactTime);
   if(idx < 0){
-    /* Add new slot */
-    const exactTime = hh+':'+String(now.getMinutes()).padStart(2,'0');
-    sheetData.push({slot_time:exactTime,sbp:'',dbp:'',pr:'',rr:'',bfr:'',vp:'',tmp:'',ap:'',conduct:'',dtemp:'',ufr:'',total_uf:'',remark:'',saved:false});
-    idx = sheetData.length-1;
+    sheetData.push({slot_time:exactTime,sbp:'',dbp:'',pr:'',rr:'',bfr:'',vp:'',tmp:'',ap:'',conduct:'',dtemp:'',ufr:'',total_uf:'',remark:'',saved:false,extra:true});
+    sheetSort();
+    idx = sheetData.findIndex(r=>r.slot_time===exactTime);
     renderSummary();
-    openEntry(exactTime, idx);
-  } else {
-    openEntry(timeStr, idx);
   }
+  openEntry(exactTime, idx);
 }
 
 function closeEntry(){
