@@ -40,14 +40,14 @@ function settingFilter(q){
 /* 9 ธ.ค. 2569 (แพทย์อนุมัติ): จัดการ์ดตั้งค่าเป็นหมวดพับได้ — ย้ายตำแหน่งการ์ดในหน้าเท่านั้น ไม่แตะค่า/ปุ่มบันทึกของการ์ดใด
    เปิดหน้าด้วย ?flat=1 = แสดงแบบเดิม (เรียงยาวไม่มีหมวด) · จัดหมวดไม่สำเร็จ = หน้าเดิม */
 const SG_GROUPS = [
-  ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
+  ['screen', '🛏 แดชบอร์ดและหน้าจอ', ['dash_compact','nav_reports_hub','legacy_pages_redirect','fluid_hub','global_search','mobile_bottom_nav','beds_batch','ws_helpers','prehd_start_time','hbv_beds','clinic_name','default_duration_hours'], ['จอ TV']],
   ['team', '📱 LINE ถึงแพทย์และพยาบาล', ['alert_recipients','physician_line_id','physician_roster_on','deploy_notify_mode','night_report_mode','handover_resend_confirm','idh_line_once','order_remind_work_hours','contact_ack','ack_morning_carry','checkin_ack','checkin_evening_digest','med_review_line','summary_remind_stages','uf_watch_worst_first','line_reply_fallback_push','shadow_doc'], ['สถานะงานอัตโนมัติ']],
   ['patient', '📨 LINE ถึงผู้ป่วยและญาติ', ['patient_msg_budget','post_hd_recovery','long_gap_reminder','patient_lab_notify','monthly_lab_summary','weekly_health_tips','family_summary_push','patient_summary_auto','idwg_limit_pct','pill_check','bruit_check','passport_enabled'], []],
   ['auto', '🤖 Autopilot และผู้ช่วยแพทย์', ['lab_autopilot','ap_med_form','ap_sync_orders','esa_target_low','anemia_ferritin_low','shadow_clone','idh_twin','auto_mm','ask_chart','alert_sbp_drop'], []],
   ['fluid', '💧 น้ำและ Dry weight', ['dw_nurse_confirm','fluid_budget','uf_rate_guard','uf_rate_max'], []],
   ['report', '📊 รายงานและทะเบียน', ['md_review','trt_kpi','trt_kpi_cutoffs','trt_kpi_targets','record_completeness','vaccine_register','access_infection_log','transplant_register','quality_targets','rx_timeline','water_total_cl_max'], []],
   ['docs', '📄 AI อ่านเอกสารและเชื่อม LINE OA', ['lab_sheet_ai','doc_classify_ai','med_sheet_ai','lab_sync_on_event','lab_anti_error'], ['Google Drive']],
-  ['secure', '🔐 ผู้ใช้และความปลอดภัย', ['auth_reset_post_only','patient_push_requires_consent','patient_identity_fields'], ['เปลี่ยนรหัสผ่าน','จัดการผู้ใช้','ตั้ง PIN']],
+  ['secure', '🔐 ผู้ใช้และความปลอดภัย', ['auth_refresh_on_load','auth_reset_post_only','patient_push_requires_consent','patient_identity_fields'], ['เปลี่ยนรหัสผ่าน','จัดการผู้ใช้','ตั้ง PIN']],
 ];
 function sgBuild(){
   try{
@@ -610,6 +610,38 @@ details.sg > .setting-card{margin:0 10px 10px}
     <select class="form-control" id="setting_mobile_bottom_nav"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — 4 ปุ่ม: แดชบอร์ด · เริ่มฟอก · ผู้ป่วย · แจ้งเตือน</option></select>
     <div class="setting-desc">แสดงเฉพาะจอมือถือ (กว้างไม่เกิน 768px) · เมนูซ้ายเดิมอยู่ครบ · ปิด = ไม่มีแถบ</div>
     <div class="setting-status" id="status_mobile_bottom_nav"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>⚡ แดชบอร์ดเตียงเร็วขึ้น</span><button class="btn btn-primary save-btn" onclick="saveSetting('beds_batch')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_beds_batch"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — รวมคำถามรายเตียงเป็นรอบเดียว</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: แดชบอร์ดโหลดช้า (วัดได้ ~3.3 วิ เมื่อมี 19 เตียง) เพราะถามฐานข้อมูลทีละเตียงหลายร้อยรอบ · เปิด = ถามรวมรอบเดียวต่อคำถาม ข้อมูลบนการ์ดเท่าเดิมทุกช่อง · รวมรอบไม่ได้ = ถามทีละเตียงตามเดิมเอง · ปิด = แบบเดิม</div>
+    <div class="setting-status" id="status_beds_batch"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🩺 ตัวช่วยพยาบาล (Work Sheet · ป้าย DW ใหม่)</span><button class="btn btn-primary save-btn" onclick="saveSetting('ws_helpers')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_ws_helpers"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — เติม BP ก่อนกลับ · ✓ Work Sheet · 🎯 DW ใหม่</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: (1) หน้า Work Sheet เติมช่อง "BP ก่อนกลับ" จาก BP หลังฟอกล่าสุดเมื่อช่องยังว่าง — พยาบาลตรวจแล้วกดบันทึกเอง (2) ปุ่ม Work Sheet ขึ้น ✓ เมื่อบันทึกแล้ว (3) ป้าย 🎯 DW ใหม่ บนการ์ดเตียงและหน้า session เมื่อแพทย์สั่งปรับ DW (รอยืนยัน หรือยืนยันแล้วใน 7 วัน) · อ่านอย่างเดียว · ปิด = หน้าเดิม</div>
+    <div class="setting-status" id="status_ws_helpers"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🕐 ช่องเวลาเริ่มฟอกจริงตอนกดเริ่ม</span><button class="btn btn-primary save-btn" onclick="saveSetting('prehd_start_time')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_prehd_start_time"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — มีช่องเวลา ON จริงในฟอร์ม Pre-HD</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: กดเริ่มช้ากว่าที่ต่อเครื่องจริง ต้องกลับไปแก้เวลาทีหลัง · เปิด = ใส่เวลา ON จริงได้ตั้งแต่ตอนกดเริ่ม (เว้นว่าง = เวลาที่กด เหมือนเดิม) · ใช้ทางแก้เวลาเริ่มเดิมที่ตรวจเวลาและเก็บประวัติให้ · ปิด = ฟอร์มเดิม</div>
+    <div class="setting-status" id="status_prehd_start_time"></div>
+  </div>
+</div>
+<div class="card setting-card">
+  <div class="card-header"><span>🔑 ต่ออายุการล็อกอินเมื่อเปิดหน้า</span><button class="btn btn-primary save-btn" onclick="saveSetting('auth_refresh_on_load')">💾 บันทึก</button></div>
+  <div class="form-group">
+    <select class="form-control" id="setting_auth_refresh_on_load"><option value="off">ปิด (ค่าเริ่มต้น)</option><option value="on">เปิด — ไม่หลุดกลางเวรระหว่างใช้งาน</option></select>
+    <div class="setting-desc">คำติชมพยาบาล 10 ธ.ค.: ถูกเด้งไปหน้าล็อกอินกลางเวร (บัตรผ่านอายุ 12 ชม. และตัวต่ออายุเดิมแทบไม่ทำงานเพราะเริ่มนับใหม่ทุกครั้งที่เปิดหน้า) · เปิด = ต่ออายุเมื่อเปิดหน้า/กลับมาที่หน้า ถ้าบัตรผ่านเก่าเกิน 30 นาที · ไม่ใช้งานเกิน 12 ชม. ยังต้องล็อกอินใหม่ตามเดิม · ปิด = แบบเดิม</div>
+    <div class="setting-status" id="status_auth_refresh_on_load"></div>
   </div>
 </div>
 <div class="card setting-card">

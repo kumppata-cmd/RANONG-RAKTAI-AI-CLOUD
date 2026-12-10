@@ -63,7 +63,7 @@ def test_phase_timer_logs_only_slow_and_never_changes_payload():
     assert t.log("bed_dashboard") is False                  # ไม่เกิน 1 บรรทัด/10 วิ
     t._t0 -= 5.0
     assert t.log("bed_dashboard") is True                   # ≥5 วิ log เสมอ
-    i = BP.index("def _bed_dashboard_impl():")
+    i = BP.index("def _bed_dashboard_impl(")   # 10 ธ.ค. 2569: รับตัวเลือก _batch/_stats (ค่าเริ่ม None = แบบเดิม)
     body = BP[i:BP.index("# ── AI UF Coach", i)]
     assert body.count("_pt.mark(") == 8 and body.count("_pt.log(") == 1
     assert "hn" not in body[body.index("_pt.log("):body.index("_pt.log(") + 120].lower()   # log ไม่มีตัวตนผู้ป่วย

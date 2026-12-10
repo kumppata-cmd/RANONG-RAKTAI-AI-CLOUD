@@ -12799,7 +12799,7 @@ class _PhaseTimer:
             return False
 
 
-def _bed_dashboard_impl():
+def _bed_dashboard_impl(_batch=None, _stats=None):
     """25-bed real-time dashboard with active sessions, filtered by shift."""
     import os
     from .config import HdConfig
@@ -12986,6 +12986,20 @@ def _bed_dashboard_impl():
                         session_ids.append((row[1], bed_num))
 
                 _pt.mark("pending_tray")
+                # ⚡ 10 ธ.ค. 2569 (⚙️ beds_batch · ค่าเริ่ม off = แบบเดิมทุกอย่าง): ครอบ cursor ให้คำถามรายเตียง
+                # ด้านล่าง "รวมเป็นรอบเดียวต่อคำถาม" — ตรรกะทุกบรรทัดคงเดิม ดู hd_module/beds_batch.py
+                try:
+                    from . import beds_batch as _bb
+                    if _batch is None:
+                        _batch = bool(_ui_flags().get(_bb.SWITCH))
+                    if _batch:
+                        cur = _bb.wrap(cur, conn, session_ids)
+                    elif _stats is not None:
+                        cur = _bb.CountCursor(cur)
+                    if _stats is not None:
+                        _stats["cur"] = cur
+                except Exception as _bbe:  # noqa: BLE001 — ครอบไม่ได้ = ใช้ cursor เดิม
+                    logger.warning("beds_batch wrap: %s", type(_bbe).__name__)
                 # Fetch latest vitals for active sessions
                 for sid, bnum in session_ids:
                     try:
@@ -13213,6 +13227,13 @@ def _bed_dashboard_impl():
                     except Exception as he:
                         logger.warning("bed heparin fetch: %s", he)
 
+                # 10 ธ.ค. 2569 (⚙️ ws_helpers · ค่าเริ่ม off = ไม่มีช่องเพิ่ม ผลเท่าเดิม): ✓ Work Sheet บันทึกแล้ว + ป้าย 🎯 DW ใหม่
+                try:
+                    if _ui_flags().get("ws_helpers"):
+                        from . import nurse_helpers as _nh
+                        _nh.attach(cur, beds)
+                except Exception as _nhe:  # noqa: BLE001
+                    logger.warning("bed nurse helpers: %s", type(_nhe).__name__)
                 _pt.mark("alerts_meds")
                 # Machine-Bed Mapping: เครื่องฟอกที่ผูกแต่ละเตียง
                 try:
@@ -13408,6 +13429,74 @@ def _bed_dashboard_impl():
         "_debug_error": _dash_error,
     }
 
+
+
+@hd_bp.route("/sessions/<int:session_id>/nurse-helpers", methods=["GET"])
+@require_role("physician", "nurse", "admin", "auditor")
+def session_nurse_helpers(session_id):
+    """10 ธ.ค. 2569 (⚙️ ws_helpers): ข้อมูลตัวช่วยของรอบเดียว — อ่านอย่างเดียว · สวิตช์ปิด = {"enabled": false}"""
+    if not _ui_flags().get("ws_helpers"):
+        return jsonify({"enabled": False})
+    from . import nurse_helpers as _nh
+    out = {"enabled": True, "ws_saved": False, "dw_new": None, "post_bp": None}
+    conn = None
+    try:
+        conn = _hd_conn()
+        if not conn:
+            return jsonify(out)
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute("""SELECT p.hn FROM hd_sessions s JOIN hd_patient_mapping p ON p.id = s.patient_id
+                           WHERE s.id = %s""", (session_id,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "ไม่พบรอบฟอก"}), 404
+            for key, fn in (("ws_saved", lambda: session_id in _nh.ws_saved(cur, [session_id])),
+                            ("dw_new", lambda: _nh.dw_news(cur, [r[0]]).get(str(r[0]))),
+                            ("post_bp", lambda: _nh.post_bp(cur, session_id))):
+                try:
+                    out[key] = fn()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("nurse-helpers %s: %s", key, type(e).__name__)
+        return jsonify(out)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("nurse-helpers: %s", type(e).__name__)
+        return jsonify(out)
+    finally:
+        try:
+            if conn:
+                conn.close()
+        except Exception:
+            pass
+
+
+@hd_bp.route("/dashboard/beds/selfcheck", methods=["GET"])
+@require_role("physician", "admin")
+def bed_dashboard_selfcheck():
+    """10 ธ.ค. 2569: เทียบผลแดชบอร์ดเตียง "แบบเดิม" กับ "แบบรวมรอบ" (⚙️ beds_batch) ในคำขอเดียว — อ่านอย่างเดียว
+    คืนเฉพาะ: เหมือนกันไหม · ชื่อช่องที่ต่าง (ไม่มีค่า/ชื่อ/HN) · เวลา · จำนวนรอบที่ถามฐานข้อมูล
+    ใช้ยืนยันบนข้อมูลจริงก่อนเปิดสวิตช์ · ไม่แตะ cache ของแดชบอร์ด"""
+    import time as _t
+    from . import beds_batch as _bb
+    out = {}
+    res = {}
+    # แบบเดิม → แบบรวมรอบ → แบบเดิมอีกครั้ง: ช่องที่คิดจาก "เวลาปัจจุบัน" (เช่น UF ที่ควรดึงได้ตอนนี้) เปลี่ยนเองทุกวินาที
+    # ช่องที่ต่างระหว่างแบบเดิม 2 ครั้ง = เวลาเดิน (drift) ไม่ใช่ความต่างของวิธี
+    for name, flag in (("plain", False), ("batch", True), ("plain2", False)):
+        st = {}
+        t0 = _t.monotonic()
+        res[name] = _bed_dashboard_impl(_batch=flag, _stats=st)
+        c = st.get("cur")
+        out[name] = {"ms": int((_t.monotonic() - t0) * 1000),
+                     "db_rounds": getattr(c, "real", None), "from_memory": getattr(c, "served", None),
+                     "error": bool(res[name].get("_debug_error"))}
+    diffs = _bb.diff_paths(res["plain"], res["batch"], limit=400)
+    drift = set(_bb.diff_paths(res["plain"], res["plain2"], limit=400))
+    real = [d for d in diffs if d not in drift]
+    out.update({"same": not real, "diff_paths": real, "time_drift_paths": len(drift),
+                "beds_with_session": sum(1 for b in res["plain"].get("beds", []) if b.get("session_id")),
+                "switch_on": bool(_ui_flags().get(_bb.SWITCH))})
+    return jsonify(out)
 
 
 # ── AI UF Coach — Real-time Recommendation ───────────────
@@ -15163,6 +15252,7 @@ def update_settings():
         "ap_med_form",               # 7 ธ.ค. 2569: 💊 ฟอร์มยืนยัน "ลงรายการยา" ตอนอนุมัติ Lab→Order (ค่าเริ่ม off)
         "summary_remind_stages",     # 8 ธ.ค. 2569: 🕓 เวลาเตือน "ปล่อยเตียงแล้วยังไม่สรุป Post-HD" (ว่าง = 30,60 แบบเดิม)
         "global_search", "mobile_bottom_nav",   # 9 ธ.ค. 2569 ค่ำ: ค้นหาผู้ป่วยบนแถบบน · แถบเมนูล่างมือถือ (ค่าเริ่ม off)
+        "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time",   # 10 ธ.ค. 2569: คำติชมพยาบาล ข้อ 1–5
         "dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "auth_reset_post_only",   # 9 ธ.ค. 2569: ปรับหน้าจอ + ความปลอดภัย (ค่าเริ่ม off ทั้งหมด)
         "md_review", "trt_kpi", "trt_kpi_cutoffs", "trt_kpi_targets", "record_completeness",   # 8 ธ.ค. 2569: 🩺 หน้าทบทวนคุณภาพ /hd/review (ค่าเริ่ม off ทั้ง 3 สวิตช์)
         "uf_watch_worst_first", "long_gap_reminder",   # 8 ธ.ค. 2569: 💧 ชุดน้ำ/DW — สรุป UF เรียงหนักสุดก่อน · เตือนก่อนช่วงเว้น 2 วัน (ค่าเริ่ม off ทั้งคู่)

@@ -6,6 +6,10 @@
   legacy_pages_redirect  หน้าเก่าที่ไม่มีเมนูและไม่มีหน้าไหนลิงก์ถึง → พาไปหน้าที่ใช้แทน
   fluid_hub              แถบภาพรวม "น้ำและ DW" บนหน้า 💧 Fluid Status (ตัวเลขรวม + ลิงก์ไปหน้าที่ทำงานจริง)
   global_search          (9 ธ.ค. ค่ำ) ปุ่ม 🔎 ค้นหาผู้ป่วยบนแถบบนทุกหน้า — ใช้ API รายชื่อผู้ป่วยเดิม อ่านอย่างเดียว
+  beds_batch             (10 ธ.ค.) แดชบอร์ดเตียงเร็วขึ้น — รวมคำถามรายเตียงเป็นรอบเดียว (ดู beds_batch.py)
+  auth_refresh_on_load   (10 ธ.ค.) ต่ออายุการล็อกอินเมื่อเปิดหน้า (กันหลุดกลางเวร)
+  ws_helpers             (10 ธ.ค.) ตัวช่วยพยาบาล: เติม BP ก่อนกลับบ้านจาก BP หลังฟอก · ✓ Work Sheet บันทึกแล้ว · ป้าย 🎯 DW ใหม่
+  prehd_start_time       (10 ธ.ค.) ช่อง "เวลาเริ่มฟอกจริง" ตอนกดเริ่ม session
   mobile_bottom_nav      (9 ธ.ค. ค่ำ) แถบเมนูล่าง 4 ปุ่มบนมือถือ (แดชบอร์ด · เริ่มฟอก · ผู้ป่วย · แจ้งเตือน) — เมนูซ้ายเดิมอยู่ครบ
 """
 import logging
@@ -14,7 +18,9 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
-FLAGS = ("dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "global_search", "mobile_bottom_nav")
+FLAGS = ("dash_compact", "nav_reports_hub", "legacy_pages_redirect", "fluid_hub", "global_search", "mobile_bottom_nav",
+         # 10 ธ.ค. 2569 (คำติชมพยาบาล ข้อ 1–5 · แพทย์อนุมัติ): ค่าเริ่ม off ทั้งหมด
+         "beds_batch", "auth_refresh_on_load", "ws_helpers", "prehd_start_time")
 OFF = {k: False for k in FLAGS}
 _TTL = 30.0
 _cache = {"at": 0.0, "val": dict(OFF)}

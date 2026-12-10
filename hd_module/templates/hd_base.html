@@ -563,6 +563,35 @@ function _scheduleTokenRefresh(){
   }, 2*60*60*1000); /* every 2 hours */
 }
 _scheduleTokenRefresh();
+{% if ui is defined and ui and ui.auth_refresh_on_load %}
+/* 10 ธ.ค. 2569 (⚙️ auth_refresh_on_load · ค่าเริ่ม off): ตัวจับเวลา 2 ชม. ด้านบนเริ่มนับใหม่ทุกครั้งที่เปิดหน้า
+   จึงแทบไม่เคยได้ต่ออายุ → บัตรผ่านหมดอายุกลางเวรแล้วเด้งไปหน้าล็อกอิน · ส่วนนี้ต่ออายุเมื่อเปิดหน้า/กลับมาที่หน้า
+   ถ้าบัตรผ่านมีอายุเกิน 30 นาที (ใช้ทางต่ออายุเดิม /auth/refresh · บัตรที่หมดอายุแล้วต่อไม่ได้ ต้องล็อกอินตามเดิม) */
+function _hdRefreshIfOld(){
+  try{
+    const token = getHdToken();
+    if(!token) return;
+    const p = JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+    if(!p || !p.iat || p.role === 'display') return;
+    if(Date.now()/1000 - p.iat < 30*60) return;
+    if(window._hdRefreshing) return;
+    window._hdRefreshing = true;
+    fetch('/hd/api/v1/auth/refresh', {
+      method:'POST',
+      headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'}
+    }).then(r=>r.ok ? r.json() : null).then(data=>{
+      if(data && data.token && getHdToken() === token){
+        try{
+          sessionStorage.setItem('hd_token', data.token);
+          localStorage.setItem('hd_token', data.token);
+        }catch(e){}
+      }
+    }).catch(()=>{}).finally(()=>{ window._hdRefreshing = false; });
+  }catch(e){}
+}
+_hdRefreshIfOld();
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) _hdRefreshIfOld(); });
+{% endif %}
 /* PWA Service Worker */
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('/hd/static/sw.js',{scope:'/hd/'}).catch(()=>{});

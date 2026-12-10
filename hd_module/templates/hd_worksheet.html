@@ -140,6 +140,7 @@
       <input type="number" id="bpDischargeDbp" placeholder="DBP" style="width:70px;padding:6px;border:1px solid var(--border);border-radius:8px;font-size:.85rem">
       <span style="font-size:.8rem;color:var(--fg-muted)">mmHg</span>
     </div>
+    {% if ui is defined and ui and ui.ws_helpers %}<div id="bpPrefillNote" style="display:none;font-size:.75rem;color:#92400e;background:#fef3c7;border-radius:8px;padding:4px 8px;margin-top:6px"></div>{% endif %}
   </div>
   <div style="font-size:.8rem;color:var(--fg-muted);margin-bottom:4px">ประเภท Discharge</div>
   <div class="ws-va-row" id="dischargeType"></div>
@@ -637,7 +638,27 @@ function _wsInit(){
   buildVA();
   buildDxGrid();
   loadSession();
+{% if ui is defined and ui and ui.ws_helpers %}
+  /* 10 ธ.ค. 2569 (⚙️ ws_helpers): ช่อง "BP ก่อนกลับ" ยังว่าง (ไม่มีค่าที่เคยบันทึก) → เติมจาก BP หลังฟอกล่าสุดให้ตรวจ
+     ยังไม่ถูกบันทึกจนกว่าพยาบาลกด 💾 · พยาบาลแก้ค่าได้ตามปกติ · โหลดไม่ได้ = ช่องว่างเหมือนเดิม */
+  loadWorksheetData().then(function(){
+    const sb = document.getElementById('bpDischargeSbp'), db = document.getElementById('bpDischargeDbp');
+    if(!sb || !db || sb.value || db.value) return;
+    hdFetch('/hd/api/v1/sessions/'+SID+'/nurse-helpers').then(r=>r && r.ok ? r.json() : null).then(function(h){
+      if(!h || !h.enabled || !h.post_bp || !h.post_bp.sbp) return;
+      if(sb.value || db.value) return;
+      sb.value = h.post_bp.sbp; if(h.post_bp.dbp) db.value = h.post_bp.dbp;
+      sb.style.background = db.style.background = '#fef3c7';
+      const n = document.getElementById('bpPrefillNote');
+      if(n){ let t=''; try{ t = h.post_bp.at ? ' ('+hdTime(h.post_bp.at)+' น.)' : ''; }catch(e){}
+        n.textContent = '✏️ เติมจาก BP หลังฟอก'+t+' — ถ้าวัดใหม่ก่อนกลับให้แก้ค่า แล้วกด 💾 บันทึก'; n.style.display = 'block'; }
+      const clr = function(){ sb.style.background = db.style.background = ''; };
+      sb.addEventListener('input', clr); db.addEventListener('input', clr);
+    }).catch(function(){});
+  });
+{% else %}
   loadWorksheetData();
+{% endif %}
 }
 if(document.readyState === 'loading'){
   document.addEventListener('DOMContentLoaded', _wsInit);

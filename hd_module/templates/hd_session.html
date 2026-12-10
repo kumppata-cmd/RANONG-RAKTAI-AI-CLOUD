@@ -54,6 +54,7 @@
   <div class="patient-info">
     <h2 id="patientName">เลือกผู้ป่วย</h2>
     <p style="color:var(--fg-muted);font-size:.85rem;" id="patientInfo">HN: - | ตาราง: -</p>
+    {% if ui is defined and ui and ui.ws_helpers %}<div id="nhDwBadge" style="display:none;font-size:.78rem;font-weight:700;border-radius:8px;padding:2px 8px;margin-top:4px"></div>{% endif %}
   </div>
   <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
     <span class="badge badge-info" id="sessionStatus">รอเริ่ม</span>
@@ -276,6 +277,14 @@
     </div>
   </div>
 
+  {% if ui is defined and ui and ui.prehd_start_time %}
+  <!-- 10 ธ.ค. 2569 (⚙️ prehd_start_time · ค่าเริ่ม off): เวลา ON จริง ถ้ากดเริ่มช้ากว่าที่ต่อเครื่อง — เว้นว่าง = ตอนที่กด (แบบเดิม) -->
+  <div class="form-group" id="startTimeActualBox" style="margin-bottom:10px">
+    <label class="form-label">🕐 เวลาเริ่มฟอกจริง <span style="font-weight:400;color:var(--fg-muted)">(ไม่บังคับ)</span></label>
+    <input type="time" class="form-control" id="startTimeActual" style="max-width:160px">
+    <div style="font-size:.7rem;color:var(--fg-muted)">เว้นว่าง = ใช้เวลาที่กด "เริ่มฟอกเลือด" · ถ้าต่อเครื่องไปแล้วก่อนหน้านี้ ใส่เวลา ON จริง (ย้อนหลังได้ ใส่เวลาอนาคตไม่ได้)</div>
+  </div>
+  {% endif %}
   <div class="grid-2">
     <button class="btn btn-success btn-lg" onclick="startSession()">▶️ เริ่มฟอกเลือด</button>
     <button class="btn btn-outline btn-lg" onclick="openBooking()" style="color:var(--info);border-color:var(--info);">📅 จองรอบฟอก (เลือกวัน/รอบ)</button>
@@ -619,7 +628,7 @@
       <button class="btn btn-outline" onclick="previewPatientSummary()">👁 ดูข้อความที่ผู้ป่วยจะได้รับ</button>
       <button class="btn btn-primary" onclick="sendSummaryToDoctor()">👨‍⚕️ ส่ง LINE หมอ</button>
       <button class="btn btn-outline" onclick="exportPDF()" style="color:var(--accent);border-color:var(--accent);">📄 พิมพ์ / PDF</button>
-      <button class="btn btn-outline" onclick="openWorkSheet()" style="color:#0d6efd;border-color:#0d6efd;">📋 Work Sheet</button>
+      <button class="btn btn-outline" id="wsOpenBtn" onclick="openWorkSheet()" style="color:#0d6efd;border-color:#0d6efd;">📋 Work Sheet</button>
       <a class="btn btn-outline" id="lnk360" href="#" style="display:none;text-decoration:none;">🧭 Patient 360</a>
     </div>
     <!-- ข้อ 10: ส่งอัตโนมัติแล้วตอนจบรอบ — แพทย์แก้/เพิ่มข้อความแล้วส่งซ้ำได้ -->
@@ -1440,6 +1449,8 @@ function startSession(){
       const sheetLink = document.getElementById('hdSheetLink');
       sheetLink.href = '/hd/sheet/'+d.session_id;
       sheetLink.style.display = 'block';
+      try{ startTimeActualApply(d.session_id); startTimeActualHide(); }catch(e){}   /* ⚙️ prehd_start_time (ปิด/ช่องว่าง = ไม่ทำอะไร) */
+      try{ nurseHelpersLoad(d.session_id); }catch(e){}       /* ⚙️ ws_helpers (ปิด = ไม่ทำอะไร) */
     })
     .catch(e=>{
       /* แบบ C: เตียงนี้มีรอบก่อนที่ครบเวลาแล้วค้างอยู่ → เสนอปล่อยเตียงแล้วเริ่มต่อทันที */
@@ -1637,6 +1648,7 @@ function loadExistingSession(sid){
     })
     .then(d=>{
       sessionData.session_id = d.session_id || sid;
+      try{ startTimeActualHide(); nurseHelpersLoad(sessionData.session_id); }catch(e){}   /* ⚙️ prehd_start_time / ws_helpers (ปิด = ไม่ทำอะไร) */
       sessionData.patient_id = d.patient_id || null;
       sessionData.updated_at = d.updated_at || '';   /* 1 ธ.ค. 2569 (ข): เวอร์ชันของรอบ — ส่งกลับตอนบันทึก กันแก้ทับกัน */
       setTimeout(()=>{ try{ s360Load(); }catch(e){} }, 2500);   /* 🔭 badge "รอบนี้" (จ) */
@@ -3745,6 +3757,47 @@ function exportPDF(){
   window.open('/hd/api/v1/sessions/'+sessionData.session_id+'/record.pdf?token='+encodeURIComponent(getHdToken()||''),'_blank');
 }
 
+/* 10 ธ.ค. 2569 (⚙️ prehd_start_time): หลังเริ่มรอบสำเร็จ ถ้ากรอก "เวลาเริ่มฟอกจริง" ที่ต่างจากตอนนี้
+   → ใช้ทางแก้เวลาเริ่มเดิม (PUT /pre-hd {started_time}) ซึ่งตรวจให้แล้ว: ไม่ใช่อนาคต · ไม่หลังบันทึกแรกระหว่างฟอก · เก็บ audit */
+function startTimeActualHide(){ const b = document.getElementById('startTimeActualBox'); if(b) b.style.display = 'none'; }
+function startTimeActualApply(sid){
+  const el = document.getElementById('startTimeActual');
+  if(!el || !el.value || !sid) return;
+  const v = el.value;
+  if(v === _hhmm(new Date())) return;
+  hdFetch('/hd/api/v1/sessions/'+sid+'/pre-hd',{method:'PUT', body:JSON.stringify({started_time: v, reason: 'late_start'})})
+    .then(r=>r.json().then(d=>({ok:r.ok, d})))
+    .then(({ok,d})=>{
+      if(!ok || !d.started_at){ showToast('⚠️ ตั้งเวลาเริ่มฟอกจริงไม่สำเร็จ'+(d && d.error ? ' — '+d.error : '')+' · แก้ได้ที่ปุ่ม ✏️ แก้ไขข้อมูลก่อนฟอก / เวลาเริ่ม','warning'); return; }
+      if(d.updated_at) sessionData.updated_at = d.updated_at;
+      sessionData.start_time = hdParseUtc(d.started_at) || new Date(d.started_at); _timerFrozenAt = null;
+      document.getElementById('timerStartTime').textContent = _hhmm(sessionData.start_time);
+      const endTime = new Date(sessionData.start_time.getTime()+sessionData.duration_hours*3600000);
+      document.getElementById('timerEndTime').textContent = _hhmm(endTime);
+      try{ sessionData.planned_end = endTime.toISOString(); }catch(e){}
+      if(timerInterval) clearInterval(timerInterval); _timerAlertedDone = false;
+      updateTimer(); timerInterval = setInterval(updateTimer, 1000);
+      showToast('🕐 ตั้งเวลาเริ่มฟอกจริง '+_hhmm(sessionData.start_time)+' น. แล้ว','success');
+    })
+    .catch(()=>{ showToast('⚠️ ตั้งเวลาเริ่มฟอกจริงไม่สำเร็จ · แก้ได้ที่ปุ่ม ✏️ แก้ไขข้อมูลก่อนฟอก / เวลาเริ่ม','warning'); });
+}
+/* 10 ธ.ค. 2569 (⚙️ ws_helpers): ✓ บนปุ่ม Work Sheet + ป้าย 🎯 DW ใหม่ที่หัวหน้า — อ่านอย่างเดียว · สวิตช์ปิด = API ตอบ enabled:false */
+function nurseHelpersLoad(sid){
+  if(!sid || !document.getElementById('nhDwBadge')) return;
+  hdFetch('/hd/api/v1/sessions/'+sid+'/nurse-helpers').then(r=>r && r.ok ? r.json() : null).then(h=>{
+    if(!h || !h.enabled) return;
+    const b = document.getElementById('wsOpenBtn');
+    if(b && h.ws_saved){ b.textContent = '📋 Work Sheet ✓ บันทึกแล้ว'; b.style.color = '#198754'; b.style.borderColor = '#198754'; }
+    const g = document.getElementById('nhDwBadge');
+    if(g && h.dw_new && h.dw_new.to != null){
+      const n = h.dw_new, pend = n.status === 'pending';
+      g.textContent = '🎯 DW ใหม่ ' + n.to + ' กก.' + (n.from != null ? ' (เดิม ' + n.from + ')' : '') +
+        (pend ? ' — รอพยาบาลยืนยัน' : (n.days === 0 ? ' — ปรับวันนี้' : (n.days != null ? ' — ปรับ ' + n.days + ' วันก่อน' : '')));
+      g.style.display = 'inline-block';
+      g.style.color = pend ? '#92400e' : '#1e40af'; g.style.background = pend ? '#fef3c7' : '#dbeafe';
+    }
+  }).catch(()=>{});
+}
 function openWorkSheet(){
   if(!sessionData.session_id){ showToast('ยังไม่มี session','warning'); return; }
   window.location.href='/hd/worksheet/'+sessionData.session_id;

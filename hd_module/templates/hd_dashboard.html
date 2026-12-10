@@ -763,6 +763,17 @@ function renderBeds(beds){
     if(b.session_id){
       wsBtn = `<a class="quick-vital-btn" style="text-decoration:none;background:#0d6efd22;color:#0d6efd;font-size:.62rem;" href="/hd/worksheet/${b.session_id}" onclick="event.stopPropagation()">📋 Work Sheet</a>`;
     }
+    /* 10 ธ.ค. 2569 (⚙️ ws_helpers): ช่องเหล่านี้มีเฉพาะเมื่อเปิดสวิตช์ — ปิดอยู่ = การ์ดเหมือนเดิมทุกตัวอักษร */
+    if(b.session_id && b.ws_saved){
+      wsBtn = `<a class="quick-vital-btn" style="text-decoration:none;background:#19875422;color:#198754;font-size:.62rem;" href="/hd/worksheet/${b.session_id}" onclick="event.stopPropagation()" title="Work Sheet บันทึกแล้ว">📋 Work Sheet ✓</a>`;
+    }
+    let dwNewBadge = '';
+    if(b.session_id && b.dw_new && b.dw_new.to != null){
+      const _dn = b.dw_new;
+      dwNewBadge = _dn.status === 'pending'
+        ? `<div style="font-size:.62rem;font-weight:700;color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:1px 6px;margin:2px 0;display:inline-block" title="แพทย์สั่งปรับ DW — รอพยาบาลยืนยันในหน้า Pre-HD">🎯 DW ใหม่ ${_dn.to} รอยืนยัน</div>`
+        : `<div style="font-size:.62rem;font-weight:700;color:#1e40af;background:#dbeafe;border:1px solid #60a5fa;border-radius:8px;padding:1px 6px;margin:2px 0;display:inline-block" title="DW เพิ่งปรับ${_dn.from!=null?' จาก '+_dn.from:''}">🎯 DW ใหม่ ${_dn.to}${_dn.days===0?' (วันนี้)':(_dn.days!=null?' ('+_dn.days+' วันก่อน)':'')}</div>`;
+    }
 
     /* Filter-aware content: show different info based on active filter */
     let filterContent = '';
@@ -810,7 +821,7 @@ function renderBeds(beds){
     const inner = `
       ${bedNumHtml}
       <div class="bed-patient">${pName}${seroBadge(b.serology,'.68rem')?' '+seroBadge(b.serology,'.68rem'):''}</div>
-      ${hnLine}
+      ${hnLine}${dwNewBadge}
       ${machineBadge}
       ${filterContent}
       ${alertLine}
