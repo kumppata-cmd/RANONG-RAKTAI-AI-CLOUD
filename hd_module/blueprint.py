@@ -13422,6 +13422,9 @@ def _bed_dashboard_impl(_batch=None, _stats=None):
                         pass
 
                 # UF progress + pre-HD checklist flags (what the nurse decides on)
+                # 11 ธ.ค. 2569 (แก้ความช้า · แพทย์อนุมัติ): เกณฑ์ UF Watch อ่านครั้งเดียวต่อคำขอ แล้วใช้กับทุกเตียง
+                # เดิมอ่านใหม่ทุกเตียง = ค่าตั้งค่า 8 ตัว × เปิดการเชื่อมต่อฐานข้อมูลใหม่ทุกตัว (22 เตียง ≈ 176 ครั้ง ≈ 3.5 วิ จาก log จริง)
+                _ufw_lim = None
                 for sid, bnum in session_ids:
                     if not (1 <= bnum <= len(beds)):
                         continue
@@ -13439,7 +13442,9 @@ def _bed_dashboard_impl(_batch=None, _stats=None):
                         # UF Watch (14 พ.ย. 2569): ตามแผน / ช้า / ยังไม่บันทึก / อัตราเกินเพดาน — แสดงบนการ์ดเตียงและ TV
                         if b.get("status") in ("active", "warning", "critical"):
                             from .uf_watch import for_session as _ufw
-                            b["uf_watch"] = _ufw(cur, sid, _uf_watch_limits())
+                            if _ufw_lim is None:
+                                _ufw_lim = _uf_watch_limits()
+                            b["uf_watch"] = _ufw(cur, sid, _ufw_lim)
                     except Exception:
                         try:
                             conn.rollback()
