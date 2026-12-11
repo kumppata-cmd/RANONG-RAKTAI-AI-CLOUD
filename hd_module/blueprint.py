@@ -9340,6 +9340,31 @@ def _slot_for_started(started_utc, ts_utc):
     return (base + timedelta(minutes=30 * idx)).strftime("%H:%M")
 
 
+SHEET_SLOT_SNAP_MIN = 5      # ห่างจากเวลาช่องไม่เกินนี้ (นาที) และช่องยังไม่มี BP → ลงช่องครึ่งชั่วโมง
+
+
+def _sheet_time_for_record(cur, session_id, started_utc, ts_utc):
+    """11 ธ.ค. 2569 (แพทย์แจ้ง: ค่าที่วัด 19:38 ไปขึ้นช่อง 19:30 ก่อนค่าก่อนฟอก 19:37):
+    เวลาแถวใน HD Monitoring Sheet ของปุ่ม "บันทึกค่ารอบนี้" — กติกาเดียวกับค่าจากหน้าอื่น (10 ธ.ค.)
+      • ห่างจากช่องครึ่งชั่วโมงไม่เกิน 5 นาที และช่องนั้นยังไม่มี BP → ลงช่องนั้น
+      • นอกนั้น → เวลาที่วัดจริง 'HH:MM' (ไม่ปัด ไม่ทับค่าของช่องเดิม)
+    """
+    from datetime import timedelta
+    real = (ts_utc + timedelta(hours=7)).strftime("%H:%M")
+    slot = _slot_for_started(started_utc, ts_utc)
+    rm = int(real[:2]) * 60 + int(real[3:])
+    sm = int(slot[:2]) * 60 + int(slot[3:])
+    off = abs(rm - sm)
+    off = min(off, 1440 - off)
+    if off > SHEET_SLOT_SNAP_MIN:
+        return real
+    cur.execute("SELECT sbp FROM hd_flowsheet WHERE session_id = %s AND slot_time = %s", (session_id, slot))
+    row = cur.fetchone()
+    if row is not None and row[0] is not None:
+        return real
+    return slot
+
+
 def _shift_for_thai_time(h, m=0):
     """เวลาไทย (ชั่วโมง, นาที) → รอบฟอก — สเปคแพทย์ 24 พ.ย. 2569:
     เช้า 05:00–09:29 · บ่าย 09:30–13:59 · ค่ำ 14:00 เป็นต้นไป (รวมดึกถึงก่อนตี 5).
@@ -10241,7 +10266,7 @@ def intra_record(session_id):
                 except Exception as we:
                     logger.warning("intra_record uf watch: %s", we)
             if started:
-                slot = _slot_for_started(started, rec_ts)
+                slot = _sheet_time_for_record(cur, session_id, started, rec_ts)
                 params = {"sbp": sbp, "dbp": dbp, "pr": hr, "rr": rr, "temp": temp, "spo2": spo2,
                           "bfr": bfr, "dfr": dfr, "vp": vp, "tmp": tmp, "ap": ap,
                           "conductivity": cond, "dialysate_temp": dtemp,
@@ -17251,6 +17276,18 @@ def flowsheet_entries(conn, session_id):
             for uf_removed, uf_rate, rec in urows:
                 st = slot_for(rec)
                 e = by_slot.get(st)
+                # 11 ธ.ค. 2569: UF จากหน้าอื่นใช้กติกาเวลาจริงเดียวกับ BP (เดิมปัดเข้าช่อง 30 นาทีเสมอ)
+                rec_thai = (rec + timedelta(hours=7)).replace(second=0, microsecond=0)
+                _rst = rec_thai.strftime("%H:%M")
+                _idx = max(0, min(int(round((rec_thai - _grid0).total_seconds() / 1800.0)), 11))
+                _off = abs((rec_thai - (_grid0 + timedelta(minutes=30 * _idx))).total_seconds()) / 60.0
+                if _rst in by_slot:
+                    st, e = _rst, by_slot[_rst]       # มีแถวของนาทีนั้นอยู่แล้ว (เช่น จากปุ่มบันทึกค่ารอบนี้) → รวมในแถวนั้น
+                elif e is not None and e.get("id") is not None and uf_removed is not None \
+                        and _eq(e.get("total_uf"), uf_removed):
+                    pass                              # สำเนาของค่าที่อยู่ในแถว Sheet ของช่องนั้นแล้ว (ข้อมูลรอบเก่า)
+                elif _off > 5:
+                    st, e = _rst, None                # ห่างจากช่องเกิน 5 นาที → แถวของตัวเองตามเวลาจริง
                 if e is None:
                     e = {"id": None, "slot_time": st, "recorded_at": rec.isoformat() + "Z",
                          "sbp": None, "dbp": None, "pr": None, "rr": None, "temp": None, "spo2": None,
